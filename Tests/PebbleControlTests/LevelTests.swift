@@ -21,7 +21,9 @@ private func key(_ keys: String, _ facts: Facts, app: String = "x.y") throws -> 
     "Move to Bin", "Don't Save", "Don’t Save", "Share", "Sharing", "Sign", "Sign in", "Log out", "Allow", "I agree",
     "Unlock", "OK", "Yes", "Paste", "Ｓｅｎｄ", "Sénd", "Subscribe", "Check out",
     "送信", "送る", "転送", "返信", "申請", "応募する", "削除", "消す", "捨てる", "ゴミ箱に入れる", "買う", "課金する", "振り込み", "購入手続きへ",
-    "ポストする", "シェア", "ツイート", "ログイン", "許可", "ﾛｸﾞｲﾝ", "はい", "OKする", "ペースト", "確認する",
+    "Eject", "Shut Down…", "Restart", "Archive", "Mark as Spam", "Block",
+    "取り出す", "システム終了…", "再起動", "アーカイブ", "迷惑メールにする", "ブロック", "ポストする", "シェア", "ツイート", "ログイン", "許可", "ﾛｸﾞｲﾝ", "はい", "OKする",
+    "ペースト", "確認する",
 ])
 func sensitiveWords(_ label: String) throws {
     #expect(Words.isSensitive(label))
@@ -121,6 +123,19 @@ func harmlessWords(_ label: String) {
         #expect(button(label) == .routine, "\(label)")
     }
     #expect(button("Order number", role: "AXTextField") == .routine)
+    // Closing next to Cancel may lose something.
+    for label in ["Close", "閉じる"] {
+        let part = Part(role: "AXButton", label: label, inDialog: true)
+        func close(_ others: [String]?) -> Level {
+            level(.click(.ref("e1"), button: .left, count: 1), Facts(parts: [part], dialogButtons: others))
+        }
+        #expect(close([label, "Close button", "Help"]) == .routine)
+        #expect(close([label, "Cancel"]) == .sensitive)
+        #expect(close([label, "戻る"]) == .sensitive)
+        #expect(close(nil) == .sensitive)
+        let facts = Facts(dialog: true, dialogButtons: [label, "Cancel"], defaultButton: label)
+        #expect(level(.key(.returnKey), facts) == .sensitive)
+    }
 }
 
 @Test func rightClicksAndScrolls() {
@@ -211,7 +226,7 @@ func harmlessWords(_ label: String) {
     }
     for name in [
         "Copy", "Save", "Save…", "Close Window", "Undo Typing", "Find…", "保存", "コピー", "取り消す", "取り消す - 入力",
-        "ウインドウを閉じる", "タブを閉じる", "Redo Typing",
+        "ウインドウを閉じる", "タブを閉じる", "Redo Typing", "ボールド", "イタリック", "アンダーライン", "Show Fonts",
     ] {
         #expect(try key("cmd+s", Facts(menu: name)) == .routine, "\(name)")
     }
@@ -237,6 +252,17 @@ func harmlessWords(_ label: String) {
     #expect(try key("cmd+down", Facts(), app: finder) == .sensitive)
     #expect(try key("cmd+down", Facts()) == .routine)
     #expect(try key("cmd+n", Facts(menu: "Open"), app: finder) == .sensitive)
+    // Undo moves, renames and deletes files.
+    for name in ["Undo", "Undo Move of “a”", "Redo Rename", "取り消す", "やり直す"] {
+        #expect(try key("cmd+z", Facts(menu: name), app: finder) == .sensitive, "\(name)")
+    }
+    // Whatever the keys.
+    #expect(try key("cmd+y", Facts(menu: "Redo"), app: finder) == .sensitive)
+    #expect(try key("cmd+y", Facts(menu: "Redo")) == .routine)
+    #expect(try key("cmd+z", Facts(), app: finder) == .sensitive)
+    #expect(try key("cmd+shift+z", Facts(), app: finder) == .sensitive)
+    #expect(click(Part(role: "AXMenuItem", label: "Undo"), app: finder) == .sensitive)
+    #expect(click(Part(role: "AXMenuItem", label: "Undo")) == .routine)
 }
 
 @Test func summaries() throws {
@@ -263,4 +289,151 @@ func harmlessWords(_ label: String) {
     let secret = Part(role: "AXTextField", label: "Password", secure: true)
     let password = Judge.judge(.type("abc", ref: nil), Facts(parts: [secret]), app: "x")
     #expect(password.text == nil && password.summary == "Type a password into “Password”")
+}
+
+private let notes = "com.apple.Notes"
+private func area(_ selected: Int? = 0) -> Part { Part(role: "AXTextArea", label: "Note", selected: selected) }
+
+@Test func losingText() throws {
+    let changes = ["return", "delete", "forwarddelete", "space", "e", "tab", "cmd+x", "ctrl+k"]
+    for keys in changes {
+        for few in [0, Judge.few] {
+            #expect(try key(keys, Facts(parts: [area(few)]), app: notes) == .routine, "\(keys)")
+        }
+        // Too many, or it cannot be told.
+        for many in [Judge.few + 1, nil] {
+            #expect(try key(keys, Facts(parts: [area(many)]), app: notes) == .sensitive, "\(keys)")
+        }
+    }
+    for role in ["AXTextArea", "AXTextField"] {
+        for (selected, expected) in [(Judge.few, Level.routine), (Judge.few + 1, .sensitive), (nil, .sensitive)] {
+            for inPage in [false, true] {
+                let part = Part(role: role, label: "Name", inPage: inPage, selected: selected)
+                #expect(level(.type("a", ref: nil), Facts(parts: [part])) == expected)
+            }
+        }
+    }
+    let all = Facts(parts: [area(500)])
+    #expect(level(.type("a\nb", ref: nil), all) == .sensitive)
+    #expect(try key("cmd+x", Facts(parts: [area(500)], menu: "Cut")) == .sensitive)
+    // These lose nothing.
+    for keys in ["left", "cmd+c", "cmd+b", "cmd+a", "escape"] { #expect(try key(keys, all) == .routine, "\(keys)") }
+}
+
+@Test func undoInAnEditor() throws {
+    for name in ["Undo Paste", "Undo Delete", "取り消す - ペースト", "取り消す - 削除"] {
+        for editor in [notes, "com.apple.TextEdit"] {
+            #expect(try key("cmd+z", Facts(menu: name), app: editor) == .routine, "\(name)")
+        }
+        #expect(try key("cmd+z", Facts(menu: name)) == .sensitive, "\(name)")
+    }
+    for name in ["Paste", "Delete", "Redo Paste"] {
+        #expect(try key("cmd+z", Facts(menu: name), app: notes) == .sensitive, "\(name)")
+    }
+}
+
+// MARK: Auto
+
+private func auto(_ act: Act, _ facts: Facts, app: String = "x.y") -> Bool { Judge.judge(act, facts, app: app).auto }
+private let byRef = Act.click(.ref("e1"), button: .left, count: 1)
+private let byPoint = Act.click(.point(x: 1, y: 1), button: .left, count: 1)
+
+/// Everything that may run by itself in Auto, and that none of it does in a
+/// web page or a dialog.
+@Test func autoRunsOnlyInNativeWindows() throws {
+    let acts: [(Act, Part, String)] = [
+        (byRef, area(), "x.y"), (byRef, Part(role: "AXTextField", label: "Name"), "x.y"),
+        (byRef, Part(role: "AXRadioButton", label: "General", isTab: true), "x.y"),
+        (byRef, Part(role: "AXButton", label: "Back"), "x.y"),
+        (byPoint, Part(role: "AXButton", label: "検索"), "x.y"),
+        (byRef, Part(role: "AXButton", label: "Zoom In"), "x.y"),
+        (byRef, Part(role: "AXButton", label: "7"), calculator),
+        (.key(try KeyCombo("left")), area(), "x.y"), (.key(try KeyCombo("down")), area(), "x.y"),
+        (.key(try KeyCombo("7")), Part(role: "AXStaticText", label: "0"), calculator),
+        (.key(.returnKey), Part(role: "AXStaticText", label: "0"), calculator),
+        (.type("1+2", ref: nil), Part(role: "AXStaticText", label: "0"), calculator),
+        (.type("a\nb", ref: nil), area(), notes), (.type("a", ref: "e1"), area(), "com.apple.TextEdit"),
+        (.key(try KeyCombo("e")), area(), notes), (.key(.returnKey), area(), notes),
+    ]
+    for (act, part, app) in acts {
+        #expect(auto(act, Facts(parts: [part]), app: app), "\(act) \(part.role)")
+        // Electron apps show pages, too.
+        #expect(!auto(act, Facts(parts: [part], pages: true), app: app), "\(act)")
+        #expect(!auto(act, Facts(parts: [part], dialog: true), app: app), "\(act)")
+        for change in [\Part.inPage, \.inDialog, \.secure] {
+            var other = part
+            other[keyPath: change] = true
+            #expect(!auto(act, Facts(parts: [other]), app: app), "\(act)")
+        }
+        // Nothing is known about the place.
+        #expect(!auto(act, Facts(), app: app), "\(act)")
+    }
+    #expect(auto(.scroll(ref: nil, .down, amount: 3), Facts(dialog: true, pages: true)))
+    #expect(auto(.key(try KeyCombo("cmd+f")), Facts(menu: "Find…")))
+}
+
+@Test func whatAutoStillAsks() throws {
+    // Routine, but only with a yes.
+    for (label, role) in [
+        ("Copy", "AXButton"), ("Cancel", "AXButton"), ("Undo", "AXButton"), ("New Note", "AXButton"),
+        ("Search", "AXMenuButton"), ("Search", "AXPopUpButton"), ("Back", "AXMenuItem"), ("Blorp", "AXPopUpButton"),
+        ("Blorp", "AXRow"), ("Blorp", "AXComboBox"), ("Blorp", "AXDisclosureTriangle"),
+    ] {
+        for app in ["x.y", calculator] where !(app == calculator && role == "AXButton") {
+            let facts = Facts(parts: [Part(role: role, label: label)])
+            #expect(level(byRef, facts, app: app) == .routine, "\(label) \(role)")
+            #expect(!auto(byRef, facts, app: app), "\(label) \(role)")
+        }
+    }
+    let back = Part(role: "AXButton", label: "Back")
+    // Rows, also when what is in them looks harmless.
+    for part in [
+        Part(role: "AXCell", label: "Blorp", inRow: true), Part(role: "AXButton", label: "Back", inRow: true),
+        Part(role: "AXTextField", label: "Name", inRow: true),
+    ] {
+        for app in ["x.y", notes] { #expect(!auto(byRef, Facts(parts: [part]), app: app)) }
+    }
+    // Other buttons, twice, and everything else at the place.
+    #expect(!auto(.click(.ref("e1"), button: .right, count: 1), Facts(parts: [back])))
+    #expect(!auto(.click(.ref("e1"), button: .left, count: 2), Facts(parts: [area()])))
+    #expect(!auto(byPoint, Facts(parts: [back, Part(role: "AXPopUpButton", label: "Blorp")])))
+    // There could be a link in the text.
+    #expect(!auto(byPoint, Facts(parts: [area()])))
+}
+
+@Test func keysThatAutoStillAsks() throws {
+    func auto(_ keys: String, _ part: Part, menu: String? = nil, app: String = "x.y") throws -> Bool {
+        PebbleControlTests.auto(.key(try KeyCombo(keys)), Facts(parts: [part], menu: menu), app: app)
+    }
+    // Arrow keys change these.
+    for role in ["AXSlider", "AXRadioButton", "AXPopUpButton", "AXIncrementor", "AXComboBox", "AXTable"] {
+        for keys in ["left", "down"] {
+            #expect(try !auto(keys, Part(role: role, label: "Blorp")), "\(role)")
+            #expect(try !auto(keys, Part(role: role, label: "Blorp"), app: calculator), "\(role)")
+        }
+    }
+    let line = Part(role: "AXTextField", label: "Copies")
+    #expect(try auto("left", line) && !auto("down", line) && !auto("shift+left", area()))
+    #expect(try !auto("left", Part(role: "AXTextField", label: "a", inRow: true)))
+    for app in ["x.y", notes, calculator] {
+        #expect(try !auto("escape", area(), app: app) && !auto("cmd+s", area(), menu: "Save", app: app))
+        #expect(try !auto("cmd+c", area(), app: app) && !auto("cmd+z", area(), menu: "Undo", app: app))
+    }
+    let display = Part(role: "AXStaticText", label: "0")
+    #expect(try !auto("escape", display, app: calculator) && !auto("space", display, app: calculator))
+    let search = Part(role: "AXTextField", label: "Find", isSearch: true)
+    for app in ["x.y", notes] { #expect(try !auto("return", search, app: app)) }
+}
+
+@Test func typingInAuto() throws {
+    let act = Act.type("a", ref: nil)
+    for selected in [1, nil] {
+        #expect(!auto(act, Facts(parts: [area(selected)]), app: notes))
+        for keys in ["e", "return", "space"] {
+            #expect(try !auto(.key(KeyCombo(keys)), Facts(parts: [area(selected)]), app: notes), "\(keys)")
+        }
+    }
+    #expect(!auto(act, Facts(parts: [area()])))
+    #expect(try !auto(.key(KeyCombo("e")), Facts(parts: [area()])))
+    #expect(try !auto(.key(KeyCombo("delete")), Facts(parts: [area()]), app: notes))
 }

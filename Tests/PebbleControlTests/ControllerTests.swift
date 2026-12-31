@@ -507,6 +507,7 @@ private func check(
         answer
             == .object([
                 "level": .string("sensitive"), "label": .string("Click “Send”"), "on_its_own": .bool(false),
+                "auto": .bool(false),
             ]))
     #expect(mac.events.isEmpty && touch.asked.isEmpty)
     // The capture still works.
@@ -760,4 +761,50 @@ private final class Counter: @unchecked Sendable {
     let act = request(.open, ["app": .string(app), "level": .string("sensitive")])
     #expect(await control.handle(act).code == .denied)
     #expect(touch.asked.count == 1 && mac.events.isEmpty)
+}
+
+@Test func whatMayRunInAuto() async throws {
+    let mac = FakeMac()
+    let control = controller(mac, Touch(true))
+    func auto(_ capture: JSONValue?, _ level: String = "routine") async throws -> JSONValue? {
+        let params: [String: JSONValue] = ["capture_id": capture ?? .null, "ref": .string("e1")]
+        let check: [String: JSONValue] = [
+            "action": .string("click"), "level": .string(level), "params": .object(params),
+        ]
+        return try await control.handle(request(.check, check)).get()["auto"]
+    }
+    mac.facts = Facts(parts: [.init(role: "AXButton", label: "Search")])
+    #expect(try await auto(control.look().id) == .bool(true))
+    mac.facts.parts[0].role = "AXPopUpButton"
+    #expect(try await auto(control.look().id) == .bool(false))
+    // Never what pebble calls sensitive, and not once it has said so.
+    mac.facts.parts[0].role = "AXButton"
+    let id = await control.look().id
+    #expect(try await auto(id, "sensitive") == .bool(false))
+    #expect(try await auto(id) == .bool(false))
+}
+
+/// Opening is `auto` only for what the person put on the list.
+@Test func openingInAuto() async throws {
+    let mac = FakeMac()
+    func auto(_ settings: ControlSettings, _ level: String = "routine") async throws -> JSONValue? {
+        // "Once" for this chat, if it is asked.
+        let control = controller(mac, settings, ask: .once)
+        _ = await control.look()
+        let check: [String: JSONValue] = [
+            "action": .string("open"), "level": .string(level), "params": .object(["app": .string(app)]),
+        ]
+        return try await control.handle(request(.check, check)).get()["auto"]
+    }
+    let allowed = settings(enabled: true, allowed: [app])
+    #expect(try await auto(allowed) == .bool(true))
+    #expect(try await auto(settings(enabled: true, allowed: [app], onItsOwnApps: [app])) == .bool(true))
+    #expect(try await auto(allowed, "sensitive") == .bool(false))
+    #expect(try await auto(settings(enabled: true)) == .bool(false))
+    #expect(try await auto(settings(enabled: true, allowed: ["x.y"])) == .bool(false))
+    // Another app under the same id, or one without a signer.
+    for other in ["team:OTHER", nil] {
+        (mac.signedBy, mac.windowOf) = (other, other)
+        #expect(try await auto(allowed) == .bool(false))
+    }
 }

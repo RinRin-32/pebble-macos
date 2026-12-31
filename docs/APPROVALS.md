@@ -79,18 +79,39 @@ sensitive**, also a button with a name it does not know, or without one.
 
 - **Harmless:** tabs, rows of a list, menus and boxes that open, scrolling, text
   fields, and buttons with names such as Back, Search, Cancel or New Note. In a
-  dialog only Cancel and the like.
+  dialog only Cancel and the like, and Close only if there is no Cancel.
 - **Sensitive by name**, wherever it stands: sending, buying, deleting, sharing,
-  signing in, allowing and so on. The names are known in English and Japanese.
+  signing in, allowing, archiving, blocking, ejecting, shutting down and so on. The names are known in English and Japanese.
 - **Shortcuts** go by the name of their menu entry, whatever the keys: an entry
   with an unknown name is sensitive.
+- **Losing text:** a change while more than 10 characters are marked is
+  sensitive, also when the app does not say how many. Typing into a field of one
+  line that does not have the keyboard yet replaces all of it.
 - **Keys:** moving, copying, undo and typing in a text field are routine. Return
   is sensitive except in a search field and in Notes and TextEdit, since
   messengers send on it. So is a line break that goes out as a key.
 - **Pasting** is sensitive: the app does not know what the clipboard holds.
-- **Finder:** opening something is sensitive, it can start any app.
+- **Finder:** opening something is sensitive, it can start any app. So are undo
+  and redo, which move and delete files. In Notes and TextEdit undo is routine.
 - **Calculator:** its digits and other keys are routine, too.
 - Characters that stand for keys, such as delete or escape, are refused in text.
+
+## Auto
+
+A chat on Auto runs a small part of what is routine without asking, in apps that
+are allowed. `check` calls it `auto`:
+
+- opening an app that is Allowed or On its own in Settings, not one allowed once
+- scrolling, everywhere
+- a click into a text by ref, and in a text the arrow keys, home, end, page up and down
+- tabs, and buttons and menu entries named Back, Search, Find, Zoom or Actual Size
+- Calculator: its buttons, digits, return and delete
+- Notes and TextEdit: typing while nothing is marked
+
+Never in a dialog, or in a window that shows a web page, as Electron apps do. All
+else that is routine is asked in the chat: rows of lists, menus, saving, escape,
+return in a search field, opening an app that is not on the list. So are arrow keys on sliders, radio buttons,
+pop-ups and steppers.
 
 ## Limits
 
