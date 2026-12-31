@@ -15,6 +15,8 @@ params of calendar and reminder actions (see there); an unknown `type` or
 `platform` is `macos` or `ios`. `capabilities` says what the device can do now:
 `computer`, `calendar`, `reminders`, `location`, `home`. Pebble offers a chat only the matching
 tools, and `status` may change the list. `permissions` depends on the platform.
+`enabled` is false when nothing is switched on: pebble then ignores `capabilities`.
+A Mac with computer use off and the calendar on is `enabled`, without `computer`.
 
 ```json
 {"type":"hello","protocol":1,"device_id":"<uuid made on first run>","name":"My Mac","app_version":"0.1.0","platform":"macos","enabled":true,"capabilities":["computer"],"permissions":{"screen":true,"accessibility":true}}
@@ -25,9 +27,10 @@ tools, and `status` may change the list. `permissions` depends on the platform.
 ```
 
 `stopped` means the person pressed Stop; it is sent for each chat that was using
-the device. The app then answers every request of every chat with `stopped`, and
-its `status` says `"enabled":false`, until the person switches computer use on
-again on the Mac.
+the device. The app then answers every computer use request of every chat with
+`stopped`, and its `status` no longer has `computer`, until the person switches
+computer use on again on the Mac. Calendar and reminders have switches of their
+own: Stop ends their requests that are there, later ones are answered as before.
 
 ## Pebble to app
 
@@ -37,7 +40,8 @@ again on the Mac.
 {"type":"cancel","id":"<request id>"}
 ```
 
-Requests of one device run one at a time, in order. A request the app has not
+Requests of one device run one at a time, in order; calendar and reminder
+requests of a Mac run beside those of `computer`, also one at a time. A request the app has not
 finished within `timeout_ms` is answered with `timeout`. A cancelled request
 is not answered. `observe` has a long `timeout_ms`, because the person may be
 asked first.
@@ -139,7 +143,7 @@ A `capture_id` is valid for one action. If the window, or the element meant,
 changed since then, the app answers `stale` and does nothing. Values of
 password fields are never sent.
 
-## Actions: calendar and reminders
+## Actions: calendar and reminders (iOS and macOS)
 
 Times are ISO 8601 with offset; all-day events use dates. `calendar_id` and
 `list_id` come from the lists. Only calendars and lists the person switched on
@@ -155,7 +159,7 @@ in the app are visible.
 | `reminder_lists` | | `lists`: `[{id, name, writable}]` |
 | `reminder_items` | `list_id?`, `done` (bool) | `items`: `[{id, list_id, title, due?, done, notes?}]`, `more` |
 | `reminder_create` | `list_id`, `title`, `due?`, `notes?` | `item` |
-| `reminder_complete` | `id`, `expect` (`title`), `done` | `item` |
+| `reminder_complete` | `id`, `expect` (`title`, `due?`), `done` | `item` |
 
 `expect` is what the person saw when approving; a mismatch is `stale`. Updating
 or deleting a repeating event touches that one occurrence only.
@@ -168,14 +172,26 @@ Details both sides rely on:
 - `expect.notes` and `expect.location` are the full text; an empty string means
   there was none. Missing means not compared, so pebble sends them whenever the
   person saw them or the change replaces them.
+- `expect.due` is `due` as it was sent; an empty string means there was none.
+  Missing means not compared. Pebble should always send it: a repeating reminder
+  keeps its id and title from one day to the next.
+- `all_day` alone changes nothing: it has to fit `start` and `end`, else `failed`.
+- A text that makes an answer too large is shortened and ends in "… (shortened)";
+  no entry is left out for it. As `expect` such a text is `stale`.
 - `alert_minutes` in an update: missing keeps the alerts, a number replaces them
   all with one, `null` removes them.
 - `others` is true for an event with other people in it. Changing or deleting it
   is answered `denied`, so pebble can say no without asking.
 - Params a calendar or reminder action does not have, also inside `expect`, are
   answered `failed`, never ignored: a dropped one would be reported as done.
-- iOS sends `permissions` with `calendar`, `reminders` and `changes` (bool). With
-  `changes` false, a change is answered `denied`.
+- The app sends `permissions` with `calendar`, `reminders` and `changes` (bool).
+  With `changes` false, a change is answered `denied`.
+- `timeout` means that the change may have been saved, also when macOS does not
+  say. Any other error means that nothing was changed. When Stop or a switch
+  ends a change that is running, the answer waits until it is known: the entry if
+  it was saved, `timeout` if that is unclear, else `stopped` or `off`.
+- Ids belong to the device that sent them. On another one they are `stale`.
+- The Mac answers `locked` while its screen is locked.
 
 ## Actions: location (iOS)
 
@@ -206,6 +222,6 @@ false, and so has every scene that contains one. The app refuses them with
 `blocked` the app can never be used · `denied` the person refused the app ·
 `stale` look again · `timeout` · `unsupported` · `failed`
 
-Once an acting request has sent anything to an app, it ends with `failed`,
+Once a `computer` request has sent anything to an app, it ends with `failed`,
 `stopped` or `timeout`, or with the connection (`disconnected` in pebble), never
 with another code. It may then have been done, in part or fully.

@@ -2,7 +2,7 @@
 
 A Mac app for [pebble](https://github.com/RinRin-32/pebble): your pebble in its
 own window, and, when you switch it on, an agent that can use the Mac apps you
-allow.
+allow, and see the calendars and reminders you pick.
 
 **Early work.**
 
@@ -33,6 +33,9 @@ PEBBLE_SIGN_IDENTITY="Apple Development: …" scripts/bundle.sh
 4. While a chat uses the Mac, the menu bar shows a red **Stop**. ⌃⌥⌘ and the
    period key does the same from anywhere. Stop holds for every chat until you
    switch computer use on again.
+5. Calendar and Reminders have switches of their own in Settings, off at first.
+   Pick what pebble may see, and whether it may make changes. It asks in the chat
+   before each one.
 
 ## More
 

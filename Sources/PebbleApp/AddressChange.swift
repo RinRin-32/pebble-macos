@@ -5,10 +5,12 @@ import WebKit
 @MainActor
 enum AddressChange {
     static func run(
-        to address: PebbleAddress, computer: ComputerUse, connection: DeviceConnection, store: WKWebsiteDataStore
+        to address: PebbleAddress, computer: ComputerUse, entries: Entries, connection: DeviceConnection,
+        store: WKWebsiteDataStore
     ) async {
         connection.update(address: nil, cookie: nil)
         await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        entries.forget()
         computer.setAddress(address)
     }
 }

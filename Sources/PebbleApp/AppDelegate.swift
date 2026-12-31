@@ -1,4 +1,5 @@
 import AppKit
+import PebbleControl
 import PebbleProtocol
 import SwiftUI
 import WebKit
@@ -10,6 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let questions = QuestionPanel()
     private let touchID = TouchID()
     private lazy var computer = ComputerUse(preferences: preferences, authenticator: touchID)
+    private let entries = Entries(store: EventKitStore())
+    private var entryTimer: Timer?
     private lazy var connection = DeviceConnection(
         computer: computer, deviceID: preferences.deviceID,
         name: Host.current().localizedName ?? "Mac",
@@ -39,6 +42,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         computer.showSaved = { [questions] in await questions.confirm($0) }
         computer.showAction = { [questions] action, chat in await questions.show(action, chat) }
         computer.start(Control.make)
+        entries.connect(to: computer, isLocked: { RealMac().isLocked })
+        entryTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [entries] _ in
+            MainActor.assumeIsolated {
+                // Nothing to look for while both are off.
+                if entries.access.hasEntries { Task { await entries.refresh(lists: false) } }
+            }
+        }
+        entryTimer?.fire()
         let stopKey = StopKey { [computer] in computer.stop() }
         self.stopKey = stopKey
         statusMenu = StatusMenu(
@@ -70,11 +81,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var status: DeviceStatus {
-        let ready = computer.isOn && permissions.screen && permissions.accessibility
-        return DeviceStatus(
-            enabled: computer.isOn, capabilities: ready ? ["computer"] : [],
-            permissions: ["screen": permissions.screen, "accessibility": permissions.accessibility],
-            approves: touchID.isAvailable)
+        DeviceStatus(
+            computerIsOn: computer.isOn, screen: permissions.screen, accessibility: permissions.accessibility,
+            approves: touchID.isAvailable, entries: entries.access, granted: entries.granted)
     }
 
     // MARK: Pebble
@@ -101,7 +110,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.contentView = nil
         Task {
             await AddressChange.run(
-                to: address, computer: computer, connection: connection, store: WKWebsiteDataStore.default())
+                to: address, computer: computer, entries: entries, connection: connection,
+                store: WKWebsiteDataStore.default())
             showPebble()
         }
     }
@@ -133,7 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let window = NSWindow(
                 contentViewController: NSHostingController(
                     rootView: SettingsView(
-                        preferences: preferences, computer: computer, connection: connection,
+                        preferences: preferences, computer: computer, entries: entries, connection: connection,
                         permissions: permissions, hasStopKey: stopKey?.isRegistered ?? false,
                         saveAddress: { [weak self] in self?.save($0) })))
             window.title = "Settings"

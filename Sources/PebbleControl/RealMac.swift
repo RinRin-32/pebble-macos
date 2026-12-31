@@ -3,6 +3,8 @@ import PebbleProtocol
 import ScreenCaptureKit
 
 public struct RealMac: MacSystem {
+    public init() {}
+
     /// Also true while another user is at the screen, or when it cannot be told.
     public var isLocked: Bool { Self.isLocked(CGSessionCopyCurrentDictionary() as? [String: Any]) }
 

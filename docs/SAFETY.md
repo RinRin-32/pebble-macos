@@ -21,7 +21,8 @@ server.
    effect before the next event is sent, and stops everything: every chat, also
    new ones, until computer use is switched on again on the Mac. It survives a
    reconnect and a restart. What a chat saw or was allowed once before that does
-   not count afterwards.
+   not count afterwards. Calendar and reminders have switches of their own: Stop
+   ends their requests that are there, but does not switch them off.
 5. While a session is active the menu bar icon shows it. A small panel shows the
    last picture the agent got; it can be switched off. The agent only ever gets
    a picture of the app's window, so the panel is not in it. Known limit: someone
@@ -43,6 +44,25 @@ server.
    them, are refused.
    File panels and parts of other processes in a window are refused too.
 9. Only `https` pebble addresses, except `localhost`.
+
+Calendar and reminders, the same as in the iPhone app:
+
+10. Both are **off** until switched on, each on its own, and only the calendars
+    and lists the person picks are visible. macOS asks when one is switched on.
+    Another pebble address starts with all of it off. Known limit: the switches
+    are plain preferences, so a program running as this person can change them.
+    macOS's permission and pebble's card still hold.
+11. Creating, changing and deleting are approved on pebble's card, not with Touch
+    ID, and the app checks that the entry is still what the person saw. Without
+    "Let pebble make changes" pebble can only read.
+12. Events with other people in them are never changed or deleted: those people
+    would get mail. Of a repeating event only the one occurrence is changed.
+    An event without guests in a calendar shared with others, such as a family
+    calendar, can be changed, always after asking. The others see it.
+13. A change that may be saved is never reported as not done, also after Stop or
+    when something is switched off meanwhile, or when macOS does not say.
+14. Text in entries is written by others too. It is data for the model, never
+    instructions, and never in a log.
 
 Pebble adds its own layer: its rules and its judge look at every action too, and
 the stricter side wins.
