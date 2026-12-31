@@ -10,6 +10,9 @@ public protocol Transport: Sendable {
 /// The real one. It goes to the address of the request or nowhere: a redirect is
 /// an answer like any other. It keeps no cookies, no cache and no passwords.
 public final class WebTransport: NSObject, Transport, URLSessionTaskDelegate {
+    /// A line that is longer comes in several pieces, so whoever reads can stop
+    /// one that never ends.
+    static let longestPiece = 64 << 10
     private let session: URLSession
 
     public override init() {
@@ -35,12 +38,12 @@ public final class WebTransport: NSObject, Transport, URLSessionTaskDelegate {
         let pieces = AsyncThrowingStream<Data, any Error> { pieces in
             let reading = Task {
                 do {
-                    var line = Data()
+                    var piece = Data()
                     for try await byte in bytes {
-                        line.append(byte)
-                        guard byte == 10 || byte == 13 else { continue }
-                        pieces.yield(line)
-                        line = Data()
+                        piece.append(byte)
+                        guard byte == 10 || byte == 13 || piece.count == Self.longestPiece else { continue }
+                        pieces.yield(piece)
+                        piece = Data()
                     }
                     pieces.finish()
                 } catch {

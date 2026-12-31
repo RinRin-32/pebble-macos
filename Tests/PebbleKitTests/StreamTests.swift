@@ -213,12 +213,21 @@ private func all(_ stream: AsyncStream<StreamNews>) async -> [StreamNews] {
 
     @Test func waitsLongerEachTimeAndLessAfterAGoodConnection() async {
         let waited = OSAllocatedUnfairLock(initialState: [Duration]())
+        let gate = Gate()
         let bad = Connection(lines: [.fail(.timedOut)])
-        let good = Connection(lines: [.wait { [clock] in clock.pass(10) }, .fail(.timedOut)])
+        // However long pebble says nothing, that is no good connection.
+        let silent = Connection(lines: [.wait { [clock] in clock.pass(20) }, .fail(.timedOut)])
+        let good = Connection(lines: [
+            .text(": ping\n\n"),
+            .wait { [clock] in
+                await gate.wait()
+                clock.pass(10)
+            }, .fail(.timedOut),
+        ])
         let client = PebbleClient(
-            address: home, store: MemoryLogins(login("old")), transport: FakeStreams([bad, bad, bad, good, bad]),
+            address: home, store: MemoryLogins(login("old")), transport: FakeStreams([bad, bad, silent, good, bad]),
             now: { [clock] in clock.now }, sleep: { time in waited.withLock { $0.append(time) } })
-        _ = await all(client.events(["x"]))
+        for await one in client.events(["x"]).prefix(50) where one == .connected { gate.open() }
         let seconds = waited.withLock { $0.map { $0 / .seconds(1) } }
         #expect(seconds.count == 5)
         for (got, meant) in zip(seconds, [1.0, 2, 4, 1, 2]) { #expect((meant * 0.8...meant * 1.2).contains(got)) }
@@ -256,5 +265,40 @@ private func all(_ stream: AsyncStream<StreamNews>) async -> [StreamNews] {
             }
         }
         #expect(found == [event("a", id: 1)])
+    }
+
+    /// The limit is of no use if the line is collected before the parser sees it.
+    @Test func aLineWithoutEndIsStoppedOverTheNetwork() async throws {
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"
+        let server = try await LocalServer(head + "data: " + String(repeating: "x", count: 1 << 20))
+        defer { server.stop() }
+        let (pieces, _) = try await WebTransport().open(URLRequest(url: server.address.url))
+        var parser = EventParser(limit: 200_000)
+        await #expect(throws: EventParser.TooLong.self) {
+            for try await piece in pieces {
+                #expect(piece.count <= WebTransport.longestPiece)
+                for byte in piece { _ = try parser.take(byte) }
+            }
+        }
+    }
+
+    /// Not only the reading stops: pebble must not go on sending to nobody.
+    @Test func theConnectionIsClosedWhenNobodyListens() async throws {
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"
+        let server = try await LocalServer(head + "data: a\n\n", stays: true)
+        defer { server.stop() }
+        var request = URLRequest(url: server.address.url)
+        // Far beyond the time limit, so that silence is not what closes it.
+        request.timeoutInterval = 600
+        let transport = WebTransport()
+        let (pieces, _) = try await transport.open(request)
+        let gate = Gate()
+        let reading = Task {
+            for try await _ in pieces { gate.open() }
+        }
+        await gate.wait()
+        reading.cancel()
+        await server.isClosed()
+        #expect(!Task.isCancelled)
     }
 }

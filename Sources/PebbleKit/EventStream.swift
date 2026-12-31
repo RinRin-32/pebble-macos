@@ -31,6 +31,9 @@ extension PebbleClient {
 
     /// Listens until nobody reads any more. After a loss it goes on behind the
     /// last event it got. `after` is the `cursor` of a chat's history; 0 counts too.
+    ///
+    /// After signing out nothing more comes, but `.ended` can take half a minute.
+    /// So a view goes away with the login and does not wait for it.
     public nonisolated func events(
         _ path: [String], query: [String: String] = [:], after: Int? = nil
     ) -> AsyncStream<StreamNews> {
@@ -51,19 +54,20 @@ extension PebbleClient {
         // The one who began to listen. For somebody else it ends.
         var mine: Int?
         while !Task.isCancelled {
-            let began = now()
-            let problem = await listenOnce(path, query: query, last: &last, mine: &mine, tell: tell)
+            var connected: Date?
+            let problem = await listenOnce(
+                path, query: query, last: &last, mine: &mine, connected: &connected, tell: tell)
             if Task.isCancelled { return }
             if problem.isFinal { return tell(.ended(problem)) }
             tell(.lost(problem))
-            if now().timeIntervalSince(began) >= Self.good { waits.reset() }
+            if let connected, now().timeIntervalSince(connected) >= Self.good { waits.reset() }
             guard (try? await sleep(waits.delay())) != nil else { return }
         }
     }
 
     /// One connection. Returns why it ended.
     private func listenOnce(
-        _ path: [String], query: [String: String], last: inout Int?, mine: inout Int?,
+        _ path: [String], query: [String: String], last: inout Int?, mine: inout Int?, connected: inout Date?,
         tell: @Sendable (StreamNews) -> Void
     ) async -> PebbleError {
         do {
@@ -89,7 +93,6 @@ extension PebbleClient {
             }
             guard response.mimeType == "text/event-stream" else { return .notPebble }
             var parser = EventParser()
-            var isConnected = false
             for try await chunk in chunks {
                 // Nothing for somebody who has logged out.
                 guard person == mine else { return .signedOut }
@@ -99,9 +102,9 @@ extension PebbleClient {
                     let event = try parser.take(byte)
                     // The console answers 200 also when the chat's node refused.
                     if let event, event.name == "error" { return Self.refusal(event) }
-                    if parser.isAlive, !isConnected {
+                    if parser.isAlive, connected == nil {
+                        connected = now()
                         tell(.connected)
-                        isConnected = true
                     }
                     guard let event else { continue }
                     tell(.event(event))

@@ -146,18 +146,26 @@ final class Gate: Sendable {
 final class LocalServer: Sendable {
     private let listener: NWListener
     let requests = OSAllocatedUnfairLock(initialState: [String]())
+    private let closed = AsyncStream.makeStream(of: Void.self)
 
-    /// `stays`: the connection is left open after the answer.
+    /// `stays`: the connection is left open after the answer, until the other side closes it.
     init(_ answer: String, stays: Bool = false) async throws {
         let parameters = NWParameters.tcp
         parameters.requiredInterfaceType = .loopback
         listener = try NWListener(using: parameters)
         let queue = DispatchQueue(label: "server")
-        listener.newConnectionHandler = { [requests] connection in
+        listener.newConnectionHandler = { [requests, closed] connection in
             connection.start(queue: queue)
             connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in
                 requests.withLock { $0.append(String(decoding: data ?? Data(), as: UTF8.self)) }
-                if stays { return connection.send(content: Data(answer.utf8), completion: .idempotent) }
+                if stays {
+                    connection.send(content: Data(answer.utf8), completion: .idempotent)
+                    // Nothing more is asked, so this returns when the connection is closed.
+                    return connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, _, _ in
+                        closed.continuation.finish()
+                        connection.cancel()
+                    }
+                }
                 connection.send(
                     content: Data(answer.utf8), isComplete: true,
                     completion: .contentProcessed { _ in connection.cancel() })
@@ -170,4 +178,6 @@ final class LocalServer: Sendable {
     }
     var address: PebbleAddress { PebbleAddress("http://localhost:\(listener.port!.rawValue)")! }
     func stop() { listener.cancel() }
+    /// Until the other side has closed a connection that stays.
+    func isClosed() async { for await _ in closed.stream {} }
 }
