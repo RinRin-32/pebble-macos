@@ -1,0 +1,267 @@
+import AppKit
+import SwiftUI
+import WebKit
+
+/// Pebble's page in a window, with everything a browser would do around it.
+@MainActor
+final class WebPane: NSObject {
+    let view = NSView()
+    let webView: WKWebView
+    var openSettings: () -> Void = {}
+    var openInBrowser: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    /// Asks where to save a download. Nil cancels it.
+    lazy var chooseDestination: @MainActor (String) async -> URL? = { [weak self] name in
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = name
+        guard let window = self?.view.window, await panel.beginSheetModal(for: window) == .OK else { return nil }
+        return panel.url
+    }
+    private let address: PebbleAddress
+    private var policy: NavigationPolicy
+    private(set) var problem: String?
+    private var cover: NSView?
+    /// Windows the page opened, until they are closed.
+    private(set) var children: [ObjectIdentifier: (window: NSWindow, pane: WebPane)] = [:]
+    /// Finished downloads move from a temporary file to the chosen place.
+    private var downloads: [ObjectIdentifier: (temporary: URL, final: URL)] = [:]
+    fileprivate var closeWindow: () -> Void = {}
+
+    init(address: PebbleAddress, configuration: WKWebViewConfiguration? = nil) {
+        self.address = address
+        policy = NavigationPolicy(address: address)
+        let configuration = configuration ?? WKWebViewConfiguration()
+        configuration.preferences.isElementFullscreenEnabled = true
+        webView = WKWebView(frame: .zero, configuration: configuration)
+        super.init()
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.allowsBackForwardNavigationGestures = true
+        fill(view, with: webView)
+        #if DEBUG
+            webView.isInspectable = true
+        #endif
+    }
+
+    func load() {
+        webView.load(URLRequest(url: address.url))
+    }
+
+    func reload() {
+        cover == nil && webView.url != nil ? _ = webView.reload() : retry()
+    }
+
+    private func retry() {
+        // The page that failed, when it was one of pebble's.
+        let url = address.contains(webView.url) ? webView.url! : address.url
+        webView.load(URLRequest(url: url))
+    }
+
+    private func show(problem: String?) {
+        cover?.removeFromSuperview()
+        cover = nil
+        self.problem = problem
+        webView.isHidden = problem != nil
+        guard let problem else { return }
+        let page = NSHostingView(
+            rootView: ProblemPage(
+                host: address.host, problem: problem, retry: { [weak self] in self?.retry() },
+                settings: { [weak self] in self?.openSettings() }))
+        fill(view, with: page)
+        cover = page
+    }
+
+    private func alert(_ text: String) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = address.host
+        alert.informativeText = text
+        return alert
+    }
+
+    private func run(_ alert: NSAlert) async -> NSApplication.ModalResponse {
+        guard let window = view.window else { return .cancel }
+        return await alert.beginSheetModal(for: window)
+    }
+}
+
+@MainActor
+func fill(_ outer: NSView, with inner: NSView) {
+    inner.frame = outer.bounds
+    inner.autoresizingMask = [.width, .height]
+    outer.addSubview(inner)
+}
+
+extension WebPane: WKNavigationDelegate {
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        let url = action.request.url
+        // No target frame: a new window, decided in createWebViewWith.
+        guard let frame = action.targetFrame else { return .allow }
+        switch policy.decide(url, mainFrame: frame.isMainFrame, clicked: action.navigationType == .linkActivated) {
+        case .allow: return action.shouldPerformDownload ? .download : .allow
+        case .cancel: return .cancel
+        case .openInBrowser:
+            if let url { openInBrowser(url) }
+            return .cancel
+        }
+    }
+
+    func webView(
+        _ webView: WKWebView, decidePolicyFor response: WKNavigationResponse
+    ) async -> WKNavigationResponsePolicy {
+        let http = response.response as? HTTPURLResponse
+        if response.isForMainFrame, let status = http?.statusCode, (502...504).contains(status) {
+            show(problem: "The server answered with error \(status).")
+            return .cancel
+        }
+        let disposition = http?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased() ?? ""
+        return !response.canShowMIMEType || disposition.hasPrefix("attachment") ? .download : .allow
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { show(problem: nil) }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        let error = error as NSError
+        // Replaced by another navigation, or turned into a download.
+        if error.code == NSURLErrorCancelled || (error.domain == "WebKitErrorDomain" && error.code == 102) { return }
+        show(problem: error.localizedDescription)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        show(problem: "The page stopped working.")
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+}
+
+extension WebPane: WKUIDelegate {
+    func webView(
+        _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+        for action: WKNavigationAction, windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        let url = action.request.url
+        let clicked = action.navigationType == .linkActivated
+        let blank = url == nil || url?.absoluteString.isEmpty == true
+        // A copy: a new window does not change where this one is.
+        var policy = policy
+        switch blank ? .allow : policy.decide(url, mainFrame: true, clicked: clicked) {
+        case .cancel: return nil
+        case .openInBrowser:
+            if let url { openInBrowser(url) }
+            return nil
+        case .allow: break
+        }
+        let pane = WebPane(address: address, configuration: configuration)
+        pane.openSettings = openSettings
+        pane.openInBrowser = openInBrowser
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.title = address.host
+        window.contentView = pane.view
+        window.delegate = self
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        pane.closeWindow = { [weak window] in window?.close() }
+        children[ObjectIdentifier(window)] = (window, pane)
+        return pane.webView
+    }
+
+    func webViewDidClose(_ webView: WKWebView) { closeWindow() }
+
+    func webView(
+        _ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
+        initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType
+    ) async -> WKPermissionDecision {
+        let isPebble = address.contains(scheme: origin.protocol, host: origin.host, port: origin.port)
+        return isPebble && frame.isMainFrame ? .prompt : .deny
+    }
+
+    func webView(
+        _ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo
+    ) async -> [URL]? {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.canChooseFiles = true
+        guard let window = view.window else { return nil }
+        return await panel.beginSheetModal(for: window) == .OK ? panel.urls : nil
+    }
+
+    func webView(
+        _ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo
+    ) async {
+        _ = await run(alert(message))
+    }
+
+    func webView(
+        _ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo
+    ) async -> Bool {
+        let alert = alert(message)
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        return await run(alert) == .alertFirstButtonReturn
+    }
+
+    func webView(
+        _ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+        initiatedByFrame frame: WKFrameInfo
+    ) async -> String? {
+        let alert = alert(prompt)
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.stringValue = defaultText ?? ""
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        return await run(alert) == .alertFirstButtonReturn ? field.stringValue : nil
+    }
+}
+
+extension WebPane: NSWindowDelegate {
+    func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow else { return }
+        children[ObjectIdentifier(window)] = nil
+    }
+}
+
+extension WebPane: WKDownloadDelegate {
+    func download(
+        _ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String
+    ) async -> URL? {
+        guard let final = await chooseDestination(suggestedFilename) else { return nil }
+        let temporary = FileManager.default.temporaryDirectory.appending(path: "pebble-\(UUID().uuidString)")
+        downloads[ObjectIdentifier(download)] = (temporary, final)
+        return temporary
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let (temporary, final) = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        do {
+            if FileManager.default.fileExists(atPath: final.path) {
+                _ = try FileManager.default.replaceItemAt(final, withItemAt: temporary)
+            } else {
+                try FileManager.default.moveItem(at: temporary, to: final)
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: temporary)
+            downloadFailed(error)
+        }
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
+        guard let (temporary, _) = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        try? FileManager.default.removeItem(at: temporary)
+        downloadFailed(error)
+    }
+
+    private func downloadFailed(_ error: any Error) {
+        let alert = alert("The file could not be saved. \(error.localizedDescription)")
+        Task { _ = await run(alert) }
+    }
+}

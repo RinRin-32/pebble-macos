@@ -1,0 +1,33 @@
+#!/bin/bash
+# Builds dist/pebble.app. Does not install or start it.
+#
+#   scripts/bundle.sh                               ad hoc signature
+#   PEBBLE_SIGN_IDENTITY="Apple Development: …" scripts/bundle.sh
+#
+# macOS ties Screen Recording and Accessibility to the signature. With an ad hoc
+# one they have to be granted again after every build.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+configuration="${PEBBLE_CONFIGURATION:-release}"
+identity="${PEBBLE_SIGN_IDENTITY:--}"
+app="dist/pebble.app"
+
+swift build -c "$configuration" --product PebbleApp
+bin="$(swift build -c "$configuration" --product PebbleApp --show-bin-path)"
+
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp "$bin/PebbleApp" "$app/Contents/MacOS/pebble"
+cp scripts/Info.plist "$app/Contents/Info.plist"
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+swift scripts/icon.swift "$work/AppIcon.iconset"
+iconutil -c icns -o "$app/Contents/Resources/AppIcon.icns" "$work/AppIcon.iconset"
+
+timestamp=--timestamp
+[ "$identity" = "-" ] && timestamp=--timestamp=none
+codesign --force --options runtime "$timestamp" --entitlements scripts/entitlements.plist --sign "$identity" "$app"
+codesign --verify --strict "$app"
+echo "Built $app"
