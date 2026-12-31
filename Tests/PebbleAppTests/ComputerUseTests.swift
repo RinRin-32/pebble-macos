@@ -1,0 +1,163 @@
+import Foundation
+import PebbleProtocol
+import Testing
+@testable import PebbleApp
+
+@MainActor
+struct ComputerUseTests {
+    final class Sent { var frames: [AppFrame] = [] }
+    let preferences = freshPreferences()
+    let sent = Sent()
+
+    func make(_ control: FakeControl, on: Bool = true) -> ComputerUse {
+        let computer = ComputerUse(preferences: preferences)
+        computer.send = { [sent] in sent.frames.append($0) }
+        computer.start { _ in control }
+        if on { computer.setOn(true) }
+        return computer
+    }
+
+    func errors() -> [String: ErrorCode] {
+        var codes: [String: ErrorCode] = [:]
+        for case .result(let id, .failure(let error)) in sent.frames { codes[id] = error.code }
+        return codes
+    }
+
+    @Test func offByDefault() {
+        let control = FakeControl()
+        let computer = make(control, on: false)
+        #expect(control.settings?.enabled == false)
+        computer.receive(request("1"))
+        #expect(errors() == ["1": .off])
+        #expect(control.handled.isEmpty && computer.active.isEmpty)
+    }
+
+    @Test func oneAtATimeInOrder() async {
+        let control = FakeControl()
+        let computer = make(control)
+        for i in 1...5 { computer.receive(request("\(i)")) }
+        #expect(await eventually { sent.frames.count == 5 })
+        #expect(
+            sent.frames
+                == (1...5).map { .result(id: "\($0)", .success(.object(["echo": .string("\($0)")]))) })
+    }
+
+    @Test func endFinishesTheChat() async {
+        let computer = make(FakeControl())
+        computer.receive(request("1", app: "com.example.a"))
+        #expect(await eventually { sent.frames.count == 1 })
+        #expect(computer.active.map(\.app) == ["com.example.a"])
+        computer.receive(request("2", .end))
+        #expect(await eventually { sent.frames.count == 2 })
+        #expect(computer.active.isEmpty)
+    }
+
+    @Test func stopHoldsUntilAllowedAgain() async {
+        let control = FakeControl(slow: true)
+        let computer = make(control)
+        computer.receive(request("1", chat: "a"))
+        computer.receive(request("2", chat: "b"))
+        #expect(await eventually { control.handled == ["a:observe"] })
+
+        computer.stop()
+        // The rules changed and every answer went out before stop() returned.
+        #expect(control.settings?.stoppedChats == ["a", "b"])
+        #expect(errors() == ["1": .stopped, "2": .stopped])
+        #expect(sent.frames.suffix(2) == [.stopped(chat: "a"), .stopped(chat: "b")])
+        #expect(computer.active.isEmpty)
+        #expect(await eventually { control.cancelled == 1 })
+
+        computer.receive(request("3", chat: "a"))
+        #expect(errors()["3"] == .stopped)
+        computer.allowAgain(ChatSession(id: "a", title: ""))
+        #expect(control.settings?.stoppedChats == ["b"])
+        computer.receive(request("4", chat: "a"))
+        #expect(await eventually { control.handled == ["a:observe", "a:observe"] })
+    }
+
+    @Test func switchingOffAnswersEverything() async {
+        let control = FakeControl(slow: true)
+        let computer = make(control)
+        computer.receive(request("1"))
+        computer.receive(request("2"))
+        computer.setOn(false)
+        #expect(control.settings?.enabled == false)
+        #expect(errors() == ["1": .off, "2": .off])
+    }
+
+    @Test func timeoutAndCancel() async {
+        let control = FakeControl(slow: true)
+        let computer = make(control)
+        computer.receive(request("1", within: .milliseconds(50)))
+        computer.receive(request("2"))
+        #expect(await eventually { errors()["1"] == .timeout })
+        #expect(await eventually { control.handled.count == 2 })
+        computer.cancel("2")
+        #expect(await eventually { control.cancelled == 2 })
+        #expect(sent.frames.count == 1)
+    }
+
+    @Test func lostConnectionEndsTheChats() async {
+        let control = FakeControl(slow: true)
+        let computer = make(control)
+        computer.receive(request("1", chat: "a"))
+        #expect(await eventually { control.handled.count == 1 })
+        computer.disconnected()
+        #expect(await eventually { control.handled == ["a:observe", "a:end"] })
+        #expect(sent.frames.isEmpty && computer.active.isEmpty)
+    }
+
+    @Test func calendarIsNotForTheMac() {
+        let computer = make(FakeControl())
+        computer.receive(request("1", .calendarList))
+        #expect(errors() == ["1": .unsupported])
+    }
+
+    @Test func alwaysIsRememberedAndBlockedIsNeverAsked() async {
+        let computer = ComputerUse(preferences: preferences)
+        computer.send = { [sent] in sent.frames.append($0) }
+        var asked: [String] = []
+        computer.askPerson = { app, _ in
+            asked.append(app.bundleID)
+            return .always
+        }
+        computer.start { ask in FakeControl(ask: ask) }
+        computer.setOn(true)
+        computer.receive(request("1", app: "com.example.a"))
+        #expect(await eventually { sent.frames.count == 1 })
+        #expect(preferences.allowedApps.map(\.bundleID) == ["com.example.a"])
+
+        computer.block(AppInfo(bundleID: "com.example.a", name: "A"))
+        #expect(preferences.allowedApps.isEmpty)
+        computer.receive(request("2", app: "com.example.a"))
+        computer.receive(request("3", app: Preferences.ownBundleID))
+        #expect(await eventually { sent.frames.count == 3 })
+        #expect(errors() == ["2": .denied, "3": .denied])
+        #expect(asked == ["com.example.a"])
+    }
+
+    @Test func anAnswerAfterStopCountsAsNo() async {
+        let computer = ComputerUse(preferences: preferences)
+        computer.askPerson = { _, _ in
+            computer.stop()
+            return .always
+        }
+        computer.start { ask in FakeControl(ask: ask) }
+        computer.setOn(true)
+        computer.receive(request("1", app: "com.example.a"))
+        #expect(await eventually { !preferences.stoppedChats.isEmpty })
+        #expect(preferences.allowedApps.isEmpty)
+    }
+}
+
+@MainActor @Test func preferencesSurviveARestart() {
+    let store = UserDefaults(suiteName: "pebble-tests-\(UUID().uuidString)")!
+    let first = Preferences(store: store)
+    #expect(!first.computerUse && first.address == nil)
+    first.address = PebbleAddress("https://pebble.example")
+    first.computerUse = true
+    first.stoppedChats = [ChatSession(id: "c", title: "T")]
+    let second = Preferences(store: store)
+    #expect(second.deviceID == first.deviceID && second.address == first.address && second.computerUse)
+    #expect(second.controlSettings.stoppedChats == ["c"])
+}

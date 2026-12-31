@@ -11,5 +11,6 @@ let package = Package(
         .executableTarget(name: "PebbleApp", dependencies: ["PebbleProtocol", "PebbleControl"]),
         .testTarget(name: "PebbleProtocolTests", dependencies: ["PebbleProtocol"]),
         .testTarget(name: "PebbleControlTests", dependencies: ["PebbleControl"]),
+        .testTarget(name: "PebbleAppTests", dependencies: ["PebbleApp"]),
     ]
 )
