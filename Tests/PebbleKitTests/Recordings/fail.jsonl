@@ -1,0 +1,16 @@
+{"answer": "new", "body": {"correlation_id": "3d2ceabb45ac4781a5c37dba145af7c4", "status": "ok", "target_node": "node-1"}, "status": 200}
+{"answer": "open", "body": {"already_loaded": true, "name": "Broken", "ws_id": "3d2ceabb45ac4781a5c37dba145af7c4"}, "status": 200}
+{"answer": "history", "body": {"cursor": null, "messages": [], "ws_id": "3d2ceabb45ac4781a5c37dba145af7c4"}, "status": 200}
+{"data": {"model": "made-up", "model_alias": "default", "project_name": "", "skip_permissions": false, "type": "connected"}}
+{"data": {"acting_user_id": "506719864af145a5bb69b3a23a8a6b7f", "state": "idle", "type": "state_change", "ws_id": "3d2ceabb45ac4781a5c37dba145af7c4"}}
+{"asked": "send", "body": {"message": "FAIL now"}}
+{"answer": "send", "body": {"attached_ids": [], "dropped_attachment_ids": [], "status": "ok"}, "status": 200}
+{"data": {"_step": 0, "_ts": 1798741607720, "_turn_id": "7339a7ba9f9f", "turn_id": "7339a7ba9f9f", "type": "turn_start", "ws_id": "3d2ceabb45ac4781a5c37dba145af7c4"}, "id": 1}
+{"data": {"_step": 1, "_ts": 1798741607733, "_turn_id": "7339a7ba9f9f", "acting_user_id": "506719864af145a5bb69b3a23a8a6b7f", "state": "thinking", "type": "state_change", "ws_id": "3d2ceabb45ac4781a5c37dba145af7c4"}, "id": 2}
+{"data": {"_step": 1, "_ts": 1798741607733, "_turn_id": "7339a7ba9f9f", "type": "thinking_start", "ws_id": "3d2ceabb45ac4781a5c37dba145af7c4"}, "id": 3}
+{"data": {"_step": 1, "_ts": 1798741607736, "_turn_id": "7339a7ba9f9f", "type": "thinking_stop", "ws_id": "3d2ceabb45ac4781a5c37dba145af7c4"}, "id": 4}
+{"data": {"_step": 1, "_ts": 1798741607736, "_turn_id": "7339a7ba9f9f", "message": "BadRequestError: Error code: 400 - made-up failure", "type": "error", "ws_id": "3d2ceabb45ac4781a5c37dba145af7c4"}, "id": 5}
+{"data": {"_step": 1, "_ts": 1798741607737, "_turn_id": "7339a7ba9f9f", "acting_user_id": "506719864af145a5bb69b3a23a8a6b7f", "state": "error", "type": "state_change", "ws_id": "3d2ceabb45ac4781a5c37dba145af7c4"}, "id": 6}
+{"data": {"_step": 1, "_ts": 1798741607737, "_turn_id": "7339a7ba9f9f", "duration_ms": 16, "status": "failed", "steps": 1, "turn_id": "7339a7ba9f9f", "type": "turn_end", "ws_id": "3d2ceabb45ac4781a5c37dba145af7c4"}, "id": 7}
+{"data": {"_ts": 1798741607737, "type": "stream_end", "ws_id": "3d2ceabb45ac4781a5c37dba145af7c4"}, "id": 8}
+{"answer": "history", "body": {"cursor": null, "messages": [{"content": "FAIL now", "event_id": 0, "role": "user"}], "ws_id": "3d2ceabb45ac4781a5c37dba145af7c4"}, "status": 200}

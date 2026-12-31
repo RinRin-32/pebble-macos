@@ -32,22 +32,21 @@ extension PebbleClient {
     /// Listens until nobody reads any more. After a loss it goes on behind the
     /// last event it got. `after` is the `cursor` of a chat's history; 0 counts too.
     ///
+    /// A reader that is slow holds up the connection, not the memory. Pebble then
+    /// closes it, and it goes on behind the last event.
+    ///
     /// After signing out nothing more comes, but `.ended` can take half a minute.
     /// So a view goes away with the login and does not wait for it.
     public nonisolated func events(
         _ path: [String], query: [String: String] = [:], after: Int? = nil
-    ) -> AsyncStream<StreamNews> {
-        AsyncStream { news in
-            let listening = Task {
-                await self.listen(path, query: query, after: after) { news.yield($0) }
-                news.finish()
-            }
-            news.onTermination = { _ in listening.cancel() }
+    ) -> StreamNewsSequence {
+        StreamNewsSequence { news in
+            await self.listen(path, query: query, after: after) { await news.give($0) }
         }
     }
 
     private func listen(
-        _ path: [String], query: [String: String], after: Int?, tell: @Sendable (StreamNews) -> Void
+        _ path: [String], query: [String: String], after: Int?, tell: @Sendable (StreamNews) async -> Void
     ) async {
         var last = after
         var waits = Waits()
@@ -58,8 +57,8 @@ extension PebbleClient {
             let problem = await listenOnce(
                 path, query: query, last: &last, mine: &mine, connected: &connected, tell: tell)
             if Task.isCancelled { return }
-            if problem.isFinal { return tell(.ended(problem)) }
-            tell(.lost(problem))
+            if problem.isFinal { return await tell(.ended(problem)) }
+            await tell(.lost(problem))
             if let connected, now().timeIntervalSince(connected) >= Self.good { waits.reset() }
             guard (try? await sleep(waits.delay())) != nil else { return }
         }
@@ -68,7 +67,7 @@ extension PebbleClient {
     /// One connection. Returns why it ended.
     private func listenOnce(
         _ path: [String], query: [String: String], last: inout Int?, mine: inout Int?, connected: inout Date?,
-        tell: @Sendable (StreamNews) -> Void
+        tell: @Sendable (StreamNews) async -> Void
     ) async -> PebbleError {
         do {
             var request = try request("GET", path, query: query)
@@ -104,11 +103,13 @@ extension PebbleClient {
                     if let event, event.name == "error" { return Self.refusal(event) }
                     if parser.isAlive, connected == nil {
                         connected = now()
-                        tell(.connected)
+                        await tell(.connected)
                     }
                     guard let event else { continue }
-                    tell(.event(event))
+                    await tell(.event(event))
                     if let id = event.id { last = id }
+                    // It can have waited long.
+                    guard person == mine else { return .signedOut }
                 }
             }
             return .unreachable(.networkConnectionLost)

@@ -15,6 +15,10 @@ fakes: `FakeMac` is a Mac that writes down the events it would send,
 `FakeControl` stands in for `PebbleControl`, `FakePebble` and `PageServer` are
 small servers on localhost.
 
+`Tests/PebbleKitTests/Recordings` holds whole chats as a throwaway pebble with a
+made-up model sent them. `RecordedChatTests` plays them and compares the result
+with pebble's own history. Never record from a pebble that somebody uses.
+
 ## Which test holds which safety rule
 
 | Rule in [SAFETY.md](SAFETY.md) | Tests |

@@ -1,0 +1,26 @@
+{"answer": "new", "body": {"correlation_id": "332b4503db7c4d7f8918db3812f1e22c", "status": "ok", "target_node": "node-1"}, "status": 200}
+{"answer": "open", "body": {"already_loaded": true, "name": "Long", "ws_id": "332b4503db7c4d7f8918db3812f1e22c"}, "status": 200}
+{"answer": "history", "body": {"cursor": null, "messages": [], "ws_id": "332b4503db7c4d7f8918db3812f1e22c"}, "status": 200}
+{"data": {"model": "made-up", "model_alias": "default", "project_name": "", "skip_permissions": false, "type": "connected"}}
+{"data": {"acting_user_id": "506719864af145a5bb69b3a23a8a6b7f", "state": "idle", "type": "state_change", "ws_id": "332b4503db7c4d7f8918db3812f1e22c"}}
+{"asked": "send", "body": {"message": "LONG story"}}
+{"answer": "send", "body": {"attached_ids": [], "dropped_attachment_ids": [], "status": "ok"}, "status": 200}
+{"data": {"_step": 0, "_ts": 1798741566874, "_turn_id": "927041f99558", "turn_id": "927041f99558", "type": "turn_start", "ws_id": "332b4503db7c4d7f8918db3812f1e22c"}, "id": 1}
+{"data": {"_step": 1, "_ts": 1798741566889, "_turn_id": "927041f99558", "acting_user_id": "506719864af145a5bb69b3a23a8a6b7f", "state": "thinking", "type": "state_change", "ws_id": "332b4503db7c4d7f8918db3812f1e22c"}, "id": 2}
+{"data": {"_step": 1, "_ts": 1798741566889, "_turn_id": "927041f99558", "type": "thinking_start", "ws_id": "332b4503db7c4d7f8918db3812f1e22c"}, "id": 3}
+{"data": {"_step": 1, "_ts": 1798741566891, "_turn_id": "927041f99558", "type": "thinking_stop", "ws_id": "332b4503db7c4d7f8918db3812f1e22c"}, "id": 4}
+{"data": {"_step": 1, "_ts": 1798741567003, "_turn_id": "927041f99558", "text": "word0 ", "type": "content", "ws_id": "332b4503db7c4d7f8918db3812f1e22c"}, "id": 5}
+{"data": {"_step": 1, "_ts": 1798741567055, "_turn_id": "927041f99558", "text": "word1 ", "type": "content", "ws_id": "332b4503db7c4d7f8918db3812f1e22c"}, "id": 6}
+{"data": {"_step": 1, "_ts": 1798741567111, "_turn_id": "927041f99558", "text": "word2 ", "type": "content", "ws_id": "332b4503db7c4d7f8918db3812f1e22c"}, "id": 7}
+{"data": {"_step": 1, "_ts": 1798741567163, "_turn_id": "927041f99558", "text": "word3 ", "type": "content", "ws_id": "332b4503db7c4d7f8918db3812f1e22c"}, "id": 8}
+{"data": {"_step": 1, "_ts": 1798741567223, "_turn_id": "927041f99558", "text": "word4 ", "type": "content", "ws_id": "332b4503db7c4d7f8918db3812f1e22c"}, "id": 9}
+{"asked": "send", "body": {"message": "And PLAIN after that"}}
+{"data": {"_step": 1, "_ts": 1798741567240, "_turn_id": "927041f99558", "message": "And PLAIN after that", "msg_id": "e5a3dd2fc3bc414a9f940ed5404a38d1", "priority": "notice", "type": "message_queued", "ws_id": "332b4503db7c4d7f8918db3812f1e22c"}, "id": 10}
+{"answer": "send", "body": {"attached_ids": [], "dropped_attachment_ids": [], "msg_id": "e5a3dd2fc3bc414a9f940ed5404a38d1", "priority": "notice", "status": "queued"}, "status": 200}
+{"data": {"_step": 1, "_ts": 1798741567280, "_turn_id": "927041f99558", "text": "word5 ", "type": "content", "ws_id": "332b4503db7c4d7f8918db3812f1e22c"}, "id": 11}
+{"data": {"_step": 1, "_ts": 1798741567340, "_turn_id": "927041f99558", "text": "word6 ", "type": "content", "ws_id": "332b4503db7c4d7f8918db3812f1e22c"}, "id": 12}
+{"data": {"_step": 1, "_ts": 1798741567400, "_turn_id": "927041f99558", "text": "word7 ", "type": "content", "ws_id": "332b4503db7c4d7f8918db3812f1e22c"}, "id": 13}
+{"asked": "cancel", "body": {}}
+{"answer": "cancel", "body": {"dropped": {"queued_messages": {"count": 1, "first_preview": "And PLAIN after that"}, "was_running": true}, "status": "ok"}, "status": 200}
+{"data": {"_step": 1, "_ts": 1798741567431, "_turn_id": "927041f99558", "type": "cancelled", "ws_id": "332b4503db7c4d7f8918db3812f1e22c"}, "id": 14}
+{"answer": "history", "body": {"cursor": null, "messages": [{"content": "LONG story", "event_id": 0, "role": "user"}], "ws_id": "332b4503db7c4d7f8918db3812f1e22c"}, "status": 200}

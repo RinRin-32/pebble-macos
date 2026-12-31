@@ -1,0 +1,68 @@
+import Foundation
+import PebbleProtocol
+
+/// Pebble asks whether something may be done. As pebble sent it; what may be
+/// pressed is decided elsewhere.
+public struct Card: Identifiable, Equatable, Sendable {
+    public struct Item: Equatable, Sendable {
+        public let call: String
+        public let tool: String
+        /// What it is about, in one line.
+        public let title: String
+        /// What would be done, with all lines.
+        public let details: String
+        /// What "always" would allow.
+        public let label: String
+        public let isAsked: Bool
+        /// The person approves this very text: nothing in it may be hidden or cut.
+        public let isExact: Bool
+        /// "Always" does not count for this one.
+        public let isAskedEveryTime: Bool
+        /// The only person who may answer, by user id.
+        public let approver: String?
+        public let error: String?
+        public internal(set) var verdict: Verdict?
+    }
+
+    /// What pebble's judge thinks of it.
+    public struct Verdict: Equatable, Sendable {
+        public let risk: String
+        public let advice: String
+        public let summary: String
+        public let reasoning: String
+
+        init?(_ data: JSONValue?) {
+            guard let data, let risk = data["risk_level"]?.string else { return nil }
+            self.risk = risk
+            advice = data["recommendation"]?.string ?? ""
+            summary = data["intent_summary"]?.string ?? ""
+            reasoning = data["reasoning"]?.string ?? ""
+        }
+    }
+
+    /// Names the card for pebble (`cycle_id`). Empty if pebble did not say.
+    public let id: String
+    public internal(set) var items: [Item]
+    /// The judge is still at work.
+    public internal(set) var isJudging: Bool
+
+    init(_ data: JSONValue) {
+        id = data["cycle_id"]?.string ?? ""
+        isJudging = data["judge_pending"]?.bool == true
+        items = (data["items"]?.array ?? []).map { item in
+            Item(
+                call: item["call_id"]?.string ?? "", tool: item["func_name"]?.string ?? "",
+                title: item["header"]?.string ?? "", details: item["preview"]?.string ?? "",
+                label: item["approval_label"]?.string ?? "", isAsked: item["needs_approval"]?.bool ?? true,
+                isExact: item["exact"]?.bool == true, isAskedEveryTime: item["every_time"]?.bool == true,
+                approver: item["approver"]?.string, error: item["error"]?.string,
+                verdict: Verdict(item["judge_verdict"] ?? item["heuristic_verdict"]))
+        }
+    }
+
+    mutating func judge(_ call: String, _ data: JSONValue) {
+        guard let place = items.firstIndex(where: { $0.call == call }), let verdict = Verdict(data) else { return }
+        items[place].verdict = verdict
+        isJudging = false
+    }
+}

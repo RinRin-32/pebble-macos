@@ -1,0 +1,56 @@
+{"answer": "new", "body": {"correlation_id": "f656b1a00c324461b282c49bedd3ae61", "status": "ok", "target_node": "node-1"}, "status": 200}
+{"answer": "open", "body": {"already_loaded": true, "name": "Tea", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "status": 200}
+{"answer": "history", "body": {"cursor": null, "messages": [], "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "status": 200}
+{"data": {"model": "made-up", "model_alias": "default", "project_name": "", "skip_permissions": false, "type": "connected"}}
+{"data": {"acting_user_id": "506719864af145a5bb69b3a23a8a6b7f", "state": "idle", "type": "state_change", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}}
+{"asked": "send", "body": {"message": "PLAIN How long does tea take?"}}
+{"answer": "send", "body": {"attached_ids": [], "dropped_attachment_ids": [], "status": "ok"}, "status": 200}
+{"data": {"_step": 0, "_ts": 1798741560886, "_turn_id": "40c797e0037f", "turn_id": "40c797e0037f", "type": "turn_start", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 1}
+{"data": {"_step": 1, "_ts": 1798741560913, "_turn_id": "40c797e0037f", "acting_user_id": "506719864af145a5bb69b3a23a8a6b7f", "state": "thinking", "type": "state_change", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 2}
+{"data": {"_step": 1, "_ts": 1798741560913, "_turn_id": "40c797e0037f", "type": "thinking_start", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 3}
+{"data": {"_step": 1, "_ts": 1798741560934, "_turn_id": "40c797e0037f", "type": "thinking_stop", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 4}
+{"data": {"_step": 1, "_ts": 1798741560934, "_turn_id": "40c797e0037f", "text": "Two ", "type": "reasoning", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 5}
+{"data": {"_step": 1, "_ts": 1798741560978, "_turn_id": "40c797e0037f", "text": "short parts ", "type": "reasoning", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 6}
+{"data": {"_step": 1, "_ts": 1798741561023, "_turn_id": "40c797e0037f", "text": "will do. ", "type": "reasoning", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 7}
+{"data": {"_step": 1, "_ts": 1798741561103, "_turn_id": "40c797e0037f", "text": "# Tea\n\n", "type": "content", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 8}
+{"data": {"_step": 1, "_ts": 1798741561130, "_turn_id": "40c797e0037f", "text": "Boil ", "type": "content", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 9}
+{"data": {"_step": 1, "_ts": 1798741561180, "_turn_id": "40c797e0037f", "text": "water, then ", "type": "content", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 10}
+{"data": {"_step": 1, "_ts": 1798741561226, "_turn_id": "40c797e0037f", "text": "wait **four minutes**.", "type": "content", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 11}
+{"data": {"_step": 1, "_ts": 1798741561254, "_turn_id": "40c797e0037f", "text": "\n\n- green\n- black\n\n```python\nprint(", "type": "content", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 12}
+{"data": {"_step": 1, "_ts": 1798741561285, "_turn_id": "40c797e0037f", "text": "'tea')\n```\n ", "type": "content", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 13}
+{"data": {"_step": 1, "_ts": 1798741561285, "_turn_id": "40c797e0037f", "type": "stream_end", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 14}
+{"data": {"_step": 1, "_ts": 1798741561285, "_turn_id": "40c797e0037f", "type": "thinking_stop", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 15}
+{"data": {"_step": 1, "_ts": 1798741561285, "_turn_id": "40c797e0037f", "cache_creation_tokens": 0, "cache_read_tokens": 0, "completion_tokens": 50, "context_window": 32768, "effort": "", "pct": 3.2, "prompt_tokens": 1000, "tool_calls_this_turn": 0, "total_tokens": 1050, "turn_count": 1, "type": "status", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 16}
+{"data": {"_step": 1, "_ts": 1798741561287, "_turn_id": "40c797e0037f", "completed_ms": 373, "first_token_ms": 20, "model": "made-up", "started_at": 1798741560913, "tokens": {"cache_read": 0, "cache_write": 0, "input": 1000, "output": 50}, "type": "step_timing", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 17}
+{"data": {"_step": 1, "_ts": 1798741561289, "_turn_id": "40c797e0037f", "acting_user_id": "506719864af145a5bb69b3a23a8a6b7f", "state": "idle", "type": "state_change", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 18}
+{"data": {"_step": 1, "_ts": 1798741561289, "_turn_id": "40c797e0037f", "duration_ms": 402, "status": "completed", "steps": 1, "turn_id": "40c797e0037f", "type": "turn_end", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 19}
+{"answer": "history", "body": {"cursor": null, "messages": [{"content": "PLAIN How long does tea take?", "event_id": 0, "role": "user"}, {"content": "# Tea\n\nBoil water, then wait **four minutes**.\n\n- green\n- black\n\n```python\nprint('tea')\n```\n ", "event_id": 17, "reasoning": "Two short parts will do. ", "role": "assistant"}], "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "status": 200}
+{"asked": "retry", "body": {}}
+{"answer": "retry", "body": {"retried": true, "status": "ok"}, "status": 200}
+{"data": {"_ts": 1798741561725, "type": "clear_ui", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 20}
+{"data": {"_step": 0, "_ts": 1798741561727, "_turn_id": "9ade4f4d4da1", "turn_id": "9ade4f4d4da1", "type": "turn_start", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 21}
+{"data": {"_step": 1, "_ts": 1798741561727, "_turn_id": "9ade4f4d4da1", "acting_user_id": "506719864af145a5bb69b3a23a8a6b7f", "state": "thinking", "type": "state_change", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 22}
+{"data": {"_step": 1, "_ts": 1798741561727, "_turn_id": "9ade4f4d4da1", "type": "thinking_start", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 23}
+{"data": {"_step": 1, "_ts": 1798741561731, "_turn_id": "9ade4f4d4da1", "type": "thinking_stop", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 24}
+{"data": {"_step": 1, "_ts": 1798741561731, "_turn_id": "9ade4f4d4da1", "text": "Two ", "type": "reasoning", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 25}
+{"data": {"_step": 1, "_ts": 1798741561761, "_turn_id": "9ade4f4d4da1", "text": "short ", "type": "reasoning", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 26}
+{"data": {"_step": 1, "_ts": 1798741561787, "_turn_id": "9ade4f4d4da1", "text": "parts ", "type": "reasoning", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 27}
+{"data": {"_step": 1, "_ts": 1798741561814, "_turn_id": "9ade4f4d4da1", "text": "will ", "type": "reasoning", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 28}
+{"data": {"_step": 1, "_ts": 1798741561844, "_turn_id": "9ade4f4d4da1", "text": "do. ", "type": "reasoning", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 29}
+{"data": {"_step": 1, "_ts": 1798741561933, "_turn_id": "9ade4f4d4da1", "text": "# Tea\n\n", "type": "content", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 30}
+{"data": {"_step": 1, "_ts": 1798741561988, "_turn_id": "9ade4f4d4da1", "text": "Boil water", "type": "content", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 31}
+{"data": {"_step": 1, "_ts": 1798741562041, "_turn_id": "9ade4f4d4da1", "text": ", then wait **four mi", "type": "content", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 32}
+{"data": {"_step": 1, "_ts": 1798741562071, "_turn_id": "9ade4f4d4da1", "text": "nutes**.", "type": "content", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 33}
+{"data": {"_step": 1, "_ts": 1798741562097, "_turn_id": "9ade4f4d4da1", "text": "\n\n- green\n- black\n\n```python\nprint(", "type": "content", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 34}
+{"data": {"_step": 1, "_ts": 1798741562120, "_turn_id": "9ade4f4d4da1", "text": "'tea')\n```\n ", "type": "content", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 35}
+{"data": {"_step": 1, "_ts": 1798741562120, "_turn_id": "9ade4f4d4da1", "type": "stream_end", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 36}
+{"data": {"_step": 1, "_ts": 1798741562120, "_turn_id": "9ade4f4d4da1", "type": "thinking_stop", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 37}
+{"data": {"_step": 1, "_ts": 1798741562121, "_turn_id": "9ade4f4d4da1", "cache_creation_tokens": 0, "cache_read_tokens": 0, "completion_tokens": 50, "context_window": 32768, "effort": "", "pct": 3.2, "prompt_tokens": 1000, "tool_calls_this_turn": 0, "total_tokens": 1050, "turn_count": 1, "type": "status", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 38}
+{"data": {"_step": 1, "_ts": 1798741562121, "_turn_id": "9ade4f4d4da1", "completed_ms": 393, "first_token_ms": 3, "model": "made-up", "started_at": 1798741561727, "tokens": {"cache_read": 0, "cache_write": 0, "input": 1000, "output": 50}, "type": "step_timing", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 39}
+{"data": {"_step": 1, "_ts": 1798741562122, "_turn_id": "9ade4f4d4da1", "acting_user_id": "506719864af145a5bb69b3a23a8a6b7f", "state": "idle", "type": "state_change", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 40}
+{"data": {"_step": 1, "_ts": 1798741562122, "_turn_id": "9ade4f4d4da1", "duration_ms": 394, "status": "completed", "steps": 1, "turn_id": "9ade4f4d4da1", "type": "turn_end", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 41}
+{"answer": "history", "body": {"cursor": null, "messages": [{"content": "PLAIN How long does tea take?", "event_id": 20, "role": "user"}, {"content": "# Tea\n\nBoil water, then wait **four minutes**.\n\n- green\n- black\n\n```python\nprint('tea')\n```\n ", "event_id": 39, "reasoning": "Two short parts will do. ", "role": "assistant"}], "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "status": 200}
+{"asked": "rewind", "body": {"turns": 1}}
+{"answer": "rewind", "body": {"removed": 2, "status": "ok"}, "status": 200}
+{"data": {"_ts": 1798741562551, "type": "clear_ui", "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "id": 42}
+{"answer": "history", "body": {"cursor": null, "messages": [], "ws_id": "f656b1a00c324461b282c49bedd3ae61"}, "status": 200}

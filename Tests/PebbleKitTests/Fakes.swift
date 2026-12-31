@@ -100,13 +100,23 @@ actor FakeStreams: Transport {
     }
     private var script: [Connection]
     private(set) var asked: [URLRequest] = []
-    private let answer: String
-    init(_ script: [Connection], answer: String = "{}") { (self.script, self.answer) = (script, answer) }
+    typealias Reply = @Sendable (URLRequest) async throws -> (Int, String)
+    private let reply: Reply
+    /// What was asked beside the streams: "POST send {…}".
+    private(set) var told: [String] = []
+    init(_ script: [Connection], answer: String = "{}") { (self.script, reply) = (script, { _ in (200, answer) }) }
+    init(_ script: [Connection], reply: @escaping Reply) { (self.script, self.reply) = (script, reply) }
 
     var resumed: [String?] { asked.map { $0.value(forHTTPHeaderField: "Last-Event-ID") } }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        (Data(answer.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        let body = request.httpBody.map { " " + String(decoding: $0, as: UTF8.self) } ?? ""
+        told.append("\(request.httpMethod!) \(request.url!.lastPathComponent)\(body)")
+        let (status, text) = try await reply(request)
+        return (
+            Data(text.utf8),
+            HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+        )
     }
 
     func open(_ request: URLRequest) async throws -> (AsyncThrowingStream<Data, any Error>, HTTPURLResponse) {
