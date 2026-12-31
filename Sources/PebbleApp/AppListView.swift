@@ -23,6 +23,8 @@ struct AppRow: View {
                 Text(entry.app.name)
                 if let refusal = computer.refusal(entry.app) {
                     Text(refusal).font(.caption).foregroundStyle(.secondary)
+                } else if entry.access != .never, let reason = computer.leftOut[entry.id.lowercased()] {
+                    Text(reason).font(.caption).foregroundStyle(.orange)
                 } else if entry.access != .never, entry.signer == nil {
                     Text("Not signed, so the Mac asks each time").font(.caption).foregroundStyle(.secondary)
                 }

@@ -173,6 +173,43 @@ struct SavedAppsTests {
         await run("1", computer, control)
         #expect(window.shown.map(\.items) == [[]])
         #expect(control.settings?.allowed == [] && computer.unconfirmed.isEmpty)
+        #expect(computer.leftOut["com.example.mail"]?.contains("Signed by someone else") == true)
+        // Allowed again with a touch: nothing to say any more.
+        await computer.setAccess(nil, [mail])
+        await computer.setAccess(.allowed, [mail])
+        #expect(computer.leftOut["com.example.mail"] == nil && control.settings?.allowed == ["com.example.mail"])
+    }
+
+    /// "Confirm…" must not stay there and do nothing.
+    @Test func anAppThatIsGoneIsNamedAndNotOffered() async {
+        let gone = AppInfo(bundleID: "org.gone.app", name: "Gone")
+        Preferences(store: store).apps = [AppEntry(app: gone, access: .allowed, signer: "team:A")]
+        let (computer, preferences, control) = start()
+        #expect(computer.needsConfirmation)
+        await computer.confirmSaved()
+        #expect(window.shown.map(\.items) == [[]])
+        #expect(!computer.needsConfirmation && computer.leftOut == ["org.gone.app": "Not installed"])
+        #expect(control.settings?.allowed == [] && preferences.apps.count == 1)
+    }
+
+    @Test(arguments: [true, false])
+    func aTouchInSettingsConfirmsOn(_ touches: Bool) async {
+        Preferences(store: store).apps = []
+        touch.answer = touches
+        let (computer, _, _) = start()
+        #expect(computer.needsConfirmation)
+        await computer.setAccess(.never, [bank])
+        #expect(computer.needsConfirmation && touch.reasons.isEmpty)
+        await computer.setAccess(.allowed, [notes])
+        #expect(computer.needsConfirmation == !touches)
+    }
+
+    /// Stopped: that touch was not for switching on.
+    @Test func aTouchInSettingsDoesNotUndoStop() async {
+        let (computer, _, control) = start()
+        computer.stop()
+        await computer.setAccess(.onItsOwn, [notes])
+        #expect(!computer.isOnConfirmed && control.settings?.enabled == false)
     }
 
     /// "On" or an undone Stop can come from the file as well.
