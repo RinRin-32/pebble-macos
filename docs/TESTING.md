@@ -91,4 +91,5 @@ touching any app.
     stay. Lock the screen before a change is approved: the answer is `locked`.
 15. Settings: go through the four sections with the mouse, with the Tab and arrow
     keys and with VoiceOver, in light and dark. Make the window as small as it
-    goes: nothing is cut off.
+    goes: nothing is cut off. A section that needs attention has an orange mark, and
+    VoiceOver says so.

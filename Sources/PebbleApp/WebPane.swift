@@ -119,13 +119,15 @@ final class WebPane: NSObject {
 /// also calls a click made by a script a click.
 final class ClickNotingWebView: WKWebView {
     private var lastClick: ContinuousClock.Instant?
+    /// How long a click counts. Longer in tests: a busy Mac takes its time.
+    var clickLasts = Duration.seconds(2)
 
     func noteClick() { lastClick = .now }
 
     /// True once for each click, shortly after it.
     func useClick() -> Bool {
         defer { lastClick = nil }
-        return lastClick.map { $0.duration(to: .now) < .seconds(2) } ?? false
+        return lastClick.map { $0.duration(to: .now) < clickLasts } ?? false
     }
 
     override func mouseDown(with event: NSEvent) {
