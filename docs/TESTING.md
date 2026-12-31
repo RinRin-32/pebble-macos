@@ -20,7 +20,7 @@ small servers on localhost.
 | Rule in [SAFETY.md](SAFETY.md) | Tests |
 |---|---|
 | 1 off until switched on | `offByDefault`, `offUntilSwitchedOn`, `switchingOffAnswersEverything` |
-| 2 the Mac asks, blocked is never asked | `asking`, `browsers`, `noQuestionForWhatCanNeverBe`, `alwaysIsRememberedAndBlockedIsNeverAsked`, `damagedListsSwitchComputerUseOff`, `titlesArePlain`, `allowCountsOnlyAfterAMoment`; touch: `sensitiveActionsTakeATouchEveryTime`, `withoutATouchNothingSensitiveHappens`, `afterTheTouchEverythingIsCheckedAgain`, `aTouchDoesNotLast`, `afterANoNobodyIsAskedForAWhile`, `theLevelSentWithTheActionCounts`; levels: all of `LevelTests`, `textThatIsReallyAKey` |
+| 2 the Mac asks with Touch ID, blocked is never asked | `ApprovalTests`, `AppListTests`, `TouchIDTests`, `theCertificateHasToConfirmTheTeam`, `asking`, `browsers`, `noQuestionForWhatCanNeverBe`, `alwaysIsRememberedAndBlockedIsNeverAsked`, `damagedListsSwitchComputerUseOff`, `titlesArePlain`, `allowCountsOnlyAfterAMoment`; touch: `sensitiveActionsTakeATouchEveryTime`, `withoutATouchNothingSensitiveHappens`, `afterTheTouchEverythingIsCheckedAgain`, `aTouchDoesNotLast`, `afterANoNobodyIsAskedForAWhile`, `theLevelSentWithTheActionCounts`; levels: all of `LevelTests`, `textThatIsReallyAKey` |
 | 3 only the allowed app's window | `aCaptureWorksOnce`, `aChangeIsStaleAndNothingIsSent`, `findingTheWindow`, `onlyThePictureOfThisWindow`, `partsOfOtherProcessesAndFilePanels`, `shortcutsUseTheMenuButOnlyTheAppsOwn`, `contextMenusDoNotReachOtherApps`, `whatChangesDuringTheSearchStopsTheClick`, `onlyTheAppsOwnWindowIsPhotographed`, `hiddenWindowsAreListedToo`, `openingFollowsTheRulesOfTheApp`, `aStopBeforeOrAfterOpening`, `onlyTheAppThatWasMeantIsOpened`, `aMenuEntryThatChangesBeforeItIsUsed` |
 | 4 Stop | `stopHoldsForEveryChatUntilSwitchedOnAgain`, `stopWorksWithNothingListed`, `stopInTheMiddleOfALongText`, `stopWhileAskingBeatsTheAnswer`, `whatWasSeenBeforeAStopDoesNotCountAfterIt`, `theGateIsAskedBeforeEveryKindOfEvent`, `preferencesSurviveARestart` |
 | 5 visible while active | `theMenuBarShowsAnActiveChatWithStop`, `anEmptyIDIsNoRequest`, `aLostConnectionEndsTheChats` |
@@ -54,17 +54,21 @@ touching any app.
    until computer use is switched on again.
 6. The same with ⌃⌥⌘ and the period key while another app is in front.
 7. Press `observe`: the question appears. Its Allow buttons wait a second, Return
-   does not answer it, and it goes away after 30 seconds.
-8. Stop the fake pebble: Reload shows the page with Retry. Start it: the app
+   does not answer it, and it goes away after 30 seconds. "Once…" and "Always…"
+   lead to Touch ID; cancelling that is a no. The same for `click`, which shows a
+   made-up sensitive action. Try it once with the lid closed.
+8. Settings, "Add Apps…": add two apps with one touch, change one to "Never"
+   without a touch and back with one. Terminal is greyed out.
+9. Stop the fake pebble: Reload shows the page with Retry. Start it: the app
    connects again by itself.
-9. Without `PEBBLE_DEMO_CONTROL`, with both permissions granted, and only on
-   Calculator: `observe` shows its window. `swift run pebble-try` does the same
-   without the app.
-10. `swift run pebble-try`, then `open`, with Calculator closed: it starts, and the
+10. Without `PEBBLE_DEMO_CONTROL`, with both permissions granted, and only on
+    Calculator: `observe` shows its window. `swift run pebble-try` does the same
+    without the app.
+11. `swift run pebble-try`, then `open`, with Calculator closed: it starts, and the
     app in front stays in front.
-11. *Electron app*, one that shows nothing private: allow it and look, its elements
-    are listed. A button pressed by ref works in the background. `cmd+alt+i` is
+12. An Electron app that shows no private content: allow it and look, its
+    elements are listed. A click by ref works in the background, `cmd+alt+i` is
     refused. Open its developer tools yourself and look: `blocked`.
-12. *Locked screen*: start a long text into a test app and lock the screen. The
-    answer is `locked`, for a look after that too. Unlock: a new look works, and
+13. Start a long text into a test app and lock the screen: the text stops, the
+    answer is `locked`, and so is a look. After unlocking a new look works, and
     nothing was typed in between.

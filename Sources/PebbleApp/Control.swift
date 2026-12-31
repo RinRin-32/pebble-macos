@@ -3,11 +3,11 @@ import PebbleProtocol
 
 /// The one place that picks the `DeviceControl`.
 enum Control {
-    static func make(_ ask: @escaping AskAccess) -> any DeviceControl {
+    static func make(_ ask: @escaping AskAccess, _ authorize: @escaping Authorize) -> any DeviceControl {
         #if DEBUG
-            if DemoControl.isWanted { return DemoControl(ask: ask) }
+            if DemoControl.isWanted { return DemoControl(ask: ask, authorize: authorize) }
         #endif
-        return Controller(desktop: MacDesktop(), ask: ask)
+        return Controller(desktop: MacDesktop(), authorize: authorize, ask: ask)
     }
 }
 
@@ -19,12 +19,21 @@ enum Control {
     private struct DemoControl: DeviceControl {
         static let isWanted = ProcessInfo.processInfo.environment["PEBBLE_DEMO_CONTROL"] == "1"
         let ask: AskAccess
+        let authorize: Authorize
 
         func update(_ settings: ControlSettings) {}
         func handle(_ request: DeviceRequest) async -> Result<JSONValue, DeviceError> {
             if request.action == .observe, let id = request.params["app"]?.string {
                 let answer = await ask(AppInfo(bundleID: id, name: id), request.session)
                 if answer == .no { return .failure(DeviceError(.denied, "The person said no.")) }
+            }
+            if request.action == .click {
+                let action = SensitiveAction(
+                    app: AppInfo(bundleID: "com.apple.calculator", name: "Calculator"), window: "Demo",
+                    summary: "Click “Send”", pebbleReason: request.params["reason"]?.string)
+                guard await authorize(action, request.session) else {
+                    return .failure(DeviceError(.denied, "The person said no."))
+                }
             }
             return .success(.object(["demo": .bool(true)]))
         }

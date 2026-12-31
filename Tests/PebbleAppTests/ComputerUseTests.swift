@@ -9,11 +9,13 @@ struct ComputerUseTests {
     final class Sent { var frames: [AppFrame] = [] }
     let preferences = freshPreferences()
     let sent = Sent()
+    let touch = FakeTouch()
 
     func make(_ control: FakeControl, on: Bool = true) -> ComputerUse {
-        let computer = ComputerUse(preferences: preferences)
+        let computer = ComputerUse(
+            preferences: preferences, authenticator: touch, installed: fakeInstalled, signer: { _ in "team:A" })
         computer.send = { [sent] in sent.frames.append($0) }
-        computer.start { _ in control }
+        computer.start { _, _ in control }
         if on { computer.setOn(true) }
         return computer
     }
@@ -47,7 +49,7 @@ struct ComputerUseTests {
         let computer = make(FakeControl())
         computer.receive(request("1", app: "com.example.a"))
         #expect(await eventually { sent.frames.count == 1 })
-        #expect(computer.active.map(\.app) == ["com.example.a"])
+        #expect(computer.active.map(\.app?.bundleID) == ["com.example.a"])
         computer.receive(request("2", .end))
         #expect(await eventually { sent.frames.count == 2 })
         #expect(computer.active.isEmpty)
@@ -58,7 +60,7 @@ struct ComputerUseTests {
         let computer = make(control)
         computer.receive(request("1", chat: "a", .open, app: "com.example.a"))
         #expect(await eventually { control.handled == ["a:open"] })
-        #expect(computer.active.map(\.app) == ["com.example.a"])
+        #expect(computer.active.map(\.app?.bundleID) == ["com.example.a"])
     }
 
     @Test func stopHoldsForEveryChatUntilSwitchedOnAgain() async {
@@ -148,21 +150,21 @@ struct ComputerUseTests {
     }
 
     @Test func alwaysIsRememberedAndBlockedIsNeverAsked() async {
-        let computer = ComputerUse(preferences: preferences)
+        let computer = ComputerUse(
+            preferences: preferences, authenticator: touch, installed: fakeInstalled, signer: { _ in "team:A" })
         computer.send = { [sent] in sent.frames.append($0) }
         var asked: [String] = []
-        computer.askPerson = { app, _ in
+        computer.askPerson = { app, _, _ in
             asked.append(app.bundleID)
-            return .always
+            return .init(.always)
         }
-        computer.start { ask in FakeControl(ask: ask) }
+        computer.start { ask, _ in FakeControl(ask: ask) }
         computer.setOn(true)
         computer.receive(request("1", app: "com.example.a"))
         #expect(await eventually { sent.frames.count == 1 })
-        #expect(preferences.allowedApps.map(\.bundleID) == ["com.example.a"])
+        #expect(preferences.access("com.example.a") == .allowed)
 
-        computer.block(AppInfo(bundleID: "com.example.a", name: "A"))
-        #expect(preferences.allowedApps.isEmpty)
+        await computer.setAccess(.never, [AppInfo(bundleID: "com.example.a", name: "A")])
         computer.receive(request("2", app: "com.example.a"))
         computer.receive(request("3", app: Preferences.ownBundleID))
         #expect(await eventually { sent.frames.count == 3 })
@@ -171,16 +173,17 @@ struct ComputerUseTests {
     }
 
     @Test func anAnswerAfterStopCountsAsNo() async {
-        let computer = ComputerUse(preferences: preferences)
-        computer.askPerson = { _, _ in
+        let computer = ComputerUse(
+            preferences: preferences, authenticator: touch, installed: fakeInstalled, signer: { _ in "team:A" })
+        computer.askPerson = { _, _, _ in
             computer.stop()
-            return .always
+            return .init(.always)
         }
-        computer.start { ask in FakeControl(ask: ask) }
+        computer.start { ask, _ in FakeControl(ask: ask) }
         computer.setOn(true)
         computer.receive(request("1", app: "com.example.a"))
         #expect(await eventually { preferences.isStopped })
-        #expect(preferences.allowedApps.isEmpty)
+        #expect(preferences.apps.isEmpty)
     }
 }
 
@@ -198,25 +201,42 @@ struct ComputerUseTests {
     first.address = PebbleAddress("https://pebble.example")
     first.computerUse = true
     first.isStopped = true
-    first.blockedApps = [AppInfo(bundleID: "com.example.bank", name: "Bank")]
+    first.apps = [AppEntry(app: AppInfo(bundleID: "com.example.bank", name: "Bank"), access: .never)]
     let second = Preferences(store: store)
     #expect(second.deviceID == first.deviceID && second.address == first.address)
     #expect(second.computerUse && second.isStopped && !second.controlSettings.enabled)
     #expect(second.controlSettings.blocked.contains("com.example.bank"))
 }
 
-@MainActor @Test(arguments: [#"[{"bundleID":"com.example.bank","name":"Bank"},{"name":"?"}]"#, "[", "7"])
-func damagedListsSwitchComputerUseOff(_ blocked: String) {
+private let bank = #"{"bundleID":"com.example.bank","name":"Bank"}"#
+
+/// The list, and the list of blocked apps that came before it.
+@MainActor
+@Test(arguments: [
+    ("apps", #"[{"app":\#(bank),"access":"never"},{"app":\#(bank),"access":"perhaps"}]"#, 1),
+    ("apps", "[", 0), ("apps", "7", 0),
+    ("blockedApps", #"[\#(bank),{"name":"?"}]"#, 1), ("blockedApps", "[", 0),
+])
+func damagedListsSwitchComputerUseOff(_ key: String, _ stored: String, _ good: Int) {
     let store = MemoryDefaults()
     store.set(true, forKey: "computerUse")
-    store.set(Data(blocked.utf8), forKey: "blockedApps")
+    store.set(Data(stored.utf8), forKey: key)
     let preferences = Preferences(store: store)
     #expect(preferences.listsAreDamaged && !preferences.computerUse)
-    #expect(preferences.blockedApps.count == (blocked.count > 1 ? 1 : 0))
-    #expect(store.data(forKey: "blockedApps") == Data(blocked.utf8))
+    #expect(preferences.apps.map(\.access) == Array(repeating: .never, count: good))
+    #expect(store.data(forKey: key) == Data(stored.utf8))
 
-    ComputerUse(preferences: preferences).setOn(true)
-    #expect(store.data(forKey: "blockedApps.damaged") == Data(blocked.utf8))
+    ComputerUse(preferences: preferences, authenticator: FakeTouch()).setOn(true)
+    #expect([key, key + ".damaged"].contains { store.data(forKey: $0) == Data(stored.utf8) })
     let next = Preferences(store: store)
-    #expect(!next.listsAreDamaged && next.computerUse && next.blockedApps == preferences.blockedApps)
+    #expect(!next.listsAreDamaged && next.computerUse && next.apps == preferences.apps)
+}
+
+@MainActor @Test func appsBlockedBeforeTheListStayBlocked() {
+    let store = MemoryDefaults()
+    store.set(Data("[\(bank)]".utf8), forKey: "blockedApps")
+    let preferences = Preferences(store: store)
+    #expect(preferences.controlSettings.blocked.contains("com.example.bank"))
+    preferences.apps = []
+    #expect(Preferences(store: store).apps.isEmpty)
 }

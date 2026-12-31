@@ -25,7 +25,9 @@ PEBBLE_SIGN_IDENTITY="Apple Development: …" scripts/bundle.sh
 1. Enter the address of your pebble and log in on its page.
 2. Computer use is off. Switch it on in Settings, and grant Accessibility and
    Screen Recording there.
-3. The Mac asks before a chat uses an app for the first time.
+3. The Mac asks before a chat uses an app for the first time, and confirms with
+   Touch ID. Settings has a list to set apps up before. Sending, buying, deleting
+   and the like take Touch ID every time: [who approves what](docs/APPROVALS.md).
 4. While a chat uses the Mac, the menu bar shows a red **Stop**. ⌃⌥⌘ and the
    period key does the same from anywhere. Stop holds for every chat until you
    switch computer use on again.

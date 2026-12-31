@@ -7,6 +7,7 @@ struct SettingsView: View {
     let connection: DeviceConnection
     let permissions: SystemPermissions
     let saveAddress: (PebbleAddress) -> Void
+    @State private var isAdding = false
 
     var body: some View {
         Form {
@@ -31,7 +32,7 @@ struct SettingsView: View {
                 }
                 if preferences.listsAreDamaged {
                     Text(
-                        "Part of the app lists could not be read, so computer use was switched off. Check the blocked apps below before you switch it on."
+                        "Part of the app list could not be read, so computer use was switched off. Check the apps below before you switch it on."
                     )
                     .foregroundStyle(.orange)
                 }
@@ -50,42 +51,24 @@ struct SettingsView: View {
                 Text("After allowing Screen Recording, quit and open this app again.")
                     .font(.callout).foregroundStyle(.secondary)
             }
-            Section("Always allowed apps") {
-                AppRows(apps: preferences.allowedApps, empty: "None. Apps you answer with Always appear here.") {
-                    computer.removeAllowed($0)
-                }
-            }
             Section {
-                AppRows(apps: preferences.blockedApps, empty: "None") { computer.unblock($0) }
-                Button("Add App…") { if let app = AppLookup.choose() { computer.block(app) } }
+                if preferences.apps.isEmpty { Text("None yet").foregroundStyle(.secondary) }
+                ForEach(preferences.apps) { AppRow(entry: $0, computer: computer) }
+                Button("Add Apps…") { isAdding = true }
             } header: {
-                Text("Blocked apps")
+                Text("Apps")
             } footer: {
-                Text("Add banking apps here. Password managers, terminals and System Settings are always blocked.")
-                    .font(.callout).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("The Mac asks about every app that is not here. More access takes Touch ID.")
+                    Text("Sending, buying, deleting and the like take Touch ID in every app.")
+                }
+                .font(.callout).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .formStyle(.grouped)
         .frame(width: 520, height: 640)
-    }
-}
-
-private struct AppRows: View {
-    let apps: [AppInfo]
-    let empty: String
-    let remove: (AppInfo) -> Void
-
-    var body: some View {
-        if apps.isEmpty { Text(empty).foregroundStyle(.secondary) }
-        ForEach(apps, id: \.bundleID) { app in
-            HStack {
-                Image(nsImage: AppLookup.icon(app.bundleID)).resizable().frame(width: 20, height: 20)
-                    .accessibilityHidden(true)
-                Text(app.name)
-                Spacer()
-                Button("Remove") { remove(app) }.accessibilityLabel("Remove \(app.name)")
-            }
-        }
+        .sheet(isPresented: $isAdding) { AddAppsView(preferences: preferences, computer: computer) }
     }
 }
 
