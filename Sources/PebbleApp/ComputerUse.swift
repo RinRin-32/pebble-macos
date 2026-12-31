@@ -191,7 +191,11 @@ final class ComputerUse {
     private func refusal(_ request: DeviceRequest) -> DeviceError? {
         switch request.action {
         case .listApps, .observe, .click, .type, .key, .scroll, .end: mayRun(request.session)
-        default: DeviceError(.unsupported, "This Mac does not offer \(request.action.rawValue).")
+        // No `default`: a new action has to be sorted in here.
+        case .calendarList, .calendarEvents, .calendarCreate, .calendarUpdate, .calendarDelete, .reminderLists,
+            .reminderItems, .reminderCreate, .reminderComplete, .locationGet, .placesSearch, .homeList, .homeSet,
+            .homeScene:
+            DeviceError(.unsupported, "This Mac does not offer \(request.action.rawValue).")
         }
     }
 
