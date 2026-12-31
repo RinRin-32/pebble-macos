@@ -103,27 +103,36 @@ struct WebPaneTests {
         await server.stop()
     }
 
-    @Test func scriptsOpenNothingWithoutAClick() async throws {
+    @Test func scriptsOpenTheBrowserOnlyAfterAClick() async throws {
+        let server = try await PageServer()
+        let pane = pane(server.address)
+        pane.load()
+        #expect(await eventually { pane.webView.title == "home" })
+        click("out", in: pane, real: false)
+        // Answered after the click above was decided.
+        pane.webView.load(URLRequest(url: server.address.url.appending(path: "second")))
+        #expect(await eventually { pane.webView.title == "second" })
+        #expect(opened.urls.isEmpty)
+        await server.stop()
+    }
+
+    @Test func windowsTakeOneClickEachAndStayFew() async throws {
         let server = try await PageServer()
         let pane = pane(server.address)
         pane.load()
         #expect(await eventually { pane.webView.title == "home" })
         #expect(!pane.webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically)
-        for id in ["out", "outnew", "new"] { click(id, in: pane, real: false) }
-        // A later click still works, and only once.
-        click("out", in: pane)
-        click("out", in: pane, real: false)
-        #expect(await eventually { opened.urls.count == 1 })
-        _ = try await pane.webView.evaluateJavaScript("1")
-        #expect(opened.urls == ["https://example.invalid/"] && pane.children.isEmpty)
-
-        for count in 1...WebPane.mostChildren {
-            click("new", in: pane)
-            #expect(await eventually { pane.children.count == count })
+        // `window.open` says at once whether it was refused.
+        func opens(afterClick: Bool) async throws -> Bool {
+            if afterClick { (pane.webView as? ClickNotingWebView)?.noteClick() }
+            return try await pane.webView.evaluateJavaScript("window.open('/second') !== null") as? Bool ?? false
         }
-        click("new", in: pane)
-        click("out", in: pane)
-        #expect(await eventually { opened.urls.count == 2 })
+        #expect(try await !opens(afterClick: false))
+        for _ in 1...WebPane.mostChildren {
+            #expect(try await opens(afterClick: true))
+            #expect(try await !opens(afterClick: false))
+        }
+        #expect(try await !opens(afterClick: true))
         #expect(pane.children.count == WebPane.mostChildren)
         for child in pane.children.values { child.window.close() }
         await server.stop()
