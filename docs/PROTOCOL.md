@@ -58,7 +58,7 @@ it can answer an approval.
 
 ## Approving on the device
 
-See [APPROVALS.md](APPROVALS.md). A device that can ask with Touch ID sends
+Only for the `computer` actions. See [APPROVALS.md](APPROVALS.md). A device that can ask with Touch ID sends
 `"approves":true` in `hello` and `status`. For an acting request pebble then
 does the following:
 

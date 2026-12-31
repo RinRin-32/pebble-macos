@@ -1,5 +1,9 @@
 # Who approves what
 
+This is about **computer use only**: an agent using apps on this Mac. Every other
+approval in pebble (commands, files, web, calendar and so on) keeps pebble's
+ordinary approve button, also in the window of this app.
+
 Two sides judge every action: pebble (its rules and its judge model) and this
 app. **The stricter one wins**, and neither can lower what the other said.
 
@@ -11,8 +15,31 @@ app. **The stricter one wins**, and neither can lower what the other said.
 | never | the blocked apps, reaching outside the app | refused |
 
 **Allowing an app** also takes Touch ID: once, always, or no. "On its own" is a
-separate choice per app, off by default, confirmed with Touch ID, and ends with
-the chat or with Stop.
+separate choice per app, off by default and confirmed with Touch ID: for one chat
+when the Mac asks, or for good in Settings. Stop ends both until control is
+switched on again.
+
+## The app list in Settings
+
+Settings has a list of apps, so they can be set up before an agent asks:
+
+| Setting | Meaning |
+|---|---|
+| Ask | the start for every app: the Mac asks the first time a chat wants it |
+| Allowed | chats may look at it and use it; routine steps are approved in the chat |
+| Allowed, on its own | routine steps run by themselves |
+| Never | refused without asking |
+
+- Apps are added from the installed ones, with name and icon, or by "Always" when
+  the Mac asks. Several can be added at once with one touch.
+- Giving more access takes Touch ID. Taking it away does not, and works at once,
+  also for a running action.
+- Apps that can never be used are shown greyed out, with the reason.
+- An entry holds the bundle id and who signed the app. If another app shows up
+  under the same id, it is asked about again.
+- Each entry shows when it was last used. The list stays on this Mac: pebble can
+  neither read nor change it, and only learns the answer for the app it asks for.
+- Sensitive actions take Touch ID in every app on the list.
 
 ## Touch ID
 
@@ -26,8 +53,8 @@ the chat or with Stop.
   the login password. No answer means no.
 - A touch on the Mac replaces the approval in the chat, so nobody is asked twice.
 - Away from the Mac nothing sensitive can be approved. It waits, then ends as
-  `denied`. Approving with Face ID in the iPhone app is planned; it needs keys
-  that belong to the phone, not just a login.
+  `denied`. The iPhone app has pebble's ordinary approve button and no Face ID:
+  it answers what is approved in the chat, not what takes Touch ID on the Mac.
 
 ## Limits
 
