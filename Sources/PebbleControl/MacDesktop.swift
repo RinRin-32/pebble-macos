@@ -65,11 +65,19 @@ public actor WindowDesktop<System: MacSystem>: Desktop {
     }
     public func apps() -> [InstalledApp] { system.apps() }
 
+    public func open(_ app: String, gate: Gate) throws {
+        try gate {
+            guard system.open(bundleID: app) else {
+                throw DeviceError(.failed, "There is no such app on this Mac.")
+            }
+        }
+    }
+
     // MARK: Seeing
 
     public func look(at app: String, screenshot: Bool, pebble: String?) async throws -> (View, Target) {
         guard let process = system.process(bundleID: app) else {
-            throw DeviceError(.failed, "This app is not open on the Mac.")
+            throw DeviceError(.failed, "This app is not open on the Mac. Use open first.")
         }
         let pid = process.pid
         let root = system.root(of: pid)

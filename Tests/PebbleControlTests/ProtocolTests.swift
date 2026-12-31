@@ -15,7 +15,7 @@ import Testing
         guard cells.count == 5, let action = names(cells[1]).first else { continue }
         rows[action] = (names(cells[2]), names(cells[3]))
     }
-    #expect(Set(rows.keys) == ["list_apps", "observe", "click", "type", "key", "scroll", "end"])
+    #expect(Set(rows.keys) == ["list_apps", "open", "observe", "click", "type", "key", "scroll", "end"])
 
     let samples: [String: JSONValue] = [
         "app": .string("a"), "capture_id": .string("c"), "ref": .string("e1"), "x": .int(1), "y": .int(1),

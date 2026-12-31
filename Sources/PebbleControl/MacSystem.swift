@@ -9,6 +9,8 @@ public protocol MacSystem: Sendable {
     var isLocked: Bool { get }
     var permissions: Permissions { get }
     func apps() -> [InstalledApp]
+    /// Starts the app behind the others. False if there is no such app.
+    func open(bundleID: String) -> Bool
     func process(bundleID: String) -> MacProcess?
     func process(pid: pid_t) -> MacProcess?
     /// Bundle ids of the apps that open web links.

@@ -21,7 +21,7 @@ small servers on localhost.
 |---|---|
 | 1 off until switched on | `offByDefault`, `offUntilSwitchedOn`, `switchingOffAnswersEverything` |
 | 2 the Mac asks, blocked is never asked | `asking`, `browsers`, `noQuestionForWhatCanNeverBe`, `alwaysIsRememberedAndBlockedIsNeverAsked`, `damagedListsSwitchComputerUseOff`, `titlesArePlain`, `allowCountsOnlyAfterAMoment` |
-| 3 only the allowed app's window | `aCaptureWorksOnce`, `aChangeIsStaleAndNothingIsSent`, `findingTheWindow`, `onlyThePictureOfThisWindow`, `partsOfOtherProcessesAndFilePanels`, `shortcutsUseTheMenuButOnlyTheAppsOwn`, `contextMenusDoNotReachOtherApps`, `whatChangesDuringTheSearchStopsTheClick`, `onlyTheAppsOwnWindowIsPhotographed`, `hiddenWindowsAreListedToo` |
+| 3 only the allowed app's window | `aCaptureWorksOnce`, `aChangeIsStaleAndNothingIsSent`, `findingTheWindow`, `onlyThePictureOfThisWindow`, `partsOfOtherProcessesAndFilePanels`, `shortcutsUseTheMenuButOnlyTheAppsOwn`, `contextMenusDoNotReachOtherApps`, `whatChangesDuringTheSearchStopsTheClick`, `onlyTheAppsOwnWindowIsPhotographed`, `hiddenWindowsAreListedToo`, `openingFollowsTheRulesOfTheApp`, `aStopBeforeOrAfterOpening`, `onlyTheAppThatWasMeantIsOpened`, `aMenuEntryThatChangesBeforeItIsUsed` |
 | 4 Stop | `stopHoldsForEveryChatUntilSwitchedOnAgain`, `stopWorksWithNothingListed`, `stopInTheMiddleOfALongText`, `stopWhileAskingBeatsTheAnswer`, `whatWasSeenBeforeAStopDoesNotCountAfterIt`, `theGateIsAskedBeforeEveryKindOfEvent`, `preferencesSurviveARestart` |
 | 5 visible while active | `theMenuBarShowsAnActiveChatWithStop`, `anEmptyIDIsNoRequest`, `aLostConnectionEndsTheChats` |
 | 6 locked screen | `aLockedScreen`, `whenTheScreenCountsAsLocked` |
@@ -60,3 +60,5 @@ touching any app.
 9. Without `PEBBLE_DEMO_CONTROL`, with both permissions granted, and only on
    Calculator: `observe` shows its window. `swift run pebble-try` does the same
    without the app.
+10. `swift run pebble-try`, then `open`, with Calculator closed: it starts, and the
+    app in front stays in front.

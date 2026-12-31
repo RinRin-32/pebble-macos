@@ -6,7 +6,7 @@ import Testing
 
 private let pebble = "https://pebble.example"
 private let press = [kAXPressAction as String]
-private let open: Gate = { try $0() }
+private let pass: Gate = { try $0() }
 
 private func at(_ x: Double, _ y: Double, _ w: Double = 40, _ h: Double = 20) -> CGRect {
     CGRect(x: FakeSystem.frame.minX + x, y: FakeSystem.frame.minY + y, width: w, height: h)
@@ -23,7 +23,7 @@ extension WindowDesktop {
     }
 
     /// Plans and sends all steps.
-    fileprivate func act(_ act: Act, _ target: Target, gate: Gate = open) async throws {
+    fileprivate func act(_ act: Act, _ target: Target, gate: Gate = pass) async throws {
         for step in try plan(act, on: target).steps { try send(step, to: target, gate: gate) }
     }
 }
@@ -131,7 +131,7 @@ private func click(_ x: Double, _ y: Double) -> Act { .click(.point(x: x, y: y),
     let page = FakeNode("AXWebArea", "Page", at(0, 0))
     page["AXURL"] = URL(string: pebble)
     mac.window["AXChildren"] = [page]
-    #expect(await code { try await desktop.send(steps[0], to: target, gate: open) } == .blocked)
+    #expect(await code { try await desktop.send(steps[0], to: target, gate: pass) } == .blocked)
     #expect(mac.events.isEmpty)
 }
 
@@ -250,7 +250,7 @@ func aChangeIsStaleAndNothingIsSent(_ index: Int) async throws {
         let result = await code {
             let steps = try await desktop.plan(click("e1"), on: target).steps
             changes[index].1(mac, button)
-            for step in steps { try await desktop.send(step, to: target, gate: open) }
+            for step in steps { try await desktop.send(step, to: target, gate: pass) }
         }
         #expect(result == .stale, "\(changes[index].0)")
         #expect(button.done.isEmpty && mac.events.isEmpty, "\(changes[index].0)")
@@ -353,7 +353,7 @@ private func entry(_ title: String, _ key: String = "", id: String? = nil, below
     let (_, target) = try await desktop.look()
     let steps = try await desktop.plan(.key(KeyCombo("cmd+d")), on: target).steps
     mac.focus(FakeNode("AXTextField"))
-    #expect(await code { try await desktop.send(steps[0], to: target, gate: open) } == .stale)
+    #expect(await code { try await desktop.send(steps[0], to: target, gate: pass) } == .stale)
     #expect(delete.done.isEmpty)
 }
 
@@ -480,7 +480,7 @@ func pebbleBelowAnyElement(_ role: String) async {
         slow.onRead = { _ in
             if change == 0 { map["AXTitle"] = "Delete" } else { mac.app["AXFocusedWindow"] = FakeNode("AXWindow") }
         }
-        #expect(await code { try await desktop.send(steps[0], to: target, gate: open) } == .stale)
+        #expect(await code { try await desktop.send(steps[0], to: target, gate: pass) } == .stale)
         #expect(mac.events.isEmpty)
     }
 }
@@ -532,6 +532,29 @@ func pebbleBelowAnyElement(_ role: String) async {
     mac.window["AXChildren"] = [FakeNode]()
     _ = try await desktop.look()
     page["AXURL"] = URL(string: pebble)
-    #expect(await code { try await desktop.send(steps[0], to: target, gate: open) } == .blocked)
+    #expect(await code { try await desktop.send(steps[0], to: target, gate: pass) } == .blocked)
     #expect(mac.events.isEmpty)
+}
+
+@Test func openingAnApp() async {
+    let mac = FakeSystem()
+    let desktop = WindowDesktop(system: mac)
+    #expect(await code { try await desktop.open(calculator) { _ in throw DeviceError(.stopped, "") } } == .stopped)
+    #expect(mac.opened.isEmpty)
+    #expect(await code { try await desktop.open(calculator, gate: pass) } == nil)
+    #expect(mac.opened == [calculator])
+    mac.installed = false
+    #expect(await code { try await desktop.open(calculator, gate: pass) } == .failed)
+}
+
+@Test func aMenuEntryThatChangesBeforeItIsUsed() async throws {
+    let new = entry("New", "N")
+    let mac = FakeSystem()
+    mac.app["AXMenuBar"] = menuBar([], [], [new])
+    let desktop = WindowDesktop(system: mac)
+    let (_, target) = try await desktop.look()
+    let steps = try await desktop.plan(.key(KeyCombo("cmd+n")), on: target).steps
+    new["AXTitle"] = "Toggle Developer Tools"
+    #expect(await code { try await desktop.send(steps[0], to: target, gate: pass) } == .unsupported)
+    #expect(new.done.isEmpty)
 }

@@ -9,8 +9,13 @@ public final class Controller<D: Desktop>: DeviceControl {
     private let looks = Looks<D.Target>()
     /// How long an app gets to show the effect of an action.
     private let settle: Duration
+    /// How long an app that was opened gets to show its window.
+    private let start: Duration
 
-    public init(desktop: D, settle: Duration = .milliseconds(300), ask: @escaping AskAccess) {
+    public init(
+        desktop: D, settle: Duration = .milliseconds(300), start: Duration = .seconds(10), ask: @escaping AskAccess
+    ) {
+        self.start = start
         self.desktop = desktop
         self.settle = settle
         self.ask = ask
@@ -60,6 +65,9 @@ public final class Controller<D: Desktop>: DeviceControl {
         switch command {
         case .end: return .object([:])
         case .listApps: return try await listApps(turn)
+        case .open(let app, let screenshot):
+            try await askIfNeeded(app, turn)
+            return try await open(app, screenshot: screenshot, turn)
         case .observe(let app, let screenshot):
             try await askIfNeeded(app, turn)
             return try await look(app, screenshot: screenshot, turn)
@@ -108,6 +116,29 @@ public final class Controller<D: Desktop>: DeviceControl {
         try rules.with {
             try check($0, turn)
             $0.record(answer, chat: chat.id, app: app)
+        }
+    }
+
+    /// Opens the app, then looks until it shows a window.
+    private func open(_ app: String, screenshot: Bool, _ turn: Turn) async throws -> JSONValue {
+        let pebble = rules.with { $0.settings.pebbleOrigin }
+        try await desktop.open(app) { event in
+            try self.rules.with { rules in
+                try self.check(rules, turn, app: app, pebble: pebble, screenshot: screenshot)
+                try event()
+            }
+        }
+        let end = ContinuousClock.now + start
+        while true {
+            try await Task.sleep(for: settle)
+            do {
+                return try await look(app, screenshot: screenshot, turn)
+            } catch let error as DeviceError where [.failed, .stale].contains(error.code) {
+                try check(turn, app: app, pebble: pebble, screenshot: screenshot)
+                guard ContinuousClock.now < end else {
+                    throw DeviceError(.failed, "The app was opened, but shows no window that can be used yet.")
+                }
+            }
         }
     }
 

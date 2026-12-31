@@ -78,6 +78,8 @@ final class FakeSystem: MacSystem, @unchecked Sendable {
     var pictures: [CGWindowID] = []
     var onEvent: ((Int) -> Void)?
     var onPicture: (() -> Void)?
+    var opened: [String] = []
+    var installed = true
 
     init(_ children: [FakeNode] = []) {
         window = FakeNode("AXWindow", "Window", Self.frame, children)
@@ -92,6 +94,10 @@ final class FakeSystem: MacSystem, @unchecked Sendable {
     }
 
     func apps() -> [InstalledApp] { [] }
+    func open(bundleID: String) -> Bool {
+        if installed { opened.append(bundleID) }
+        return installed
+    }
     func process(bundleID: String) -> MacProcess? { process?.bundleID == bundleID ? process : nil }
     func process(pid: pid_t) -> MacProcess? { process?.pid == pid ? process : nil }
     func isInFront(_ pid: pid_t) -> Bool { inFront }

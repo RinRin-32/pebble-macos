@@ -14,6 +14,11 @@ public protocol Desktop: Sendable {
     func isBrowser(_ bundleID: String) -> Bool
     func apps() async -> [InstalledApp]
 
+    /// Starts the app in the background, without a document, inside `gate`.
+    /// Does not wait for its window. If it runs already, it gets the same
+    /// message as from a click in the Dock, and shows a window if it has none.
+    func open(_ app: String, gate: Gate) async throws
+
     /// `pebble` is the address whose page must never be used.
     func look(at app: String, screenshot: Bool, pebble: String?) async throws -> (View, Target)
 
