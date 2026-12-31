@@ -157,15 +157,29 @@ public final class Controller<D: Desktop>: DeviceControl {
                 try event()
             }
         }
+        do {
+            return try await waitForWindow(app, screenshot: screenshot, turn) {
+                try self.check(turn, app: app, signer: signer, pebble: pebble, screenshot: screenshot)
+            }
+        } catch {
+            // As in `perform`: it was done, whatever happened then.
+            let why = (error as? DeviceError ?? Self.cancelled).message
+            throw DeviceError(.failed, "The app was opened, but looking at it failed: \(why)")
+        }
+    }
+
+    private func waitForWindow(
+        _ app: String, screenshot: Bool, _ turn: Turn, check: () throws -> Void
+    ) async throws -> JSONValue {
         let end = ContinuousClock.now + start
         while true {
             try await Task.sleep(for: settle)
             do {
                 return try await look(app, screenshot: screenshot, turn)
             } catch let error as DeviceError where [.failed, .stale].contains(error.code) {
-                try check(turn, app: app, signer: signer, pebble: pebble, screenshot: screenshot)
+                try check()
                 guard ContinuousClock.now < end else {
-                    throw DeviceError(.failed, "The app was opened, but shows no window that can be used yet.")
+                    throw DeviceError(.failed, "It shows no window that can be used yet.")
                 }
             }
         }
@@ -307,8 +321,10 @@ public final class Controller<D: Desktop>: DeviceControl {
                         try event()
                     }
                 }
-            } catch let error as DeviceError where sent > 0 {
-                throw DeviceError(error.code, "\(error.message) Part of the action was already done.")
+            } catch let error where sent > 0 {
+                // Not the code of what ended it: `denied` would read as "not done".
+                let why = (error as? DeviceError ?? Self.cancelled).message
+                throw DeviceError(.failed, "\(why) Part of the action was already done.")
             }
         }
         do {

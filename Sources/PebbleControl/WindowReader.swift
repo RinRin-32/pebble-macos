@@ -83,7 +83,7 @@ struct WindowReader<Node: UINode> {
                 return
             }
         }
-        if !secure { try readChildren(found, depth: depth, around, clip: clip) }
+        if !Reading.hidesValue(found) { try readChildren(found, depth: depth, around, clip: clip) }
     }
 
     private mutating func readChildren(_ found: [String: Any], depth: Int, _ around: Surroundings, clip: CGRect)
@@ -106,7 +106,7 @@ struct WindowReader<Node: UINode> {
         elements.append(
             Element(
                 ref: ref, role: secure ? "password" : Reading.plain(role), name: name,
-                value: secure ? nil : Reading.text(node.value(kAXValueAttribute)),
+                value: Reading.hidesValue(found) ? nil : Reading.text(node.value(kAXValueAttribute)),
                 x: place.x, y: place.y, w: place.w, h: place.h))
         seen[ref] = Seen(
             node: node, role: role, name: name, frame: frame.offsetBy(dx: -window.minX, dy: -window.minY),
@@ -138,9 +138,21 @@ enum Reading {
     ]
     static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
 
-    /// Whether the value is off limits. An element that does not say what it
-    /// is counts as a password field.
+    /// Whether it is a password field. An element that does not say what it is
+    /// counts as one, except a clear button whose subrole cannot be read.
     static func isSecure(_ found: [String: Any]) -> Bool {
+        !isUnclearButton(found) && mayBeSecure(found)
+    }
+
+    /// Whether the value, and what is inside, is off limits. Also for those
+    /// buttons: an app could call its password field a button.
+    static func hidesValue(_ found: [String: Any]) -> Bool { mayBeSecure(found) }
+
+    private static func isUnclearButton(_ found: [String: Any]) -> Bool {
+        found[kAXRoleAttribute] as? String == kAXButtonRole && found[kAXSubroleAttribute] is Unreadable
+    }
+
+    private static func mayBeSecure(_ found: [String: Any]) -> Bool {
         guard let role = found[kAXRoleAttribute] as? String else { return true }
         guard let subrole = found[kAXSubroleAttribute] else { return role == "AXSecureTextField" }
         return role == "AXSecureTextField" || subrole as? String == nil
@@ -159,6 +171,10 @@ enum Reading {
 
     static func isSecure(_ node: some UINode) -> Bool {
         node.values([kAXRoleAttribute, kAXSubroleAttribute]).map(isSecure) ?? true
+    }
+
+    static func hidesValue(_ node: some UINode) -> Bool {
+        node.values([kAXRoleAttribute, kAXSubroleAttribute]).map(hidesValue) ?? true
     }
 
     /// The label of an element. Never taken from the value of a field.
@@ -188,7 +204,7 @@ enum Reading {
     /// Not for text fields: what is typed there is not a label.
     static func label(_ node: some UINode, role: String) -> String {
         let name = name(node, role: role)
-        if !name.isEmpty || textRoles.contains(role) || isSecure(node) { return name }
+        if !name.isEmpty || textRoles.contains(role) || hidesValue(node) { return name }
         return text(node.value(kAXValueAttribute)) ?? ""
     }
 

@@ -121,6 +121,17 @@ struct ComputerUseTests {
         #expect(errors() == ["1": .off, "2": .off])
     }
 
+    /// The first one may already have clicked, the second one did nothing.
+    @Test func switchingOffWhileSomethingIsDone() async {
+        let control = FakeControl(slow: true)
+        let computer = make(control)
+        computer.receive(request("1", .click))
+        computer.receive(request("2", .click))
+        #expect(await eventually { control.handled == ["c:click"] })
+        computer.setOn(false)
+        #expect(errors() == ["1": .failed, "2": .off])
+    }
+
     @Test func timeoutAndCancel() async {
         let control = FakeControl(slow: true)
         let computer = make(control)

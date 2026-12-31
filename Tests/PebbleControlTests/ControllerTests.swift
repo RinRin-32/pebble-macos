@@ -156,7 +156,7 @@ extension Result where Success == JSONValue, Failure == DeviceError {
         if count == 3 { control.update(settings(allowed: [app])) }
     }
     let look = await control.look()
-    #expect(await control.type(String(repeating: "abcd", count: 100), look).code == .off)
+    #expect(await control.type(String(repeating: "abcd", count: 100), look).code == .failed)
     #expect(mac.events.count == 3)
     #expect(await control.look().code == .off)
 }
@@ -176,8 +176,10 @@ func whatChangesDuringAnActionEndsIt(_ reason: ErrorCode) async {
         }
     }
     let look = await control.look()
-    #expect(await control.type(String(repeating: "abcd", count: 100), look).code == reason)
+    #expect(await control.type(String(repeating: "abcd", count: 100), look).code == .failed)
     #expect(mac.events.count == 2)
+    // The next request gets the real reason.
+    #expect(await control.look().code == reason)
 }
 
 @Test func timeoutAndCancelEndAnAction() async {
@@ -274,7 +276,7 @@ func whatChangesDuringAnActionEndsIt(_ reason: ErrorCode) async {
         }
     }
     let look = await control.look()
-    #expect(await control.type(String(repeating: "abcd", count: 100), look).code == .stale)
+    #expect(await control.type(String(repeating: "abcd", count: 100), look).code == .failed)
     #expect(mac.events.count == 2)
 }
 
@@ -384,7 +386,22 @@ private func open(_ id: String = app, screenshot: Bool = false) -> DeviceRequest
     mac.windowAfter = .max
     control = controller(mac)
     mac.onLook = { [control] in control.update(stop) }
-    #expect(await control.handle(open()).code == .off)
+    #expect(await control.handle(open()).code == .failed)
+    #expect(mac.events == ["open \(app)"])
+    #expect(await control.look().code == .off)
+}
+
+/// The window is there, but may not be looked at any more.
+@Test func openedButTheAccessIsGone() async {
+    let mac = FakeMac()
+    let control = controller(mac)
+    mac.onLook = { control.update(settings(enabled: true)) }
+    guard case .failure(let error) = await control.handle(open()) else {
+        Issue.record("No failure")
+        return
+    }
+    #expect(error.code == .failed && error.message.hasPrefix("The app was opened"))
+    #expect(mac.events == ["open \(app)"])
 }
 
 // MARK: Levels, check and authorize
@@ -676,7 +693,7 @@ private final class Counter: @unchecked Sendable {
         guard count == 2 else { return }
         control.update(ControlSettings(enabled: true, allowed: [app], signers: [app: "team:OTHER"]))
     }
-    #expect(await control.type(String(repeating: "abcd", count: 100), await control.look()).code == .denied)
+    #expect(await control.type(String(repeating: "abcd", count: 100), await control.look()).code == .failed)
     #expect(mac.events.count == 2)
 }
 

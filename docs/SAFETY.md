@@ -28,7 +28,9 @@ server.
    you share your whole screen with can see the panel.
 6. Nothing runs while the screen is locked. The app never unlocks it.
 7. Values of password fields are never read, sent or logged. A field that does
-   not say what it is counts as one. Logs hold actions and app names, not typed
+   not say what it is counts as one. If macOS clearly calls it a button and only
+   its subrole cannot be read, it is a button, but its value and what is inside
+   are never read. Logs hold actions and app names, not typed
    text or screenshots. Known limit: a password shown in plain text by a "show
    password" button is ordinary text to macOS.
 8. Pebble itself is never used: an agent could approve its own requests there.
