@@ -12,7 +12,7 @@ Text frames, one JSON object each. Unknown fields are ignored; an unknown
 ## App to pebble
 
 `platform` is `macos` or `ios`. `capabilities` says what the device can do now:
-`computer`, `calendar`, `reminders`. Pebble offers a chat only the matching
+`computer`, `calendar`, `reminders`, `location`, `home`. Pebble offers a chat only the matching
 tools, and `status` may change the list. `permissions` depends on the platform.
 
 ```json
@@ -35,7 +35,26 @@ chat with `stopped` until the person allows it again on the Mac.
 ```
 
 Requests of one device run one at a time, in order. A request the app has not
-finished within `timeout_ms` is answered with `timeout`.
+finished within `timeout_ms` is answered with `timeout`. A cancelled request
+is not answered. `observe` has a long `timeout_ms`, because the person may be
+asked first.
+
+## Connecting
+
+The app sends the cookie and no `Origin` header; pebble refuses a handshake that
+has one, so no web page can pose as a device. HTTP 403 means not logged in.
+`hello` has to come within 10 seconds, then the app waits for `welcome`. Frames
+are at most 8 MB. Pebble pings every 20 seconds and keeps checking the login.
+The socket takes only `hello`, `status`, `result` and `stopped`: nothing sent on
+it can answer an approval.
+
+| Close code | Meaning | The app |
+|---|---|---|
+| `4000` | a newer connection of the same device took over | does not reconnect |
+| `4001` | the login ended | reads the cookie again, then reconnects |
+| `4003` | disconnected by the person in pebble | waits for the person |
+| `4008` | more than 5 devices | waits for the person |
+| other | | reconnects, waiting longer each time |
 
 ## Actions: computer (macOS)
 
@@ -49,6 +68,7 @@ finished within `timeout_ms` is answered with `timeout`.
 | `scroll` | `capture_id`, `ref?`, `direction`, `amount` | a new observation |
 | `end` | | `{}`; the chat is finished with the Mac |
 
+`click`, `type`, `key` and `scroll` take `screenshot` (bool) as well.
 Coordinates are pixels of the screenshot, from the top left of the window.
 A `capture_id` is valid for one action. If the window, or the element meant,
 changed since then, the app answers `stale` and does nothing. Values of
@@ -74,6 +94,28 @@ in the app are visible.
 
 `expect` is what the person saw when approving; a mismatch is `stale`. Updating
 or deleting a repeating event touches that one occurrence only.
+
+## Actions: location (iOS)
+
+| Action | Params | Data |
+|---|---|---|
+| `location_get` | | `lat`, `lon`, `accuracy_m`, `approximate`, `place?` (town or district), `time` |
+| `places_search` | `query`, `radius_m?`, `near?` (`{lat, lon}`; default: here) | `places`: `[{name, category?, address?, lat, lon, distance_m, phone?, url?}]` |
+
+The app knows its position only while it is in use; otherwise `off`. With
+approximate location `approximate` is true and distances are rough.
+
+## Actions: home (iOS)
+
+| Action | Params | Data |
+|---|---|---|
+| `home_list` | `home_id?` | `homes`, `rooms`, `accessories`: `[{id, room_id, name, kind, reachable, state, controllable}]`, `scenes`: `[{id, name, controllable}]` |
+| `home_set` | `id`, `expect` (`name`), `state` (`on`, `brightness`, `target_temperature`, …) | `accessory` |
+| `home_scene` | `id`, `expect` (`name`) | `{}` |
+
+Locks, doors, garage doors, alarms and cameras always have `controllable`
+false, and so has every scene that contains one. The app refuses them with
+`blocked`, whatever was approved.
 
 ## Error codes
 
