@@ -177,7 +177,8 @@ Details both sides rely on:
   keeps its id and title from one day to the next.
 - `all_day` alone changes nothing: it has to fit `start` and `end`, else `failed`.
 - A text that makes an answer too large is shortened and ends in "… (shortened)";
-  no entry is left out for it. As `expect` such a text is `stale`.
+  no entry is left out for it. As `expect` such a text is `stale`, and the
+  message says so: looking again in the same way would shorten it again.
 - `alert_minutes` in an update: missing keeps the alerts, a number replaces them
   all with one, `null` removes them.
 - `others` is true for an event with other people in it. Changing or deleting it

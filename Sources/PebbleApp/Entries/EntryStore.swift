@@ -61,5 +61,10 @@ extension DeviceError {
     static let gone = DeviceError(.stale, "This entry is no longer there. Look again.")
     /// The one code that says "maybe": pebble reads all others as "not done".
     static let maybeSaved = DeviceError(.timeout, "This may have been saved. Look before you try again.")
+    /// Looking again in the same way would shorten it again.
+    static let shortened = DeviceError(
+        .stale,
+        "The text you compared with was shortened. Look at fewer days or at one list. "
+            + "If it is still shortened, this entry can only be changed on the device itself.")
     static let changed = DeviceError(.stale, "This entry changed since it was approved. Look again.")
 }

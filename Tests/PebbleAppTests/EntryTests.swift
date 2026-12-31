@@ -363,6 +363,30 @@ actor FakeStore: EntryStore {
         }
     }
 
+    /// "Look again" alone would lead to the same shortened text for ever.
+    @Test func aShortenedTextSaysSo() async throws {
+        var full = event()
+        full.notes = String(repeating: "x", count: 20_000)
+        let title = String(repeating: "y", count: 20_000)
+        let store = FakeStore(events: [full], items: [Reminder(id: "r", listID: "home", title: title)])
+        let range: JSONValue = ["start": "2027-03-01", "end": "2027-03-01"]
+        guard case .array(let events)? = try await run(.calendarEvents, range, store: store).get()["events"],
+            case .array(let items)? = try await run(.reminderItems, store: store).get()["items"]
+        else { throw DeviceError.gone }
+        let seen: JSONValue = [
+            "title": "Dentist", "start": .string(Self.start), "notes": try #require(events[0]["notes"]),
+        ]
+        #expect(
+            await run(.calendarUpdate, ["id": "e", "expect": seen, "notes": "x"], store: store) == .failure(.shortened))
+        #expect(await run(.calendarDelete, ["id": "e", "expect": seen], store: store) == .failure(.shortened))
+        let done: JSONValue = [
+            "id": "r", "expect": ["title": try #require(items[0]["title"])], "done": .bool(true),
+        ]
+        #expect(await run(.reminderComplete, done, store: store) == .failure(.shortened))
+        #expect(await store.writes == 0)
+        #expect(await run(.calendarDelete, delete(title: "Other"), store: store) == .failure(.changed))
+    }
+
     @Test func whatMayBeSavedIsNeverNotDone() async {
         let store = FakeStore(events: [event()], items: [Reminder(id: "r", listID: "home", title: "Milk")])
         #expect(Set(changes.map(\.0)) == Set(Action.allCases.filter { $0.entryKind != nil && $0.acts }))
