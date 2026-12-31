@@ -1,6 +1,7 @@
 import Foundation
 import PebbleProtocol
 import Testing
+import WebKit
 
 @testable import PebbleApp
 
@@ -9,13 +10,14 @@ struct DeviceConnectionTests {
     let preferences = freshPreferences()
     let control = FakeControl()
 
-    func make(pingEvery: Duration = .seconds(30)) -> (ComputerUse, DeviceConnection) {
+    func make(pingEvery: Duration = .seconds(30), goodAfter: Duration = .seconds(60)) -> (ComputerUse, DeviceConnection)
+    {
         let computer = ComputerUse(preferences: preferences)
         computer.start { [control] _ in control }
         computer.setOn(true)
         let connection = DeviceConnection(
             computer: computer, deviceID: "d", name: "Test Mac", appVersion: "0",
-            status: status(true), pingEvery: pingEvery)
+            status: status(true), pingEvery: pingEvery, goodAfter: goodAfter)
         return (computer, connection)
     }
 
@@ -159,5 +161,79 @@ struct DeviceConnectionTests {
         computer.send(.result(id: "r", .success(.string(String(repeating: "x", count: maxFrameBytes)))))
         #expect(await eventually { pebble.received("result").first?["error"]?["code"] == .string("failed") })
         connection.update(address: nil, cookie: nil)
+    }
+
+    @Test func onlyALongConnectionResetsTheWait() async throws {
+        for (goodAfter, next) in [(Duration.seconds(60), 4.0), (.zero, 2.0)] {
+            let pebble = try await FakePebble()
+            let (_, connection) = make(goodAfter: goodAfter)
+            connection.update(address: pebble.address, cookie: "secret")
+            for count in 1...2 {
+                #expect(await eventually { pebble.connections == count && connection.state == .connected })
+                pebble.drop()
+                #expect(await eventually { connection.state != .connected })
+            }
+            #expect(await eventually { connection.backoff.next == next })
+            connection.update(address: nil, cookie: nil)
+        }
+    }
+
+    @Test func nothingRunsBeforeWelcome() async throws {
+        let pebble = try await FakePebble(welcome: nil)
+        let (_, connection) = make()
+        connection.update(address: pebble.address, cookie: "secret")
+        #expect(await eventually { pebble.received("hello").count == 1 })
+        func send(_ id: String) {
+            pebble.send(#"{"type":"request","id":"\#(id)","session":{"id":"\#(id)"},"action":"list_apps"}"#)
+        }
+        send("early")
+        pebble.send(#"{"type":"welcome","protocol":1}"#)
+        send("late")
+        #expect(await eventually { pebble.received("result").count == 1 })
+        #expect(control.handled == ["late:list_apps"])
+        connection.update(address: nil, cookie: nil)
+    }
+
+    @Test func aLostConnectionEndsTheChats() async throws {
+        let pebble = try await FakePebble()
+        let (computer, connection) = make()
+        connection.update(address: pebble.address, cookie: "secret")
+        #expect(await eventually { connection.state == .connected })
+        pebble.send(#"{"type":"request","id":"r","session":{"id":"c"},"action":"list_apps"}"#)
+        #expect(await eventually { computer.active.count == 1 })
+        pebble.drop()
+        #expect(await eventually { computer.active.isEmpty && control.handled.last == "c:end" })
+        connection.update(address: nil, cookie: nil)
+    }
+
+    @Test func aHugeFrameIsRefusedBeforeItIsRead() async throws {
+        let pebble = try await FakePebble()
+        let (_, connection) = make()
+        connection.update(address: pebble.address, cookie: "secret")
+        #expect(await eventually { connection.state == .connected })
+        pebble.send("[" + String(repeating: "0,", count: maxIncomingFrameBytes) + "0]")
+        #expect(await eventually { connection.state != .connected })
+        connection.update(address: nil, cookie: nil)
+    }
+
+    @Test func anotherAddressStartsClean() async throws {
+        let pebble = try await FakePebble()
+        let (computer, connection) = make()
+        preferences.address = pebble.address
+        let store = WKWebsiteDataStore.nonPersistent()
+        let cookie = try #require(
+            HTTPCookie(properties: [
+                .name: DeviceConnection.cookieName, .value: "old", .domain: "localhost", .path: "/",
+            ]))
+        await store.httpCookieStore.setCookie(cookie)
+        #expect(await store.httpCookieStore.allCookies().count == 1)
+        connection.update(address: pebble.address, cookie: "old")
+        #expect(await eventually { connection.state == .connected })
+
+        let other = try #require(PebbleAddress("http://localhost:1"))
+        await AddressChange.run(to: other, computer: computer, connection: connection, store: store)
+        #expect(await store.httpCookieStore.allCookies().isEmpty)
+        #expect(connection.state == .signedOut && preferences.address == other)
+        #expect(control.settings?.pebbleOrigin == "http://localhost:1")
     }
 }

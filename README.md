@@ -27,8 +27,8 @@ PEBBLE_SIGN_IDENTITY="Apple Development: …" scripts/bundle.sh
    Screen Recording there.
 3. The Mac asks before a chat uses an app for the first time.
 4. While a chat uses the Mac, the menu bar shows a red **Stop**. ⌃⌥⌘ and the
-   period key does the same from anywhere. A stopped chat stays stopped until you
-   allow it again.
+   period key does the same from anywhere. Stop holds for every chat until you
+   switch computer use on again.
 
 ## More
 

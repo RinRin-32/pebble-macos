@@ -62,9 +62,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var status: DeviceStatus {
-        let ready = preferences.computerUse && permissions.screen && permissions.accessibility
+        let ready = computer.isOn && permissions.screen && permissions.accessibility
         return DeviceStatus(
-            enabled: preferences.computerUse, capabilities: ready ? ["computer"] : [],
+            enabled: computer.isOn, capabilities: ready ? ["computer"] : [],
             permissions: ["screen": permissions.screen, "accessibility": permissions.accessibility])
     }
 
@@ -86,8 +86,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func save(_ address: PebbleAddress) {
         guard address != preferences.address else { return }
-        computer.setAddress(address)
-        showPebble()
+        // The old page must not write anything back.
+        pane?.webView.stopLoading()
+        pane = nil
+        window.contentView = nil
+        Task {
+            await AddressChange.run(
+                to: address, computer: computer, connection: connection, store: WKWebsiteDataStore.default())
+            showPebble()
+        }
     }
 
     private func readLogin() {

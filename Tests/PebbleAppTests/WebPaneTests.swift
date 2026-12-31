@@ -70,14 +70,14 @@ struct WebPaneTests {
     func pane(_ address: PebbleAddress) -> WebPane {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
-        // Lets the test open windows without a real click.
-        configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
         let pane = WebPane(address: address, configuration: configuration)
         pane.openInBrowser = { [opened] in opened.urls.append($0.absoluteString) }
         return pane
     }
 
-    func click(_ id: String, in pane: WebPane) {
+    /// `real`: a person clicked. Otherwise a script did.
+    func click(_ id: String, in pane: WebPane, real: Bool = true) {
+        if real { (pane.webView as? ClickNotingWebView)?.noteClick() }
         pane.webView.evaluateJavaScript("document.getElementById('\(id)').click()", completionHandler: nil)
     }
 
@@ -100,6 +100,32 @@ struct WebPaneTests {
         #expect(await eventually { pane.children.values.first?.pane.webView.title == "second" })
         pane.children.values.first?.window.close()
         #expect(pane.children.isEmpty)
+        await server.stop()
+    }
+
+    @Test func scriptsOpenNothingWithoutAClick() async throws {
+        let server = try await PageServer()
+        let pane = pane(server.address)
+        pane.load()
+        #expect(await eventually { pane.webView.title == "home" })
+        #expect(!pane.webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically)
+        for id in ["out", "outnew", "new"] { click(id, in: pane, real: false) }
+        // A later click still works, and only once.
+        click("out", in: pane)
+        click("out", in: pane, real: false)
+        #expect(await eventually { opened.urls.count == 1 })
+        _ = try await pane.webView.evaluateJavaScript("1")
+        #expect(opened.urls == ["https://example.invalid/"] && pane.children.isEmpty)
+
+        for count in 1...WebPane.mostChildren {
+            click("new", in: pane)
+            #expect(await eventually { pane.children.count == count })
+        }
+        click("new", in: pane)
+        click("out", in: pane)
+        #expect(await eventually { opened.urls.count == 2 })
+        #expect(pane.children.count == WebPane.mostChildren)
+        for child in pane.children.values { child.window.close() }
         await server.stop()
     }
 

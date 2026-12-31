@@ -7,6 +7,7 @@ import WebKit
 final class WebPane: NSObject {
     let view = NSView()
     let webView: WKWebView
+    private let clicks: ClickNotingWebView
     var openSettings: () -> Void = {}
     var openInBrowser: (URL) -> Void = { NSWorkspace.shared.open($0) }
     /// Asks where to save a download. Nil cancels it.
@@ -21,6 +22,7 @@ final class WebPane: NSObject {
     private(set) var problem: String?
     private var cover: NSView?
     /// Windows the page opened, until they are closed.
+    static let mostChildren = 3
     private(set) var children: [ObjectIdentifier: (window: NSWindow, pane: WebPane)] = [:]
     /// Finished downloads move from a temporary file to the chosen place.
     private var downloads: [ObjectIdentifier: (temporary: URL, final: URL)] = [:]
@@ -31,7 +33,10 @@ final class WebPane: NSObject {
         policy = NavigationPolicy(address: address)
         let configuration = configuration ?? WKWebViewConfiguration()
         configuration.preferences.isElementFullscreenEnabled = true
-        webView = WKWebView(frame: .zero, configuration: configuration)
+        // Pages open windows only after a click.
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+        clicks = ClickNotingWebView(frame: .zero, configuration: configuration)
+        webView = clicks
         super.init()
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -87,6 +92,41 @@ final class WebPane: NSObject {
     }
 }
 
+/// Remembers when the person last clicked or pressed a key in the page. WebKit
+/// also calls a click made by a script a click.
+final class ClickNotingWebView: WKWebView {
+    private var lastClick: ContinuousClock.Instant?
+
+    func noteClick() { lastClick = .now }
+
+    /// True once for each click, shortly after it.
+    func useClick() -> Bool {
+        defer { lastClick = nil }
+        return lastClick.map { $0.duration(to: .now) < .seconds(2) } ?? false
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        noteClick()
+        super.mouseDown(with: event)
+    }
+    override func mouseUp(with event: NSEvent) {
+        noteClick()
+        super.mouseUp(with: event)
+    }
+    override func otherMouseUp(with event: NSEvent) {
+        noteClick()
+        super.otherMouseUp(with: event)
+    }
+    override func keyDown(with event: NSEvent) {
+        noteClick()
+        super.keyDown(with: event)
+    }
+    override func didCloseMenu(_ menu: NSMenu, with event: NSEvent?) {
+        noteClick()
+        super.didCloseMenu(menu, with: event)
+    }
+}
+
 @MainActor
 func fill(_ outer: NSView, with inner: NSView) {
     inner.frame = outer.bounds
@@ -99,11 +139,11 @@ extension WebPane: WKNavigationDelegate {
         let url = action.request.url
         // No target frame: a new window, decided in createWebViewWith.
         guard let frame = action.targetFrame else { return .allow }
-        switch policy.decide(url, mainFrame: frame.isMainFrame, clicked: action.navigationType == .linkActivated) {
+        switch policy.decide(url, mainFrame: frame.isMainFrame) {
         case .allow: return action.shouldPerformDownload ? .download : .allow
         case .cancel: return .cancel
         case .openInBrowser:
-            if let url { openInBrowser(url) }
+            if let url, clicks.useClick() { openInBrowser(url) }
             return .cancel
         }
     }
@@ -150,11 +190,12 @@ extension WebPane: WKUIDelegate {
         for action: WKNavigationAction, windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
         let url = action.request.url
-        let clicked = action.navigationType == .linkActivated
+        // One window or browser page for one click, and never many.
+        guard clicks.useClick(), children.count < Self.mostChildren else { return nil }
         let blank = url == nil || url?.absoluteString.isEmpty == true
         // A copy: a new window does not change where this one is.
         var policy = policy
-        switch blank ? .allow : policy.decide(url, mainFrame: true, clicked: clicked) {
+        switch blank ? .allow : policy.decide(url, mainFrame: true) {
         case .cancel: return nil
         case .openInBrowser:
             if let url { openInBrowser(url) }
@@ -184,8 +225,9 @@ extension WebPane: WKUIDelegate {
         _ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
         initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType
     ) async -> WKPermissionDecision {
-        let isPebble = address.contains(scheme: origin.protocol, host: origin.host, port: origin.port)
-        return isPebble && frame.isMainFrame ? .prompt : .deny
+        address.mayCapture(
+            scheme: origin.protocol, host: origin.host, port: origin.port, mainFrame: frame.isMainFrame)
+            ? .prompt : .deny
     }
 
     func webView(

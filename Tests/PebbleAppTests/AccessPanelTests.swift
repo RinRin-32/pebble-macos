@@ -15,3 +15,17 @@ import Testing
     #expect(await question.value == .no)
     #expect(panel.panel == nil)
 }
+
+@MainActor @Test func allowCountsOnlyAfterAMoment() async {
+    let app = AppInfo(bundleID: "com.example.a", name: "A")
+    let chat = ChatSession(id: "c", title: "T")
+    for (wait, expected) in [(Duration.seconds(60), AccessAnswer.no), (.zero, .always)] {
+        let panel = AccessPanel(wait: wait)
+        let question = Task { await panel.ask(app, chat) }
+        #expect(await eventually { panel.panel != nil })
+        panel.choose(.always)
+        #expect((panel.panel == nil) == (expected == .always))
+        panel.choose(.no)
+        #expect(await question.value == expected)
+    }
+}

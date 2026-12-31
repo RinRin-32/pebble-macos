@@ -20,7 +20,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: swift format lint --strict --parallel --recursive Package.swift Sources Tests scripts
-      - run: scripts/check_secrets.sh
+      - run: scripts/check_secrets.py
   test:
     runs-on: xcode-27
     timeout-minutes: 20

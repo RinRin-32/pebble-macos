@@ -15,7 +15,7 @@ struct NavigationPolicy {
     init(address: PebbleAddress) { self.address = address }
 
     /// `url` is asked for in the main frame, or in a frame inside the page.
-    mutating func decide(_ url: URL?, mainFrame: Bool, clicked: Bool) -> Decision {
+    mutating func decide(_ url: URL?, mainFrame: Bool) -> Decision {
         guard let url, let scheme = url.scheme?.lowercased() else { return .cancel }
         if address.contains(url) {
             if mainFrame { isSigningIn = Self.signInPaths.contains(url.path()) }
@@ -28,7 +28,7 @@ struct NavigationPolicy {
             if !mainFrame { return .allow }
             if isSigningIn { return scheme == "https" ? .allow : .cancel }
             return .openInBrowser
-        case "mailto": return clicked ? .openInBrowser : .cancel
+        case "mailto": return .openInBrowser
         default: return .cancel
         }
     }

@@ -7,6 +7,11 @@ import SwiftUI
 final class AccessPanel {
     private(set) var panel: NSPanel?
     private var reply: CheckedContinuation<AccessAnswer, Never>?
+    /// A click meant for something else must not land on Allow.
+    private let wait: Duration
+    private var readyAt = ContinuousClock.now
+
+    init(wait: Duration = .seconds(1)) { self.wait = wait }
 
     func ask(_ app: AppInfo, _ chat: ChatSession) async -> AccessAnswer {
         await withTaskCancellationHandler {
@@ -19,6 +24,12 @@ final class AccessPanel {
         } onCancel: {
             Task { @MainActor in self.answer(.no) }
         }
+    }
+
+    /// A button was pressed.
+    func choose(_ answer: AccessAnswer) {
+        guard answer == .no || .now >= readyAt else { return }
+        self.answer(answer)
     }
 
     private func answer(_ answer: AccessAnswer) {
@@ -42,12 +53,13 @@ final class AccessPanel {
         panel.isReleasedWhenClosed = false
         let view = FirstClickHostingView(
             rootView: AccessQuestion(
-                app: app, icon: AppLookup.icon(app.bundleID), chat: chat.title,
-                answer: { [weak self] in self?.answer($0) }))
+                app: app, icon: AppLookup.icon(app.bundleID), chat: chat.shownTitle, wait: wait,
+                answer: { [weak self] in self?.choose($0) }))
         panel.contentView = view
         panel.setContentSize(view.fittingSize)
         panel.center()
         panel.orderFrontRegardless()
+        readyAt = .now + wait
         NSAccessibility.post(element: panel, notification: .created)
         self.panel = panel
     }
@@ -61,17 +73,18 @@ private struct AccessQuestion: View {
     let app: AppInfo
     let icon: NSImage
     let chat: String
+    let wait: Duration
     let answer: (AccessAnswer) -> Void
-    /// A click meant for something else must not land on Allow.
     @State private var ready = false
 
     var body: some View {
         VStack(spacing: 12) {
             Image(nsImage: icon).resizable().frame(width: 56, height: 56).accessibilityHidden(true)
             Text("Allow pebble to use \(app.name)?").font(.headline)
-            Text("The chat “\(chat.isEmpty ? "Untitled" : chat)” wants to see and use its window.")
+            Text("An agent wants to see and use the window of this app.")
                 .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                .lineLimit(4)
+            // The title is pebble's: on its own line, never part of our sentence.
+            LabeledContent("Chat") { Text(verbatim: chat).lineLimit(1) }.font(.callout).fixedSize()
             Text(app.bundleID).font(.caption).foregroundStyle(.tertiary)
             HStack {
                 Button("Don’t Allow") { answer(.no) }
@@ -83,7 +96,7 @@ private struct AccessQuestion: View {
         .padding(20)
         .frame(width: 360)
         .task {
-            try? await Task.sleep(for: .seconds(1))
+            try? await Task.sleep(for: wait)
             ready = true
         }
     }

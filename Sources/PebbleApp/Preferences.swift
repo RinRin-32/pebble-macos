@@ -13,8 +13,11 @@ final class Preferences {
     var computerUse: Bool { didSet { store.set(computerUse, forKey: "computerUse") } }
     var allowedApps: [AppInfo] { didSet { save(allowedApps, "allowedApps") } }
     var blockedApps: [AppInfo] { didSet { save(blockedApps, "blockedApps") } }
-    /// Kept over a restart: Stop holds until it is undone here.
-    var stoppedChats: [ChatSession] { didSet { save(stoppedChats, "stoppedChats") } }
+    /// Stop was pressed. Holds for every chat, also over a restart, until the
+    /// person switches computer use on again.
+    var isStopped: Bool { didSet { store.set(isStopped, forKey: "isStopped") } }
+    /// Part of the app lists could not be read, so computer use went off.
+    var listsAreDamaged = false
 
     init(store: UserDefaults = .standard) {
         self.store = store
@@ -25,27 +28,56 @@ final class Preferences {
             store.set(deviceID, forKey: "deviceID")
         }
         address = store.string(forKey: "address").flatMap(PebbleAddress.init)
-        computerUse = store.bool(forKey: "computerUse")
-        allowedApps = Self.load(store, "allowedApps")
-        blockedApps = Self.load(store, "blockedApps")
-        stoppedChats = Self.load(store, "stoppedChats")
+        isStopped = store.bool(forKey: "isStopped")
+        let allowed: Loaded<AppInfo> = Self.load(store, "allowedApps")
+        let blocked: Loaded<AppInfo> = Self.load(store, "blockedApps")
+        allowedApps = allowed.entries
+        blockedApps = blocked.entries
+        let isDamaged = allowed.isDamaged || blocked.isDamaged
+        listsAreDamaged = isDamaged
+        computerUse = store.bool(forKey: "computerUse") && !isDamaged
+        if isDamaged { store.set(false, forKey: "computerUse") }
+    }
+
+    /// The person saw that something is missing: keep what could be read. The
+    /// old data stays beside it.
+    func acceptLists() {
+        guard listsAreDamaged else { return }
+        (allowedApps, blockedApps) = (allowedApps, blockedApps)
+        listsAreDamaged = false
     }
 
     /// Our own window shows the approvals, so no agent may ever use it.
-    static let ownBundleID = "io.github.rinrin32.pebble"
+    nonisolated static let ownBundleID = "io.github.rinrin32.pebble"
 
     var controlSettings: ControlSettings {
         ControlSettings(
-            enabled: computerUse, allowed: Set(allowedApps.map(\.bundleID)),
-            blocked: Set(blockedApps.map(\.bundleID) + [Self.ownBundleID]),
-            stoppedChats: Set(stoppedChats.map(\.id)), pebbleOrigin: address?.originText)
+            enabled: computerUse && !isStopped, allowed: Set(allowedApps.map(\.bundleID)),
+            blocked: Set(blockedApps.map(\.bundleID) + [Self.ownBundleID]), pebbleOrigin: address?.originText)
     }
 
-    private func save<T: Encodable>(_ value: T, _ key: String) {
+    private struct Loaded<T> {
+        var entries: [T] = []
+        var isDamaged = false
+    }
+
+    private struct Entry<T: Decodable>: Decodable {
+        let value: T?
+        init(from decoder: any Decoder) { value = try? T(from: decoder) }
+    }
+
+    private func save<T: Codable>(_ value: [T], _ key: String) {
+        let old: Loaded<T> = Self.load(store, key)
+        if old.isDamaged { store.set(store.object(forKey: key), forKey: key + ".damaged") }
         store.set(try? JSONEncoder().encode(value), forKey: key)
     }
 
-    private static func load<T: Decodable>(_ store: UserDefaults, _ key: String) -> [T] {
-        store.data(forKey: key).flatMap { try? JSONDecoder().decode([T].self, from: $0) } ?? []
+    /// Entry by entry: one bad entry must not unblock the other apps.
+    private static func load<T: Decodable>(_ store: UserDefaults, _ key: String) -> Loaded<T> {
+        guard let stored = store.object(forKey: key) else { return Loaded() }
+        guard let data = stored as? Data, let entries = try? JSONDecoder().decode([Entry<T>].self, from: data)
+        else { return Loaded(isDamaged: true) }
+        let good = entries.compactMap(\.value)
+        return Loaded(entries: good, isDamaged: good.count < entries.count)
     }
 }

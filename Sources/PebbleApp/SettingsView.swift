@@ -26,6 +26,15 @@ struct SettingsView: View {
                         "Pebble asks before it uses an app for the first time. To stop it at any time, press \(StopKey.label)."
                     )
                 }
+                if preferences.isStopped {
+                    Text("Stopped. No chat can use this Mac until you switch it on again.").foregroundStyle(.orange)
+                }
+                if preferences.listsAreDamaged {
+                    Text(
+                        "Part of the app lists could not be read, so computer use was switched off. Check the blocked apps below before you switch it on."
+                    )
+                    .foregroundStyle(.orange)
+                }
                 ForEach(SystemPermissions.Kind.allCases) { kind in
                     LabeledContent {
                         if permissions.isGranted(kind) {
@@ -40,15 +49,6 @@ struct SettingsView: View {
                 }
                 Text("After allowing Screen Recording, quit and open this app again.")
                     .font(.callout).foregroundStyle(.secondary)
-            }
-            if !preferences.stoppedChats.isEmpty {
-                Section("Stopped chats") {
-                    ForEach(preferences.stoppedChats, id: \.id) { chat in
-                        LabeledContent(chat.shownTitle) {
-                            Button("Allow Again") { computer.allowAgain(chat) }
-                        }
-                    }
-                }
             }
             Section("Always allowed apps") {
                 AppRows(apps: preferences.allowedApps, empty: "None. Apps you answer with Always appear here.") {
@@ -90,7 +90,7 @@ private struct AppRows: View {
 }
 
 extension ChatSession {
-    var shownTitle: String { title.isEmpty ? "Untitled chat" : String(title.prefix(60)) }
+    var shownTitle: String { title.isEmpty ? "Untitled chat" : title }
 }
 
 extension DeviceConnection.State {

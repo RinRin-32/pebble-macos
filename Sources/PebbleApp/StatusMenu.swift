@@ -73,18 +73,14 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             let app = chat.app.map { ": " + AppLookup.name($0) } ?? ""
             menu.addItem(withTitle: chat.session.shownTitle + app, action: nil, keyEquivalent: "")
         }
-        if !computer.active.isEmpty {
+        if preferences.isStopped {
+            menu.addItem(withTitle: "Stopped, until you switch it on again", action: nil, keyEquivalent: "")
+        }
+        if computer.isOn {
             let stop = add(menu, "Stop", #selector(stop))
             if stopKey.isRegistered {
                 stop.keyEquivalent = "."
                 stop.keyEquivalentModifierMask = [.control, .option, .command]
-            }
-        }
-        if !preferences.stoppedChats.isEmpty {
-            menu.addItem(.separator())
-            menu.addItem(.sectionHeader(title: "Stopped"))
-            for chat in preferences.stoppedChats {
-                add(menu, "Allow “\(chat.shownTitle)” Again", #selector(allowAgain)).representedObject = chat.id
             }
         }
         menu.addItem(.separator())
@@ -103,9 +99,4 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     @objc private func settings() { openSettings() }
     @objc private func toggle() { computer.setOn(!computer.isOn) }
     @objc private func stop() { computer.stop() }
-    @objc private func allowAgain(_ sender: NSMenuItem) {
-        guard let chat = preferences.stoppedChats.first(where: { $0.id == sender.representedObject as? String })
-        else { return }
-        computer.allowAgain(chat)
-    }
 }

@@ -30,11 +30,14 @@ final class DeviceConnection {
     @ObservationIgnored private var cookie: String?
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var socket: URLSessionWebSocketTask?
-    @ObservationIgnored private var backoff = Backoff()
+    /// A connection that lasted this long was a good one.
+    @ObservationIgnored private let goodAfter: Duration
+    @ObservationIgnored private(set) var backoff = Backoff()
 
     init(
         computer: ComputerUse, deviceID: String, name: String, appVersion: String,
-        status: DeviceStatus, pingEvery: Duration = .seconds(30)
+        status: DeviceStatus, pingEvery: Duration = .seconds(30),
+        goodAfter: Duration = .seconds(60)
     ) {
         self.computer = computer
         self.deviceID = deviceID
@@ -42,6 +45,7 @@ final class DeviceConnection {
         self.appVersion = appVersion
         self.status = status
         self.pingEvery = pingEvery
+        self.goodAfter = goodAfter
         computer.send = { [weak self] frame in self?.send(frame) }
     }
 
@@ -112,7 +116,7 @@ final class DeviceConnection {
         configuration.httpCookieStorage = nil
         let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
         let socket = session.webSocketTask(with: request)
-        socket.maximumMessageSize = maxFrameBytes
+        socket.maximumMessageSize = maxIncomingFrameBytes
         self.socket = socket
         defer {
             socket.cancel(with: .goingAway, reason: nil)
@@ -131,23 +135,26 @@ final class DeviceConnection {
             if !Task.isCancelled, self?.state == .connecting { socket.cancel() }
         }
         var pings: Task<Void, Never>?
+        var connectedAt: ContinuousClock.Instant?
         defer {
             welcomeTimer.cancel()
             pings?.cancel()
+            if let connectedAt, connectedAt.duration(to: .now) >= goodAfter { backoff.reset() }
         }
 
         do {
             while true {
                 guard case .string(let text) = try await socket.receive() else { continue }
                 try Task.checkCancellation()
-                let frame = PebbleFrame(text)
+                let frame = await PebbleFrame.read(text)
+                try Task.checkCancellation()
                 if case .welcome(let version) = frame {
                     guard version == protocolVersion else {
                         return .closed("Pebble and this app need the same version. Update them.")
                     }
                     guard state != .connected else { continue }
                     state = .connected
-                    backoff.reset()
+                    connectedAt = .now
                     pings = Task { [pingEvery] in await Self.ping(socket, every: pingEvery) }
                     if status != sentStatus { write(.status(status), to: socket) }
                 } else if state == .connected {

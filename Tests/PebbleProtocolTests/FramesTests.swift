@@ -25,3 +25,30 @@ import Testing
 func unknownThingsKeepTheirID(_ text: String) { #expect(PebbleFrame(text) == .unknown(id: "r")) }
 
 @Test func brokenTextIsUnknown() { #expect(PebbleFrame("{") == .unknown(id: nil)) }
+
+@Test func anEmptyIDIsNoRequest() {
+    let text = #"{"type":"request","id":"","session":{"id":"c"},"action":"observe"}"#
+    #expect(PebbleFrame(text) == .unknown(id: nil))
+}
+
+@Test func deepWideAndLongFramesAreNotDecoded() {
+    func frame(_ params: String) -> PebbleFrame {
+        PebbleFrame(#"{"type":"request","id":"r","session":{"id":"c"},"action":"type","params":{"p":\#(params)}}"#)
+    }
+    func isRead(_ params: String) -> Bool { if case .request = frame(params) { true } else { false } }
+    #expect(isRead(#""[[[[{{{{,,,, \\\" [[ ""#))
+    #expect(isRead("\"" + String(repeating: "[,", count: 50_000) + "\""))
+    #expect(!isRead(String(repeating: "[", count: 20) + String(repeating: "]", count: 20)))
+    #expect(!isRead("[" + String(repeating: "0,", count: 6_000) + "0]"))
+    #expect(!isRead("\"" + String(repeating: "x", count: maxIncomingFrameBytes) + "\""))
+}
+
+@Test func titlesArePlain() {
+    #expect(ChatSession.plainTitle("  a\n\n\u{202E}b\tc\u{2028}d\u{200B}\u{7} ") == "a b c d")
+    #expect(ChatSession.plainTitle(String(repeating: "é", count: 500)).count <= 60)
+    #expect(ChatSession.plainTitle("旅行の計画 🗺") == "旅行の計画 🗺")
+    let frame = PebbleFrame(
+        #"{"type":"request","id":"r","session":{"id":"c","title":"x\ny"},"action":"observe"}"#)
+    guard case .request(let request) = frame else { return #expect(Bool(false)) }
+    #expect(request.session.title == "x y")
+}
