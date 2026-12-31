@@ -247,15 +247,15 @@ public final class Controller<D: Desktop>: DeviceControl {
     private func touched(
         _ action: SensitiveAction, _ turn: Turn, check: () throws -> Void
     ) async throws -> ContinuousClock.Instant {
-        let (chat, app) = (turn.chat.id, action.app.bundleID)
+        let app = action.app.bundleID
         try check()
-        guard rules.with({ $0.mayAskForTouch(chat: chat, app: app) }) else {
-            throw DeviceError(.denied, "The person just refused something here. Do not ask again for 2 minutes.")
+        guard rules.with({ $0.mayAskForTouch(app: app) }) else {
+            throw DeviceError(.denied, "The person just refused something in this app. Do not ask again for 2 minutes.")
         }
         let yes = await authorize(action, turn.chat)
         let until = ContinuousClock.now + touch
         // Before the check: no answer often ends in a timeout.
-        if !yes { rules.with { $0.touchRefused(chat: chat, app: app) } }
+        if !yes { rules.with { $0.touchRefused(app: app) } }
         try check()
         guard yes else { throw DeviceError(.denied, "The person did not approve this action.") }
         return until

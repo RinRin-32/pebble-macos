@@ -78,8 +78,8 @@ does the following:
 
 The action carries `level` and `reason?` in its params as well, also for `open`.
 The app takes the strictest of that, of `check` and of its own; an unknown
-`level` is `failed`. After a "no", or no answer, sensitive actions of this chat
-in this app are `denied` without asking for 2 minutes.
+`level` is `failed`. After a "no", or no answer, sensitive actions in
+this app are `denied` without asking for 2 minutes, whichever chat they come from.
 
 The app does not rely on step 1: it works out the level again when the action
 arrives, and asks if it is sensitive. An action that was only allowed as routine

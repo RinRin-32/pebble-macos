@@ -66,7 +66,13 @@ func harmlessWords(_ label: String) {
     #expect(click(Part(role: "AXTextField", label: "Order number", inPage: true)) == .routine)
     #expect(click(Part(role: "AXRadioButton", label: "General", isTab: true)) == .routine)
     #expect(click(Part(role: "AXRadioButton", label: "General")) == .sensitive)
-    for role in ["AXStaticText", "AXCell", "AXImage"] {
+    #expect(click(Part(role: "AXRadioButton", label: "General", inPage: true, isTab: true)) == .sensitive)
+    // Often a button in the row, such as a bin.
+    for label in ["", "Groceries"] {
+        #expect(click(Part(role: "AXImage", label: label, inRow: true)) == .sensitive)
+    }
+    for role in ["AXStaticText", "AXCell"] {
+        #expect(click(Part(role: role, label: "", inRow: true)) == .sensitive, "\(role)")
         #expect(click(Part(role: role, label: "Groceries", inRow: true)) == .routine, "\(role)")
         // A web page calls anything a row.
         #expect(click(Part(role: role, label: "Groceries", inPage: true, inRow: true)) == .sensitive, "\(role)")
@@ -165,6 +171,15 @@ func harmlessWords(_ label: String) {
     #expect(try key("return", Facts(dialog: true, defaultButton: "Cancel")) == .routine)
     #expect(try key("return", Facts(dialog: true, defaultButton: "Continue")) == .sensitive)
     #expect(try key("return", Facts(defaultButton: "Blorp")) == .sensitive)
+    // Unless something else takes the key first.
+    for part in [
+        Part(role: "AXTextArea", label: "Message"), Part(role: "AXTextField", label: "Name"),
+        Part(role: "AXLink", label: "Blorp", inPage: true),
+    ] {
+        #expect(try key("return", Facts(parts: [part], defaultButton: "Cancel")) == .sensitive)
+    }
+    #expect(try key("return", Facts(pages: true, defaultButton: "Cancel")) == .sensitive)
+    #expect(try key("return", Facts(parts: [Part(role: "AXTable", label: "")], defaultButton: "Cancel")) == .routine)
 }
 
 @Test func otherKeys() throws {
@@ -189,7 +204,23 @@ func harmlessWords(_ label: String) {
     }
     // The name of the menu entry decides first.
     #expect(try key("cmd+shift+k", Facts(menu: "New Note")) == .routine)
-    #expect(try key("cmd+shift+k", Facts(menu: "Blorp")) == .sensitive)
+    for keys in ["cmd+shift+k", "cmd+n", "cmd+s", "cmd+c", "cmd+z", "ctrl+tab", "alt+left"] {
+        for name in ["Blorp", "", "Launch"] {
+            #expect(try key(keys, Facts(parts: area.parts, menu: name)) == .sensitive, "\(keys) \(name)")
+        }
+    }
+    for name in [
+        "Copy", "Save", "Save…", "Close Window", "Undo Typing", "Find…", "保存", "コピー", "取り消す", "取り消す - 入力",
+        "ウインドウを閉じる", "タブを閉じる", "Redo Typing",
+    ] {
+        #expect(try key("cmd+s", Facts(menu: name)) == .routine, "\(name)")
+    }
+    for name in ["Undo Send", "取り消す - 送信", "ファイルを消す"] {
+        #expect(try key("cmd+z", Facts(menu: name)) == .sensitive, "\(name)")
+    }
+    #expect(click(Part(role: "AXButton", label: "取り消す")) == .sensitive)
+    #expect(try key("cmd+x", Facts(parts: area.parts, menu: "Cut")) == .routine)
+    #expect(try key("cmd+x", Facts(parts: list.parts, menu: "Cut")) == .sensitive)
     // Space presses what has the focus.
     #expect(try key("space", Facts(parts: [Part(role: "AXButton", label: "Search")])) == .routine)
     #expect(try key("space", Facts(parts: [Part(role: "AXButton", label: "Blorp")])) == .sensitive)
