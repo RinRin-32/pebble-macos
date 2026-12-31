@@ -204,8 +204,8 @@ struct ComputerUseTests {
     first.apps = [AppEntry(app: AppInfo(bundleID: "com.example.bank", name: "Bank"), access: .never)]
     let second = Preferences(store: store)
     #expect(second.deviceID == first.deviceID && second.address == first.address)
-    #expect(second.computerUse && second.isStopped && !second.controlSettings.enabled)
-    #expect(second.controlSettings.blocked.contains("com.example.bank"))
+    #expect(second.computerUse && second.isStopped && !second.controlSettings().enabled)
+    #expect(second.controlSettings().blocked.contains("com.example.bank"))
 }
 
 private let bank = #"{"bundleID":"com.example.bank","name":"Bank"}"#
@@ -236,7 +236,7 @@ func damagedListsSwitchComputerUseOff(_ key: String, _ stored: String, _ good: I
     let store = MemoryDefaults()
     store.set(Data("[\(bank)]".utf8), forKey: "blockedApps")
     let preferences = Preferences(store: store)
-    #expect(preferences.controlSettings.blocked.contains("com.example.bank"))
+    #expect(preferences.controlSettings().blocked.contains("com.example.bank"))
     preferences.apps = []
     #expect(Preferences(store: store).apps.isEmpty)
 }
