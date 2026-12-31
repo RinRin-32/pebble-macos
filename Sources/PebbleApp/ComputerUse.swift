@@ -72,8 +72,9 @@ final class ComputerUse {
     /// it since the start. Another program can write into the file we load, so
     /// what stands there does not count by itself.
     private(set) var confirmed: [String: ConfirmedAccess] = [:]
-    /// Saved with another signer than the installed app has. Asked about.
-    private var changedApps: Set<String> = []
+    /// Saved apps that could not be offered in the window, by bundle id in
+    /// small letters, and why. The Mac asks about them.
+    private(set) var leftOut: [String: String] = [:]
     /// "On" from the file takes a touch. Switched on here, the person did it.
     private(set) var isOnConfirmed = false
     @ObservationIgnored private var hasShownSaved = false
@@ -137,7 +138,7 @@ final class ComputerUse {
 
     private func forgetConfirmed() {
         confirmed = [:]
-        changedApps = []
+        leftOut = [:]
         hasShownSaved = false
     }
 
@@ -199,6 +200,8 @@ final class ComputerUse {
                 case nil, .never: "let chats ask to use \(names)"
                 }
             guard await authenticator.confirm(what) else { return false }
+            // The person is at the Mac and sees in Settings that it is on.
+            if isOn { isOnConfirmed = true }
         }
         for (i, app) in apps.enumerated() {
             if isMore { set(access, app, confirmed: signers[i]) } else { set(access, app) }
@@ -212,7 +215,7 @@ final class ComputerUse {
     var unconfirmed: [AppEntry] {
         preferences.apps.filter {
             $0.access != .never && $0.signer != nil && confirmed[$0.id.lowercased()] == nil
-                && !changedApps.contains($0.id.lowercased()) && refusal($0.app) == nil
+                && leftOut[$0.id.lowercased()] == nil && refusal($0.app) == nil
         }
     }
 
@@ -223,7 +226,13 @@ final class ComputerUse {
     func confirmSaved() async {
         hasShownSaved = true
         let address = preferences.address
-        for entry in unconfirmed where signer(entry.id) != entry.signer { changedApps.insert(entry.id.lowercased()) }
+        for entry in unconfirmed {
+            if installed(entry.id) == nil {
+                leftOut[entry.id.lowercased()] = "Not installed"
+            } else if signer(entry.id) != entry.signer {
+                leftOut[entry.id.lowercased()] = "Signed by someone else than before, so the Mac asks"
+            }
+        }
         let entries = unconfirmed
         let items = entries.compactMap { entry in
             installed(entry.id).map {
@@ -271,7 +280,7 @@ final class ComputerUse {
         if let signer {
             entry.signer = signer
             entry.address = preferences.address?.originText
-            changedApps.remove(id)
+            leftOut[id] = nil
             confirmed[id] = access == .never ? nil : signer.map { ConfirmedAccess(access: access, signer: $0) }
         }
         preferences.apps.append(entry)
