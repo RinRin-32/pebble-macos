@@ -1,0 +1,55 @@
+# Protocol between the Mac app and pebble, version 1
+
+One WebSocket, opened by the app: `wss://<pebble>/v1/api/devices/connect`.
+The app sends the console login cookie of its own pebble window. A device
+belongs to the user who is logged in, and only that user's chats can see it.
+Text frames, one JSON object each. Unknown fields are ignored; an unknown
+`type` or `action` is answered with `unsupported`, never guessed.
+
+## App to pebble
+
+```json
+{"type":"hello","protocol":1,"device_id":"<uuid made on first run>","name":"My Mac","app_version":"0.1.0","enabled":true,"permissions":{"screen":true,"accessibility":true}}
+{"type":"status","enabled":false,"permissions":{"screen":true,"accessibility":true}}
+{"type":"result","id":"<request id>","ok":true,"data":{}}
+{"type":"result","id":"<request id>","ok":false,"error":{"code":"stale","message":"…"}}
+{"type":"stopped","session":"<chat id>"}
+```
+
+`stopped` means the person pressed Stop. The app refuses everything from that
+chat with `stopped` until the person allows it again on the Mac.
+
+## Pebble to app
+
+```json
+{"type":"welcome","protocol":1}
+{"type":"request","id":"<uuid>","session":{"id":"<chat id>","title":"…"},"action":"observe","params":{},"timeout_ms":30000}
+{"type":"cancel","id":"<request id>"}
+```
+
+Requests of one device run one at a time, in order. A request the app has not
+finished within `timeout_ms` is answered with `timeout`.
+
+## Actions
+
+| Action | Params | Data |
+|---|---|---|
+| `list_apps` | | `apps`: `[{bundle_id, name, running, access}]`, access `allowed`, `ask` or `blocked` |
+| `observe` | `app` (bundle id), `screenshot` (bool) | `capture_id`, `app`, `window` (title), `width`, `height`, `elements`: `[{ref, role, name, value?, x, y, w, h}]`, `screenshot?` (base64 JPEG) |
+| `click` | `capture_id`, `ref` **or** `x`,`y`; `button`, `count` | a new observation |
+| `type` | `capture_id`, `ref?`, `text` | a new observation |
+| `key` | `capture_id`, `keys` (`cmd+n`, `return`) | a new observation |
+| `scroll` | `capture_id`, `ref?`, `direction`, `amount` | a new observation |
+| `end` | | `{}`; the chat is finished with the Mac |
+
+Coordinates are pixels of the screenshot, from the top left of the window.
+A `capture_id` is valid for one action. If the window, or the element meant,
+changed since then, the app answers `stale` and does nothing. Values of
+password fields are never sent.
+
+## Error codes
+
+`off` computer use is switched off · `stopped` the person pressed Stop ·
+`locked` the screen is locked · `permission` a macOS permission is missing ·
+`blocked` the app can never be used · `denied` the person refused the app ·
+`stale` look again · `timeout` · `unsupported` · `failed`

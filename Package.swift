@@ -1,0 +1,14 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "pebble-macos",
+    platforms: [.macOS(.v14)],
+    targets: [
+        .target(name: "PebbleProtocol"),
+        .target(name: "PebbleControl", dependencies: ["PebbleProtocol"]),
+        .executableTarget(name: "PebbleApp", dependencies: ["PebbleProtocol", "PebbleControl"]),
+        .testTarget(name: "PebbleProtocolTests", dependencies: ["PebbleProtocol"]),
+        .testTarget(name: "PebbleControlTests", dependencies: ["PebbleControl"]),
+    ]
+)
