@@ -10,6 +10,7 @@ public enum BlockedApps {
         "org.keepassxc.keepassxc",
         // The Mac itself
         "com.apple.systempreferences", "com.apple.activitymonitor", "com.apple.securityagent",
+        "com.apple.coreauthui", "com.apple.localauthenticationremoteservice", "com.apple.loginwindow",
         // Terminals
         "com.apple.terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "net.kovidgoyal.kitty",
         "org.alacritty", "com.github.wez.wezterm", "co.zeit.hyper", "org.tabby",

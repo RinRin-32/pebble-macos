@@ -21,6 +21,8 @@ struct Rules {
     private(set) var settings = ControlSettings()
     private var once: [String: Set<String>] = [:]
     private var refused: [String: [String: ContinuousClock.Instant]] = [:]
+    /// When a chat may ask for a touch in an app again.
+    private var paused: [String: [String: ContinuousClock.Instant]] = [:]
     private var endings: [String: Int] = [:]
     private var switchedOff = 0
 
@@ -44,6 +46,13 @@ struct Rules {
         let id = app.lowercased()
         if BlockedApps.contains(id) || Self.lower(settings.blocked).contains(id) { return .blocked }
         return Self.lower(settings.allowed).contains(id) || once[chat, default: []].contains(id) ? .allowed : .ask
+    }
+
+    /// Whether routine steps may run without being approved in the chat.
+    /// `onItsOwnApps` does not count yet: that needs the check of the signer.
+    func isOnItsOwn(_ app: String, chat: String) -> Bool {
+        access(app, chat: chat) == .allowed
+            && settings.onItsOwn.contains { $0.chat == chat && $0.app.lowercased() == app.lowercased() }
     }
 
     /// Whether this chat may do anything at all now.
@@ -78,6 +87,16 @@ struct Rules {
         guard access(app, chat: chat) == .ask else { return false }
         guard let until = refused[chat]?[app.lowercased()] else { return true }
         return now >= until
+    }
+
+    /// Whether the person may be asked for a touch now. After a "no", or no
+    /// answer, not for a while: nobody should be worn down into a "yes".
+    func mayAskForTouch(chat: String, app: String, now: ContinuousClock.Instant = .now) -> Bool {
+        paused[chat]?[app.lowercased()].map { now >= $0 } ?? true
+    }
+
+    mutating func touchRefused(chat: String, app: String, now: ContinuousClock.Instant = .now) {
+        paused[chat, default: [:]][app.lowercased()] = now + Self.quiet
     }
 
     /// `always` needs nothing here: it arrives through `update`.

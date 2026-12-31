@@ -191,7 +191,7 @@ final class ComputerUse {
 
     private func refusal(_ request: DeviceRequest) -> DeviceError? {
         switch request.action {
-        case .listApps, .open, .observe, .click, .type, .key, .scroll, .end: mayRun()
+        case .listApps, .check, .open, .observe, .click, .type, .key, .scroll, .end: mayRun()
         // No `default`: a new action has to be sorted in here.
         case .calendarList, .calendarEvents, .calendarCreate, .calendarUpdate, .calendarDelete, .reminderLists,
             .reminderItems, .reminderCreate, .reminderComplete, .locationGet, .placesSearch, .homeList, .homeSet,

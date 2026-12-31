@@ -18,12 +18,36 @@ public enum Act: Equatable, Sendable {
     case scroll(ref: String?, Direction, amount: Int)
 }
 
-enum Command: Equatable {
+/// What pebble thinks of an action. The stricter side wins.
+struct Opinion: Equatable {
+    var level = Level.routine
+    var reason: String?
+
+    init(level: Level = .routine, reason: String? = nil) {
+        self.level = level
+        self.reason = reason
+    }
+
+    /// From the params of an action. Without a level it says nothing.
+    init(_ params: JSONValue) throws {
+        reason = params["reason"]?.string
+        guard let given = params["level"], given != .null else { return }
+        guard let level = given.string.flatMap(Level.init(rawValue:)) else {
+            throw DeviceError(.failed, "level is routine or sensitive.")
+        }
+        self.level = level
+    }
+}
+
+indirect enum Command: Equatable {
     case listApps
     case open(app: String, screenshot: Bool)
     case observe(app: String, screenshot: Bool)
     /// `screenshot`: whether to answer with a picture; nil is as in the last look.
     case act(Act, capture: String, screenshot: Bool?)
+    /// Asks how an action would be judged, and does nothing. `level` and
+    /// `reason` are what pebble thinks of it.
+    case check(Command, level: Level, reason: String?)
     case end
 
     init(_ action: Action, _ json: JSONValue) throws {
@@ -36,6 +60,12 @@ enum Command: Equatable {
         switch action {
         case .listApps: self = .listApps
         case .end: self = .end
+        case .check:
+            guard let action = json["action"]?.string.flatMap(Action.init(rawValue:)), action.acts,
+                let level = json["level"]?.string.flatMap(Level.init(rawValue:))
+            else { throw DeviceError(.failed, "check needs an action that acts, and a level.") }
+            self = .check(
+                try Command(action, json["params"] ?? .object([:])), level: level, reason: json["reason"]?.string)
         case .open: self = .open(app: try need(params.app, "app"), screenshot: params.screenshot ?? false)
         case .observe:
             self = .observe(app: try need(params.app, "app"), screenshot: params.screenshot ?? false)
@@ -56,8 +86,12 @@ enum Command: Equatable {
                 capture: try need(params.captureID, "capture_id"),
                 screenshot: params.screenshot)
         case .type:
+            let text = try need(params.text, "text")
+            guard !TextChunks.holdsKeys(text) else {
+                throw DeviceError(.failed, "The text holds control characters. Use key for keys.")
+            }
             self = .act(
-                .type(try need(params.text, "text"), ref: params.ref),
+                .type(text, ref: params.ref),
                 capture: try need(params.captureID, "capture_id"),
                 screenshot: params.screenshot)
         case .key:

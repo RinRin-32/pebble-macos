@@ -147,3 +147,22 @@ func browsers(_ id: String) { #expect(Browsers.contains(id, handlers: ["com.exam
     #expect(isNew())
     #expect(rules.generation(chat: "b") > other)
 }
+
+@Test func onItsOwnNeedsAnAllowedApp() {
+    let own: Set<OnItsOwn> = [OnItsOwn(chat: "a", app: notes)]
+    #expect(rules(.init(enabled: true, allowed: [notes], onItsOwn: own)).isOnItsOwn("com.apple.notes", chat: "a"))
+    #expect(!rules(.init(enabled: true, onItsOwn: own)).isOnItsOwn(notes, chat: "a"))
+    #expect(
+        !rules(.init(enabled: true, allowed: [notes], blocked: [notes], onItsOwn: own)).isOnItsOwn(notes, chat: "a"))
+}
+
+@Test func aRefusedTouchIsQuietForAWhile() {
+    var rules = rules()
+    let now = ContinuousClock.now
+    #expect(rules.mayAskForTouch(chat: "a", app: notes, now: now))
+    rules.touchRefused(chat: "a", app: notes, now: now)
+    #expect(!rules.mayAskForTouch(chat: "a", app: notes.lowercased(), now: now + .seconds(119)))
+    #expect(rules.mayAskForTouch(chat: "b", app: notes, now: now))
+    #expect(rules.mayAskForTouch(chat: "a", app: "x.y", now: now))
+    #expect(rules.mayAskForTouch(chat: "a", app: notes, now: now + .seconds(120)))
+}

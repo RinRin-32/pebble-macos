@@ -20,7 +20,7 @@ small servers on localhost.
 | Rule in [SAFETY.md](SAFETY.md) | Tests |
 |---|---|
 | 1 off until switched on | `offByDefault`, `offUntilSwitchedOn`, `switchingOffAnswersEverything` |
-| 2 the Mac asks, blocked is never asked | `asking`, `browsers`, `noQuestionForWhatCanNeverBe`, `alwaysIsRememberedAndBlockedIsNeverAsked`, `damagedListsSwitchComputerUseOff`, `titlesArePlain`, `allowCountsOnlyAfterAMoment` |
+| 2 the Mac asks, blocked is never asked | `asking`, `browsers`, `noQuestionForWhatCanNeverBe`, `alwaysIsRememberedAndBlockedIsNeverAsked`, `damagedListsSwitchComputerUseOff`, `titlesArePlain`, `allowCountsOnlyAfterAMoment`; touch: `sensitiveActionsTakeATouchEveryTime`, `withoutATouchNothingSensitiveHappens`, `afterTheTouchEverythingIsCheckedAgain`, `aTouchDoesNotLast`, `afterANoNobodyIsAskedForAWhile`, `theLevelSentWithTheActionCounts`; levels: all of `LevelTests`, `textThatIsReallyAKey` |
 | 3 only the allowed app's window | `aCaptureWorksOnce`, `aChangeIsStaleAndNothingIsSent`, `findingTheWindow`, `onlyThePictureOfThisWindow`, `partsOfOtherProcessesAndFilePanels`, `shortcutsUseTheMenuButOnlyTheAppsOwn`, `contextMenusDoNotReachOtherApps`, `whatChangesDuringTheSearchStopsTheClick`, `onlyTheAppsOwnWindowIsPhotographed`, `hiddenWindowsAreListedToo`, `openingFollowsTheRulesOfTheApp`, `aStopBeforeOrAfterOpening`, `onlyTheAppThatWasMeantIsOpened`, `aMenuEntryThatChangesBeforeItIsUsed` |
 | 4 Stop | `stopHoldsForEveryChatUntilSwitchedOnAgain`, `stopWorksWithNothingListed`, `stopInTheMiddleOfALongText`, `stopWhileAskingBeatsTheAnswer`, `whatWasSeenBeforeAStopDoesNotCountAfterIt`, `theGateIsAskedBeforeEveryKindOfEvent`, `preferencesSurviveARestart` |
 | 5 visible while active | `theMenuBarShowsAnActiveChatWithStop`, `anEmptyIDIsNoRequest`, `aLostConnectionEndsTheChats` |
@@ -62,3 +62,9 @@ touching any app.
    without the app.
 10. `swift run pebble-try`, then `open`, with Calculator closed: it starts, and the
     app in front stays in front.
+11. *Electron app*, one that shows nothing private: allow it and look, its elements
+    are listed. A button pressed by ref works in the background. `cmd+alt+i` is
+    refused. Open its developer tools yourself and look: `blocked`.
+12. *Locked screen*: start a long text into a test app and lock the screen. The
+    answer is `locked`, for a look after that too. Unlock: a new look works, and
+    nothing was typed in between.

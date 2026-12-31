@@ -70,9 +70,16 @@ does the following:
    `sensitive`) and `reason` from its own rules and judge. Nothing runs.
 2. The app answers with its own `level`, never below pebble's, and `label`, what
    it sees there, plus `on_its_own` (bool). `check` does not use up the `capture_id`.
+   Once pebble has called an action sensitive, the next one with that
+   `capture_id` is, too.
 3. Routine and `on_its_own`, with a confident judge: pebble sends the action.
    Routine otherwise: approval in the chat first. Sensitive: pebble sends the
    action at once, and the app asks with Touch ID before it acts.
+
+The action carries `level` and `reason?` in its params as well, also for `open`.
+The app takes the strictest of that, of `check` and of its own; an unknown
+`level` is `failed`. After a "no", or no answer, sensitive actions of this chat
+in this app are `denied` without asking for 2 minutes.
 
 The app does not rely on step 1: it works out the level again when the action
 arrives, and asks if it is sensitive. An action that was only allowed as routine
@@ -84,6 +91,7 @@ and turns out sensitive is asked, not refused.
 |---|---|---|
 | `list_apps` | | `apps`: `[{bundle_id, name, running, access}]`, access `allowed`, `ask` or `blocked` |
 | `observe` | `app` (bundle id), `screenshot` (bool) | `capture_id`, `app`, `window` (title), `width`, `height`, `elements`: `[{ref, role, name, value?, x, y, w, h}]`, `more`, `screenshot?` (base64 JPEG), `note?` |
+| `check` | `action`, `params` (as for that action), `level` (`routine` or `sensitive`), `reason?` | `level`, `label`, `on_its_own`; nothing runs, see above |
 | `open` | `app` (bundle id), `screenshot` (bool) | a new observation |
 | `click` | `capture_id`, `ref` **or** `x`,`y`; `button`, `count` | a new observation |
 | `type` | `capture_id`, `ref?`, `text` | a new observation |
@@ -95,6 +103,9 @@ and turns out sensitive is asked, not refused.
 counts as acting, but takes no `capture_id`. If the app runs already, it is asked
 for a window if it has none. The app waits up to 10 seconds for the window, then
 answers `failed`; a later `observe` may still work.
+All acting requests take `level` and `reason` (see above).
+Control characters in `text`, except line breaks and tab, and U+F700 to U+F8FF
+are `failed`: apps take them as keys.
 `click`, `type`, `key` and `scroll` take `screenshot` (bool) as well; without it
 the choice of the last look counts. `more` is true when the window has more
 elements than were sent. `note` says what may have kept an action from working.
