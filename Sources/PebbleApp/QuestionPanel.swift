@@ -135,6 +135,7 @@ private struct ActionQuestion: View {
         Question(icon: icon, title: "Approve this in \(action.app.name)?", wait: wait) {
             Text(action.summary).font(.title3).lineLimit(4)
             if let text = action.text, !text.isEmpty {
+                Text("Text from the agent:").font(.callout).foregroundStyle(.secondary)
                 ScrollView {
                     Text(text).font(.callout.monospaced()).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(8)
