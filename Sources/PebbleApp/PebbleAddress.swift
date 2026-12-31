@@ -81,9 +81,10 @@ private struct Origin: Equatable {
 }
 
 extension PebbleAddress {
-    /// "pebble" only for pebble's own pages, else the site that is shown.
-    func windowTitle(for url: URL?) -> String {
-        guard let url, !contains(url), let host = url.host(), !host.isEmpty else { return "pebble" }
-        return host
+    /// "pebble" only for pebble's own pages, else the site that is shown. Nil
+    /// for a page without a site, like `about:blank`.
+    func windowTitle(for url: URL?) -> String? {
+        if contains(url) { return "pebble" }
+        return url?.host().flatMap { $0.isEmpty ? nil : $0 }
     }
 }

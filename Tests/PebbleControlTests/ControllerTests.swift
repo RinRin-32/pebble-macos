@@ -725,14 +725,14 @@ private final class Counter: @unchecked Sendable {
     #expect(await control.handle(click(await control.look())).code == .denied)
     #expect(await control.handle(click(await control.look())).code == .denied)
     #expect(touch.asked.count == 1)
-    // Ending the chat does not help, and another chat is asked about.
+    // Neither ending the chat nor another chat helps.
     _ = await control.handle(request(.end))
     #expect(await control.handle(click(await control.look())).code == .denied)
     #expect(touch.asked.count == 1)
     let other = await control.look(chat: "b")
     let act = request(.click, ["capture_id": other.id, "ref": .string("e1")], chat: "b")
     #expect(await control.handle(act).code == .denied)
-    #expect(touch.asked.count == 2)
+    #expect(touch.asked.count == 1)
     // Routine steps go on.
     mac.facts.parts[0].label = "Search"
     #expect(await control.handle(click(await control.look())).code == nil)

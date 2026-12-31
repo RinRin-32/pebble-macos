@@ -41,6 +41,9 @@ struct SettingsView: View {
                     )
                     .foregroundStyle(.orange)
                 }
+                if computer.isOn, let warning = permissions.warning {
+                    Text("Not ready: \(warning).").foregroundStyle(.orange)
+                }
                 ForEach(SystemPermissions.Kind.allCases) { kind in
                     LabeledContent {
                         if permissions.isGranted(kind) {
@@ -52,15 +55,16 @@ struct SettingsView: View {
                         Text(kind.rawValue)
                         Text(kind.purpose)
                     }
+                    if let help = permissions.help(kind) {
+                        Text(help).font(.callout).foregroundStyle(.secondary)
+                    }
                 }
-                Text("After allowing Screen Recording, quit and open this app again.")
-                    .font(.callout).foregroundStyle(.secondary)
             }
             Section {
                 if preferences.apps.isEmpty { Text("None yet").foregroundStyle(.secondary) }
                 ForEach(preferences.apps) { AppRow(entry: $0, computer: computer) }
-                if computer.isOn, !computer.unconfirmed.isEmpty {
-                    LabeledContent("Not confirmed since the start: the Mac asks about these apps.") {
+                if computer.isOn, computer.needsConfirmation {
+                    LabeledContent("Not confirmed since the start, so the Mac asks about each app.") {
                         Button("Confirm…") { Task { await computer.confirmSaved() } }
                     }
                     .foregroundStyle(.orange)

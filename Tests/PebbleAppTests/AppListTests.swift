@@ -20,7 +20,8 @@ struct AppListTests {
     init() {
         computer = ComputerUse(
             preferences: preferences, authenticator: touch, installed: fakeInstalled,
-            signer: { [signers] in signers.all[$0] })
+            signer: { [signers] in signers.all[$0] },
+            isBrowser: { $0 == "com.example.browser" })
         computer.start { [control] _, _ in control }
         computer.setOn(true)
     }
@@ -59,11 +60,15 @@ struct AppListTests {
         #expect(control.settings?.onItsOwnApps.contains(a.bundleID) == (to == .onItsOwn))
     }
 
-    @Test(arguments: ["com.apple.Terminal", Preferences.ownBundleID])
+    @Test(arguments: ["com.apple.Terminal", "com.example.browser", Preferences.ownBundleID])
     func someAppsCannotBeAdded(_ id: String) async {
         let app = AppInfo(bundleID: id, name: "X")
         #expect(computer.refusal(app) != nil)
         await computer.setAccess(.onItsOwn, [app])
+        #expect(preferences.apps.isEmpty && touch.reasons.isEmpty)
+        // It was allowed before it became one, or by an older version.
+        preferences.apps = [AppEntry(app: app, access: .allowed)]
+        await computer.setAccess(nil, [app])
         #expect(preferences.apps.isEmpty && touch.reasons.isEmpty)
     }
 
@@ -152,4 +157,9 @@ struct AppListTests {
         #expect(Set(found.map(\.id)) == ["z", "com.example.one"] && found.count == 2)
         #expect(found.first { $0.id == "z" }?.refusal == "no")
     }
+}
+
+@MainActor @Test func theBrowsersOfThisMacAreKnown() {
+    #expect(AppLookup.isBrowser("com.apple.Safari"))
+    #expect(!AppLookup.isBrowser("com.apple.calculator"))
 }

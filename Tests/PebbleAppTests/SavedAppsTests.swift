@@ -33,11 +33,11 @@ struct SavedAppsTests {
     }
 
     /// The app after a start, with what is in the file.
-    func start() -> (ComputerUse, Preferences, FakeControl) {
+    func start(signer: String = "team:A") -> (ComputerUse, Preferences, FakeControl) {
         let preferences = Preferences(store: store)
         let control = FakeControl()
         let computer = ComputerUse(
-            preferences: preferences, authenticator: touch, installed: fakeInstalled, signer: { _ in "team:A" })
+            preferences: preferences, authenticator: touch, installed: fakeInstalled, signer: { _ in signer })
         computer.showSaved = { [window] in
             window.shown.append($0)
             await window.meanwhile()
@@ -58,6 +58,8 @@ struct SavedAppsTests {
         #expect(control.settings?.allowed == [] && control.settings?.onItsOwnApps == [])
         #expect(control.settings?.signers == [:])
         #expect(control.settings?.blocked.contains("com.example.bank") == true)
+        // Not at the start, also not a moment later.
+        for _ in 0..<100 { await Task.yield() }
         #expect(window.shown.isEmpty && touch.reasons.isEmpty)
 
         await run("1", computer, control)
@@ -130,15 +132,83 @@ struct SavedAppsTests {
         #expect(control.settings?.pebbleOrigin == "https://other.example" && control.settings?.allowed == [])
         await run("2", computer, control)
         #expect(window.shown.last?.address == "https://other.example")
-        #expect(window.shown.last?.items.map(\.otherAddress) == ["https://pebble.example", "https://pebble.example"])
+        #expect(
+            window.shown.last?.items.map(\.note) == Array(repeating: "Was allowed for https://pebble.example", count: 2)
+        )
         #expect(preferences.apps.filter { $0.access != .never }.allSatisfy { $0.address == "https://other.example" })
     }
 
-    @Test func nothingSavedNothingAsked() async {
-        Preferences(store: store).apps = [AppEntry(app: bank, access: .never), AppEntry(app: notes, access: .allowed)]
+    /// The window has to show what counts afterwards.
+    @Test(arguments: [false, true])
+    func twoEntriesForOneAppAreTheStricterOne(_ reversed: Bool) async {
+        let shouted = AppInfo(bundleID: "COM.example.Mail", name: "Mail")
+        let entries = [
+            AppEntry(app: mail, access: .allowed, signer: "team:A"),
+            AppEntry(app: shouted, access: .onItsOwn, signer: "team:A"),
+            AppEntry(app: notes, access: .allowed, signer: "team:A"), AppEntry(app: notes, access: .onItsOwn),
+            AppEntry(app: bank, access: .onItsOwn, signer: "team:A"), AppEntry(app: bank, access: .never),
+        ]
+        Preferences(store: store).apps = reversed ? entries.reversed() : entries
+        let (computer, preferences, control) = start()
+        #expect(preferences.apps.count == 3)
+        await run("1", computer, control)
+        #expect(window.shown.first?.items.map(\.isOnItsOwn) == [false])
+        #expect(control.settings.map { Set($0.allowed.map { $0.lowercased() }) } == ["com.example.mail"])
+        #expect(control.settings?.onItsOwnApps == [])
+        #expect(control.settings?.blocked.contains("com.example.bank") == true)
+    }
+
+    @Test func anotherSignerIsNotOffered() async {
+        let (computer, _, control) = start(signer: "team:Other")
+        await run("1", computer, control)
+        #expect(window.shown.map(\.items) == [[]])
+        #expect(control.settings?.allowed == [] && computer.unconfirmed.isEmpty)
+    }
+
+    /// "On" or an undone Stop can come from the file as well.
+    @Test(arguments: [true, false])
+    func onFromTheFileTakesATouch(_ confirms: Bool) async {
+        Preferences(store: store).apps = [AppEntry(app: bank, access: .never)]
+        touch.answer = confirms
         let (computer, _, control) = start()
+        var asking: AskAccess = { _, _ in .no }
+        computer.start { ask, _ in
+            asking = ask
+            return control
+        }
+        computer.askPerson = { _, _, _ in .init(.once) }
+        var sent: [AppFrame] = []
+        computer.send = { sent.append($0) }
+        computer.receive(request("1", .listApps))
+        #expect(await eventually { sent.count == 1 })
+        #expect(window.shown.map(\.items) == [[]] && touch.reasons.count == 1)
+        #expect(control.handled.isEmpty == !confirms && computer.needsConfirmation == !confirms)
+        // A touch for an app is one for computer use too.
+        touch.answer = true
+        #expect(await asking(notes, ChatSession(id: "c", title: "T")) == .once)
+        computer.receive(request("2", .listApps))
+        #expect(await eventually { sent.count == 2 })
+        #expect(control.handled.last == "c:list_apps" && window.shown.count == 1)
+    }
+
+    @Test func switchedOnByThePersonWithNothingSavedAsksNothing() async {
+        Preferences(store: store).apps = []
+        let (computer, _, control) = start()
+        computer.setOn(false)
+        computer.setOn(true)
         await run("1", computer, control)
         #expect(window.shown.isEmpty && touch.reasons.isEmpty)
+    }
+
+    @Test func theWindowSaysHowManyAndForWhom() async {
+        Preferences(store: store).apps = [
+            AppEntry(app: mail, access: .allowed, signer: "team:A"),
+            AppEntry(app: notes, access: .allowed, signer: "team:A", address: "https://pebble.example"),
+        ]
+        let (computer, _, control) = start()
+        await run("1", computer, control)
+        #expect(window.shown.first?.title == "Let pebble use these 2 apps again?")
+        #expect(window.shown.first?.items.map(\.note) == ["Not known for which address", nil])
     }
 
     /// The Mac asked about one app only, so "on its own" from the file is not

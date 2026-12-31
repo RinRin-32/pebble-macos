@@ -136,36 +136,44 @@ private struct SavedQuestion: View {
 
     var body: some View {
         Question(
-            icon: NSApp.applicationIconImage, title: "Let pebble use these apps again?", wait: wait
+            icon: NSApp.applicationIconImage, title: saved.title, wait: wait
         ) {
             Text(verbatim: saved.address).font(.callout)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(saved.items) { item in
-                        HStack {
-                            Image(nsImage: AppLookup.icon(item.app.bundleID)).resizable().frame(width: 24, height: 24)
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading) {
-                                Text(verbatim: item.app.name)
-                                if let other = item.otherAddress {
-                                    Text(verbatim: "Was allowed for \(other)").font(.caption).foregroundStyle(.orange)
-                                }
-                            }
-                            Spacer()
-                            Text(item.isOnItsOwn ? "On its own" : "Allowed").foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .padding(8)
-            }
-            .frame(height: min(CGFloat(saved.items.count) * 44 + 8, 200))
-            .background(.quaternary, in: .rect(cornerRadius: 6))
-            Text("From your list in Settings. One touch confirms it until pebble quits or is stopped.")
-                .font(.callout).foregroundStyle(.secondary)
+            if !saved.items.isEmpty { list }
+            Text(
+                saved.items.isEmpty
+                    ? "Computer use was on when pebble started. One touch confirms it."
+                    : "From your list in Settings. One touch confirms it until pebble quits or is stopped."
+            )
+            .font(.callout).foregroundStyle(.secondary)
         } buttons: { ready in
-            Button("Ask About Each") { answer(false) }
+            Button(saved.items.isEmpty ? "Not Now" : "Ask About Each") { answer(false) }
             Button("Confirm…") { answer(true) }.disabled(!ready)
         }
+    }
+
+    private var list: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(saved.items) { item in
+                    HStack {
+                        Image(nsImage: AppLookup.icon(item.app.bundleID)).resizable().frame(width: 24, height: 24)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading) {
+                            Text(verbatim: item.app.name)
+                            if let note = item.note {
+                                Text(verbatim: note).font(.caption).foregroundStyle(.orange)
+                            }
+                        }
+                        Spacer()
+                        Text(item.isOnItsOwn ? "On its own" : "Allowed").foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding(8)
+        }
+        .frame(height: min(CGFloat(saved.items.count) * 44 + 8, 200))
+        .background(.quaternary, in: .rect(cornerRadius: 6))
     }
 }
 
@@ -180,6 +188,7 @@ private struct ActionQuestion: View {
         Question(icon: icon, title: "Approve this in \(action.app.name)?", wait: wait) {
             Text(action.summary).font(.title3).lineLimit(4)
             if let text = action.text, !text.isEmpty {
+                Text("Text from the agent:").font(.callout).foregroundStyle(.secondary)
                 ScrollView {
                     Text(text).font(.callout.monospaced()).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(8)
