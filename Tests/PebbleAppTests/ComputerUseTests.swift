@@ -9,11 +9,12 @@ struct ComputerUseTests {
     final class Sent { var frames: [AppFrame] = [] }
     let preferences = freshPreferences()
     let sent = Sent()
+    let touch = FakeTouch()
 
     func make(_ control: FakeControl, on: Bool = true) -> ComputerUse {
-        let computer = ComputerUse(preferences: preferences)
+        let computer = ComputerUse(preferences: preferences, authenticator: touch)
         computer.send = { [sent] in sent.frames.append($0) }
-        computer.start { _ in control }
+        computer.start { _, _ in control }
         if on { computer.setOn(true) }
         return computer
     }
@@ -115,14 +116,14 @@ struct ComputerUseTests {
     }
 
     @Test func alwaysIsRememberedAndBlockedIsNeverAsked() async {
-        let computer = ComputerUse(preferences: preferences)
+        let computer = ComputerUse(preferences: preferences, authenticator: touch)
         computer.send = { [sent] in sent.frames.append($0) }
         var asked: [String] = []
         computer.askPerson = { app, _ in
             asked.append(app.bundleID)
-            return .always
+            return .init(.always)
         }
-        computer.start { ask in FakeControl(ask: ask) }
+        computer.start { ask, _ in FakeControl(ask: ask) }
         computer.setOn(true)
         computer.receive(request("1", app: "com.example.a"))
         #expect(await eventually { sent.frames.count == 1 })
@@ -138,12 +139,12 @@ struct ComputerUseTests {
     }
 
     @Test func anAnswerAfterStopCountsAsNo() async {
-        let computer = ComputerUse(preferences: preferences)
+        let computer = ComputerUse(preferences: preferences, authenticator: touch)
         computer.askPerson = { _, _ in
             computer.stop()
-            return .always
+            return .init(.always)
         }
-        computer.start { ask in FakeControl(ask: ask) }
+        computer.start { ask, _ in FakeControl(ask: ask) }
         computer.setOn(true)
         computer.receive(request("1", app: "com.example.a"))
         #expect(await eventually { !preferences.stoppedChats.isEmpty })

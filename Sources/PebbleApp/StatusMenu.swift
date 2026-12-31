@@ -72,6 +72,12 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         for chat in computer.active {
             let app = chat.app.map { ": " + AppLookup.name($0) } ?? ""
             menu.addItem(withTitle: chat.session.shownTitle + app, action: nil, keyEquivalent: "")
+            if let app = chat.app {
+                let own = add(menu, "Routine Things on Its Own", #selector(toggleOnItsOwn))
+                own.indentationLevel = 1
+                own.state = computer.onItsOwn.contains(OnItsOwn(chat: chat.id, app: app)) ? .on : .off
+                own.representedObject = chat.id
+            }
         }
         if !computer.active.isEmpty {
             let stop = add(menu, "Stop", #selector(stop))
@@ -103,6 +109,13 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     @objc private func settings() { openSettings() }
     @objc private func toggle() { computer.setOn(!computer.isOn) }
     @objc private func stop() { computer.stop() }
+    @objc private func toggleOnItsOwn(_ sender: NSMenuItem) {
+        guard let chat = computer.active.first(where: { $0.id == sender.representedObject as? String }),
+            let id = chat.app
+        else { return }
+        let on = sender.state == .off
+        Task { await computer.setOnItsOwn(on, AppInfo(bundleID: id, name: AppLookup.name(id)), chat.session) }
+    }
     @objc private func allowAgain(_ sender: NSMenuItem) {
         guard let chat = preferences.stoppedChats.first(where: { $0.id == sender.representedObject as? String })
         else { return }

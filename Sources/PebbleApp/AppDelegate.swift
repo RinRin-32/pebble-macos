@@ -7,8 +7,9 @@ import WebKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let preferences = Preferences()
     private let permissions = SystemPermissions()
-    private let accessPanel = AccessPanel()
-    private lazy var computer = ComputerUse(preferences: preferences)
+    private let questions = QuestionPanel()
+    private let touchID = TouchID()
+    private lazy var computer = ComputerUse(preferences: preferences, authenticator: touchID)
     private lazy var connection = DeviceConnection(
         computer: computer, deviceID: preferences.deviceID,
         name: Host.current().localizedName ?? "Mac",
@@ -33,7 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
-        computer.askPerson = { [accessPanel] app, chat in await accessPanel.ask(app, chat) }
+        computer.askPerson = { [questions] app, chat in await questions.ask(app, chat) }
+        computer.showAction = { [questions] action, chat in await questions.show(action, chat) }
         computer.start(Control.make)
         let stopKey = StopKey { [computer] in computer.stop() }
         self.stopKey = stopKey
@@ -65,7 +67,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let ready = preferences.computerUse && permissions.screen && permissions.accessibility
         return DeviceStatus(
             enabled: preferences.computerUse, capabilities: ready ? ["computer"] : [],
-            permissions: ["screen": permissions.screen, "accessibility": permissions.accessibility])
+            permissions: ["screen": permissions.screen, "accessibility": permissions.accessibility],
+            approves: touchID.isAvailable)
     }
 
     // MARK: Pebble

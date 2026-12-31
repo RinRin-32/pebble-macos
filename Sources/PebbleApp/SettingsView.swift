@@ -90,7 +90,11 @@ private struct AppRows: View {
 }
 
 extension ChatSession {
-    var shownTitle: String { title.isEmpty ? "Untitled chat" : String(title.prefix(60)) }
+    var shownTitle: String {
+        // From pebble: one short line, whatever it holds.
+        let line = title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return line.isEmpty ? "Untitled chat" : String(line.prefix(60))
+    }
 }
 
 extension DeviceConnection.State {

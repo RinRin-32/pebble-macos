@@ -40,6 +40,21 @@ final class FakeControl: DeviceControl {
     }
 }
 
+/// A finger on the sensor, or not.
+@MainActor final class FakeTouch: Authenticator {
+    var isAvailable = true
+    var answer = true
+    var reasons: [String] = []
+    /// Happens while macOS waits for the finger.
+    var meanwhile: () -> Void = {}
+
+    func confirm(_ reason: String) async -> Bool {
+        reasons.append(reason)
+        meanwhile()
+        return answer
+    }
+}
+
 @MainActor func freshPreferences() -> Preferences {
     Preferences(store: UserDefaults(suiteName: "pebble-tests-\(UUID().uuidString)")!)
 }

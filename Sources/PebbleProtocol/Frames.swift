@@ -6,10 +6,13 @@ public struct DeviceStatus: Sendable, Equatable {
     public var enabled: Bool
     public var capabilities: [String]
     public var permissions: [String: Bool]
-    public init(enabled: Bool, capabilities: [String], permissions: [String: Bool]) {
+    /// Whether the device can ask with Touch ID, see docs/APPROVALS.md.
+    public var approves: Bool
+    public init(enabled: Bool, capabilities: [String], permissions: [String: Bool], approves: Bool = false) {
         self.enabled = enabled
         self.capabilities = capabilities
         self.permissions = permissions
+        self.approves = approves
     }
 }
 
@@ -62,11 +65,13 @@ public enum AppFrame: Sendable, Equatable {
     }
 
     private static func fields(_ status: DeviceStatus) -> [String: JSONValue] {
-        [
+        var fields: [String: JSONValue] = [
             "enabled": .bool(status.enabled),
             "capabilities": .array(status.capabilities.map(JSONValue.string)),
             "permissions": .object(status.permissions.mapValues(JSONValue.bool)),
         ]
+        if status.approves { fields["approves"] = .bool(true) }
+        return fields
     }
 }
 

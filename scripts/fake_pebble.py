@@ -34,7 +34,7 @@ PAGE = """<!doctype html><meta charset=utf-8><title>fake pebble</title>
 <button onclick="note(confirm('Really?'))">confirm</button><button onclick="note(prompt('Name?','x'))">prompt</button></p>
 <p>Chat <input id=chat value=chat-1 size=8> app <input id=app value=com.apple.calculator>
 <button onclick="ask('list_apps')">list_apps</button><button onclick="ask('observe')">observe</button>
-<button onclick="ask('end')">end</button></p><p id=note></p><pre id=log></pre>
+<button onclick="ask('click')">click</button><button onclick="ask('end')">end</button></p><p id=note></p><pre id=log></pre>
 <script>
 const $=i=>document.getElementById(i), note=t=>$('note').textContent=t;
 const media=c=>navigator.mediaDevices.getUserMedia(c).then(s=>{note('got '+s.getTracks()[0].label);s.getTracks().forEach(t=>t.stop())},e=>note(e.name));
@@ -96,12 +96,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+        params = {"app": body["app"], "screenshot": True} if body["action"] == "observe" else {}
+        if body["action"] == "click":
+            params = {"capture_id": "demo", "ref": "e1", "reason": "It sends a message."}
         frame = {
             "type": "request",
             "id": str(uuid.uuid4()),
             "session": {"id": body["chat"], "title": f"Test {body['chat']}"},
             "action": body["action"],
-            "params": {"app": body["app"], "screenshot": True} if body["action"] == "observe" else {},
+            "params": params,
             "timeout_ms": 30000,
         }
         if device:

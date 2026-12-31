@@ -1,6 +1,16 @@
 import Observation
 import PebbleProtocol
 
+/// What the person chose, before Touch ID confirms it.
+struct AccessChoice: Equatable {
+    var answer: AccessAnswer
+    var onItsOwn = false
+    init(_ answer: AccessAnswer, onItsOwn: Bool = false) {
+        self.answer = answer
+        self.onItsOwn = onItsOwn
+    }
+}
+
 /// Runs pebble's requests one at a time, and holds the switch, Stop and the
 /// app lists. `PebbleControl` checks the same rules again before each event.
 @MainActor @Observable
@@ -17,9 +27,15 @@ final class ComputerUse {
 
     @ObservationIgnored var send: (AppFrame) -> Void = { _ in }
     /// Shows the question. Answers `no` when its task is cancelled.
-    @ObservationIgnored var askPerson: (AppInfo, ChatSession) async -> AccessAnswer = { _, _ in .no }
+    @ObservationIgnored var askPerson: (AppInfo, ChatSession) async -> AccessChoice = { _, _ in .init(.no) }
+    /// Shows a sensitive action. True when the person wants to go on to Touch ID.
+    @ObservationIgnored var showAction: (SensitiveAction, ChatSession) async -> Bool = { _, _ in false }
+
+    /// Chats that may do routine things in an app without asking. Not stored.
+    private(set) var onItsOwn: Set<OnItsOwn> = []
 
     @ObservationIgnored private let preferences: Preferences
+    @ObservationIgnored private let authenticator: any Authenticator
     @ObservationIgnored private var control: (any DeviceControl)?
     @ObservationIgnored private var waiting: [Job] = []
     @ObservationIgnored private var running: Job?
@@ -32,11 +48,16 @@ final class ComputerUse {
         init(_ request: DeviceRequest) { self.request = request }
     }
 
-    init(preferences: Preferences) { self.preferences = preferences }
+    init(preferences: Preferences, authenticator: any Authenticator) {
+        self.preferences = preferences
+        self.authenticator = authenticator
+    }
 
-    /// `makeControl` gets the closure that asks the person.
-    func start(_ makeControl: (@escaping AskAccess) -> any DeviceControl) {
-        let control = makeControl { [weak self] app, chat in await self?.ask(app, chat) ?? .no }
+    /// `makeControl` gets the closures that ask the person.
+    func start(_ makeControl: (@escaping AskAccess, @escaping Authorize) -> any DeviceControl) {
+        let control = makeControl(
+            { [weak self] app, chat in await self?.ask(app, chat) ?? .no },
+            { [weak self] action, chat in await self?.authorize(action, chat) ?? false })
         control.update(preferences.controlSettings)
         self.control = control
     }
@@ -53,6 +74,7 @@ final class ComputerUse {
 
     func setOn(_ on: Bool) {
         preferences.computerUse = on
+        if !on { onItsOwn = [] }
         push()
         guard !on else { return }
         active = []
@@ -68,6 +90,7 @@ final class ComputerUse {
         }
         let known = Set(preferences.stoppedChats.map(\.id))
         preferences.stoppedChats += chats.filter { !known.contains($0.id) }
+        onItsOwn = []
         push()
         active = []
         answerAll(Self.stopped)
@@ -81,6 +104,7 @@ final class ComputerUse {
 
     func removeAllowed(_ app: AppInfo) {
         preferences.allowedApps.removeAll { $0.bundleID == app.bundleID }
+        onItsOwn = onItsOwn.filter { $0.app != app.bundleID }
         push()
     }
 
@@ -89,6 +113,7 @@ final class ComputerUse {
         if !preferences.blockedApps.contains(where: { $0.bundleID == app.bundleID }) {
             preferences.blockedApps.append(app)
         }
+        onItsOwn = onItsOwn.filter { $0.app != app.bundleID }
         push()
     }
 
@@ -97,18 +122,46 @@ final class ComputerUse {
         push()
     }
 
-    private func ask(_ app: AppInfo, _ chat: ChatSession) async -> AccessAnswer {
-        guard mayRun(chat) == nil, !preferences.controlSettings.blocked.contains(app.bundleID) else { return .no }
-        let answer = await askPerson(app, chat)
-        // Stop, the switch or the block list may have changed meanwhile.
-        guard !Task.isCancelled, mayRun(chat) == nil,
-            !preferences.controlSettings.blocked.contains(app.bundleID)
-        else { return .no }
-        if answer == .always, !preferences.allowedApps.contains(where: { $0.bundleID == app.bundleID }) {
-            preferences.allowedApps.append(app)
+    /// Turning it on takes Touch ID, turning it off does not.
+    func setOnItsOwn(_ on: Bool, _ app: AppInfo, _ chat: ChatSession) async {
+        let grant = OnItsOwn(chat: chat.id, app: app.bundleID)
+        guard on else {
+            onItsOwn.remove(grant)
             push()
+            return
         }
-        return answer
+        let reason = "let “\(chat.shownTitle)” do routine things in \(app.name) on its own"
+        guard await authenticator.confirm(reason), mayUse(app, chat),
+            active.contains(where: { $0.id == chat.id })
+        else { return }
+        onItsOwn.insert(grant)
+        push()
+    }
+
+    private func ask(_ app: AppInfo, _ chat: ChatSession) async -> AccessAnswer {
+        guard mayUse(app, chat) else { return .no }
+        let choice = await askPerson(app, chat)
+        guard choice.answer != .no, mayUse(app, chat) else { return .no }
+        let often = choice.answer == .always ? "every chat always use" : "“\(chat.shownTitle)” use"
+        let own = choice.onItsOwn ? ", and do routine things there on its own" : ""
+        // Stop, the switch or the block list may have changed meanwhile.
+        guard await authenticator.confirm("let \(often) \(app.name)\(own)"), mayUse(app, chat) else { return .no }
+        if choice.answer == .always, !preferences.allowedApps.contains(where: { $0.bundleID == app.bundleID }) {
+            preferences.allowedApps.append(app)
+        }
+        if choice.onItsOwn { onItsOwn.insert(OnItsOwn(chat: chat.id, app: app.bundleID)) }
+        push()
+        return choice.answer
+    }
+
+    private func authorize(_ action: SensitiveAction, _ chat: ChatSession) async -> Bool {
+        guard mayUse(action.app, chat), await showAction(action, chat), mayUse(action.app, chat) else { return false }
+        let what = String(action.summary.prefix(100))
+        return await authenticator.confirm("do this in \(action.app.name): \(what)") && mayUse(action.app, chat)
+    }
+
+    private func mayUse(_ app: AppInfo, _ chat: ChatSession) -> Bool {
+        !Task.isCancelled && mayRun(chat) == nil && !preferences.controlSettings.blocked.contains(app.bundleID)
     }
 
     // MARK: Pebble
@@ -145,6 +198,8 @@ final class ComputerUse {
             return job
         }
         active = []
+        onItsOwn = []
+        push()
         runNext()
     }
 
@@ -169,6 +224,8 @@ final class ComputerUse {
     private func finished(_ job: Job, _ result: Result<JSONValue, DeviceError>) {
         if !job.answered, job.request.action == .end {
             active.removeAll { $0.id == job.request.session.id }
+            onItsOwn = onItsOwn.filter { $0.chat != job.request.session.id }
+            push()
         }
         answer(job, result)
         running = nil
@@ -205,7 +262,11 @@ final class ComputerUse {
         return nil
     }
 
-    private func push() { control?.update(preferences.controlSettings) }
+    private func push() {
+        var settings = preferences.controlSettings
+        settings.onItsOwn = onItsOwn
+        control?.update(settings)
+    }
 
     private func answerAll(_ error: DeviceError) {
         for job in [running].compactMap({ $0 }) + waiting { answer(job, .failure(error)) }

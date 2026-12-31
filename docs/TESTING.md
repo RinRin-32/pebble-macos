@@ -20,7 +20,7 @@ small servers on localhost.
 | Rule in [SAFETY.md](SAFETY.md) | Tests |
 |---|---|
 | 1 off until switched on | `offByDefault`, `offUntilSwitchedOn`, `switchingOffAnswersEverything` |
-| 2 the Mac asks, blocked is never asked | `asking`, `noQuestionForWhatCanNeverBe`, `alwaysIsRememberedAndBlockedIsNeverAsked`, `blocked` |
+| 2 the Mac asks with Touch ID, blocked is never asked | `ApprovalTests`, `asking`, `noQuestionForWhatCanNeverBe`, `alwaysIsRememberedAndBlockedIsNeverAsked`, `blocked` |
 | 3 only the allowed app's window | `aCaptureWorksOnce`, `findingTheWindow` |
 | 4 Stop | `stopHoldsUntilAllowedAgain`, `stopInTheMiddleOfALongText`, `stopWhileAskingBeatsTheAnswer`, `anAnswerAfterStopCountsAsNo`, `preferencesSurviveARestart` |
 | 5 visible while active | `theMenuBarShowsAnActiveChatWithStop`, `endFinishesTheChat` |
@@ -54,7 +54,9 @@ touching any app.
    `stopped` until "Allow Again".
 6. The same with ⌃⌥⌘ and the period key while another app is in front.
 7. Press `observe`: the question appears. Its Allow buttons wait a second, Return
-   does not answer it, and it goes away after 30 seconds.
+   does not answer it, and it goes away after 30 seconds. "Once…" and "Always…"
+   lead to Touch ID; cancelling that is a no. The same for `click`, which shows a
+   made-up sensitive action. Try it once with the lid closed.
 8. Stop the fake pebble: Reload shows the page with Retry. Start it: the app
    connects again by itself.
 9. Without `PEBBLE_DEMO_CONTROL`, with both permissions granted, and only on
