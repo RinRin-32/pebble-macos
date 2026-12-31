@@ -11,6 +11,8 @@ struct LiveView: Equatable {
     var step: Int
     /// The JPEG the agent got. Kept until the next one, in memory only.
     var picture: Data?
+    /// Another one for each answer, also when nothing else changed.
+    var number = 0
 
     var text: String {
         let did =
@@ -61,15 +63,23 @@ final class LivePanel {
     private(set) var isOverApp = false
     /// Closed by the person, until the chats have finished.
     private var isHidden = false
+    private var live: LiveView?
+    private var drawn: LiveView?
+    private var lastStep = ContinuousClock.now
+    private var timer: Timer?
+    /// Without a new step it closes after this long. The next one brings it back.
+    private let quiet: Duration
     private let stop: () -> Void
     private let screens: () -> [CGRect]
     private let windows: @MainActor (AppInfo) -> [CGRect]
     static let size = CGSize(width: 300, height: 250)
 
     init(
-        stop: @escaping () -> Void, screens: @escaping () -> [CGRect] = { NSScreen.screens.map(\.visibleFrame) },
+        quiet: Duration = .seconds(60), stop: @escaping () -> Void,
+        screens: @escaping () -> [CGRect] = { NSScreen.screens.map(\.visibleFrame) },
         windows: @escaping @MainActor (AppInfo) -> [CGRect] = LivePanel.windows
     ) {
+        self.quiet = quiet
         self.stop = stop
         self.screens = screens
         self.windows = windows
@@ -81,10 +91,32 @@ final class LivePanel {
             return close()
         }
         guard !isHidden else { return }
-        let panel = panel ?? makePanel()
-        self.panel = panel
+        self.live = live
+        lastStep = .now
+        if panel == nil {
+            panel = makePanel()
+            // macOS does not tell when a window of another app moves.
+            timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.check() }
+            }
+        }
+        draw()
+    }
+
+    /// Once a second: gone after a while, and never left over the app.
+    func check() {
+        guard panel != nil else { return }
+        if lastStep.duration(to: .now) >= quiet { close() } else { draw() }
+    }
+
+    private func draw() {
+        guard let panel, let live else { return }
         let place = LivePlace.find(
             size: Self.size, now: panel.isVisible ? panel.frame : nil, screens: screens(), avoiding: windows(live.app))
+        guard live != drawn || place.frame != panel.frame || place.isOverApp != isOverApp || !panel.isVisible else {
+            return
+        }
+        drawn = live
         isOverApp = place.isOverApp
         panel.ignoresMouseEvents = place.isOverApp
         let content = LiveContent(live: live, canClick: !place.isOverApp, stop: stop) { [weak self] in self?.hide() }
@@ -103,8 +135,11 @@ final class LivePanel {
     }
 
     private func close() {
+        timer?.invalidate()
+        timer = nil
         panel?.orderOut(nil)
         panel = nil
+        (live, drawn) = (nil, nil)
     }
 
     private func makePanel() -> NSPanel {
@@ -119,7 +154,8 @@ final class LivePanel {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        // Not in pictures of the screen either.
+        // Older macOS leaves it out of pictures of the screen. Newer ones may
+        // not: nothing here relies on it, see docs/SAFETY.md, rule 5.
         panel.sharingType = .none
         return panel
     }

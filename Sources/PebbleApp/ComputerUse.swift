@@ -434,7 +434,8 @@ final class ComputerUse {
         let before = live.flatMap { $0.chat == chat.id && $0.app == app ? $0 : nil }
         live = LiveView(
             chat: chat.id, app: app, action: request.action, step: (before?.step ?? 0) + (request.action.acts ? 1 : 0),
-            picture: data["screenshot"]?.string.flatMap { Data(base64Encoded: $0) } ?? before?.picture)
+            picture: data["screenshot"]?.string.flatMap { Data(base64Encoded: $0) } ?? before?.picture,
+            number: (live?.number ?? 0) + 1)
     }
 
     /// For "last used" in the list.

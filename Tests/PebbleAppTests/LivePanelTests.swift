@@ -1,11 +1,29 @@
 import AppKit
 import PebbleProtocol
 import Testing
+import os
 
 @testable import PebbleApp
 
 private let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
 private let app = AppInfo(bundleID: "com.example.a", name: "A")
+
+/// Does not notice that it was cancelled, and answers with a picture.
+private final class LateControl: DeviceControl {
+    private let state = OSAllocatedUnfairLock<(reply: CheckedContinuation<Void, Never>?, handled: Int)>(
+        uncheckedState: (nil, 0))
+    var isWaiting: Bool { state.withLock { $0.reply != nil } }
+    var handled: Int { state.withLock { $0.handled } }
+    func answer() { state.withLock { $0.reply }?.resume() }
+    func update(_ settings: ControlSettings) {}
+    func handle(_ request: DeviceRequest) async -> Result<JSONValue, DeviceError> {
+        state.withLock { $0.handled += 1 }
+        if request.action == .observe {
+            await withCheckedContinuation { reply in state.withLock { $0.reply = reply } }
+        }
+        return .success(.object(["screenshot": .string(Data("late".utf8).base64EncodedString())]))
+    }
+}
 
 @MainActor
 struct LivePanelTests {
@@ -122,6 +140,88 @@ struct LivePanelTests {
         window = CGRect(x: 650, y: 250, width: 600, height: 500)
         live.show(self.live(2))
         #expect(!panel.frame.intersects(window) && !panel.ignoresMouseEvents)
+    }
+
+    /// The person moves the app's window between two steps.
+    @Test func getsOutOfTheWayWithoutANewStep() throws {
+        var windows: [CGRect] = []
+        let live = LivePanel(stop: {}, screens: { [screen] }, windows: { _ in windows })
+        live.show(self.live())
+        defer { live.show(nil) }
+        let panel = try #require(live.panel)
+        windows = [panel.frame]
+        live.check()
+        #expect(!panel.frame.intersects(windows[0]) && !panel.ignoresMouseEvents)
+        windows = [screen]
+        live.check()
+        #expect(panel.ignoresMouseEvents)
+        windows = []
+        live.check()
+        #expect(!panel.ignoresMouseEvents)
+    }
+
+    @Test func looksOnceASecond() async throws {
+        var asked = 0
+        let live = LivePanel(
+            stop: {}, screens: { [screen] },
+            windows: { _ in
+                asked += 1
+                return []
+            })
+        live.show(self.live())
+        #expect(await eventually { asked >= 2 })
+        live.show(nil)
+    }
+
+    @Test func closesWithoutANewStepAndComesBack() {
+        let live = LivePanel(quiet: .zero, stop: {}, screens: { [screen] }, windows: { _ in [] })
+        live.show(self.live())
+        #expect(live.panel != nil)
+        live.check()
+        #expect(live.panel == nil)
+        live.show(self.live(1))
+        #expect(live.panel != nil)
+        live.show(nil)
+        let patient = LivePanel(stop: {}, screens: { [screen] }, windows: { _ in [] })
+        patient.show(self.live())
+        patient.check()
+        #expect(patient.panel != nil)
+        patient.show(nil)
+    }
+
+    /// A click, as macOS delivers it.
+    @Test func oneClickOnStopStops() async throws {
+        var stops = 0
+        let live = LivePanel(stop: { stops += 1 }, screens: { [screen] }, windows: { _ in [] })
+        live.show(self.live())
+        defer { live.show(nil) }
+        let panel = try #require(live.panel)
+        panel.contentView?.layoutSubtreeIfNeeded()
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = NSEvent.mouseEvent(
+                with: type, location: CGPoint(x: LivePanel.size.width - 36, y: 24), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1)
+            panel.sendEvent(try #require(event))
+        }
+        #expect(await eventually { stops == 1 })
+        #expect(!panel.isKeyWindow)
+    }
+
+    /// The agent did not get it, so it is not what the agent sees.
+    @Test(arguments: [true, false])
+    func aLateResultIsNotShown(_ stops: Bool) async {
+        let control = LateControl()
+        computer.start { _, _ in control }
+        computer.receive(request("1", app: "com.example.a"))
+        #expect(await eventually { control.isWaiting })
+        if stops { computer.stop() } else { computer.cancel("1") }
+        control.answer()
+        // The next request shows that the late answer was dealt with.
+        computer.setOn(true)
+        computer.receive(request("2", .listApps))
+        #expect(await eventually { control.handled == 2 })
+        #expect(computer.live == nil)
     }
 
     @Test func hiddenUntilTheNextTime() {
