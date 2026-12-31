@@ -48,20 +48,20 @@ struct Rules {
     /// signed it when it was allowed, it is another app, and asked about.
     func access(_ app: String, chat: String, signer: String?) -> Access {
         let id = app.lowercased()
-        if BlockedApps.contains(id) || Self.lower(settings.blocked).contains(id) { return .blocked }
+        if isBlocked(id) { return .blocked }
         if isAllowedForGood(id, signer: signer) { return .allowed }
         if let then = once[chat]?[id], then == signer { return .allowed }
         return .ask
     }
 
+    /// Never, whoever asks: ours and the person's own list.
+    func isBlocked(_ app: String) -> Bool {
+        BlockedApps.contains(app) || Self.lower(settings.blocked).contains(app.lowercased())
+    }
+
     private func isAllowedForGood(_ app: String, signer: String?) -> Bool {
         let known = settings.signers.first { $0.key.lowercased() == app.lowercased() }?.value
         return signer != nil && signer == known && Self.lower(settings.allowed).contains(app.lowercased())
-    }
-
-    /// Whether the signer makes a difference. Looking it up takes a moment.
-    func dependsOnSigner(_ app: String, chat: String) -> Bool {
-        Self.lower(settings.allowed).contains(app.lowercased()) || once[chat]?[app.lowercased()] != nil
     }
 
     /// Whether routine steps may run without being approved in the chat.

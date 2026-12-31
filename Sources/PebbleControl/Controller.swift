@@ -96,23 +96,12 @@ public final class Controller<D: Desktop>: DeviceControl {
     private func listApps(_ turn: Turn) async throws -> JSONValue {
         let apps = await desktop.apps()
         try check(turn)
+        // Not what the person chose for each: that is not pebble's business.
         let rules = rules.with { $0 }
-        var signers: [String: String] = [:]
-        for app in apps.map(\.info.bundleID) where rules.dependsOnSigner(app, chat: turn.chat.id) {
-            signers[app] = await desktop.signer(of: app)
-        }
+        let usable = apps.map(\.info).filter { !desktop.isBrowser($0.bundleID) && !rules.isBlocked($0.bundleID) }
         return .object([
             "apps": .array(
-                apps.map { app -> JSONValue in
-                    let id = app.info.bundleID
-                    let access =
-                        desktop.isBrowser(id) ? .blocked : rules.access(id, chat: turn.chat.id, signer: signers[id])
-                    return .object([
-                        "bundle_id": .string(id), "name": .string(app.info.name),
-                        "running": .bool(app.running),
-                        "access": .string(access.rawValue),
-                    ])
-                })
+                usable.map { .object(["bundle_id": .string($0.bundleID), "name": .string($0.name)]) })
         ])
     }
 
@@ -200,7 +189,7 @@ public final class Controller<D: Desktop>: DeviceControl {
         let judgement: Judgement
         switch command {
         case .open(let id, _):
-            guard !desktop.isBrowser(id), rules.with({ $0.access(id, chat: turn.chat.id, signer: nil) }) != .blocked
+            guard !desktop.isBrowser(id), !rules.with({ $0.isBlocked(id) })
             else {
                 throw DeviceError(.blocked, "This app can never be used.")
             }

@@ -40,6 +40,26 @@ final class FakeControl: DeviceControl {
     }
 }
 
+/// A finger on the sensor, or not.
+@MainActor final class FakeTouch: Authenticator {
+    var isAvailable = true
+    var answer = true
+    var reasons: [String] = []
+    /// Happens while macOS waits for the finger.
+    var meanwhile: () async -> Void = {}
+
+    func confirm(_ reason: String) async -> Bool {
+        reasons.append(reason)
+        await meanwhile()
+        return answer
+    }
+}
+
+/// Apps of example.com are installed, with small letters in their ids.
+@MainActor func fakeInstalled(_ id: String) -> AppInfo? {
+    id.lowercased().hasPrefix("com.example.") ? AppInfo(bundleID: id.lowercased(), name: "Installed") : nil
+}
+
 @MainActor func freshPreferences() -> Preferences {
     Preferences(store: MemoryDefaults())
 }

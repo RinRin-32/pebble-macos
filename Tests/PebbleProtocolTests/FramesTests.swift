@@ -26,6 +26,14 @@ func unknownThingsKeepTheirID(_ text: String) { #expect(PebbleFrame(text) == .un
 
 @Test func brokenTextIsUnknown() { #expect(PebbleFrame("{") == .unknown(id: nil)) }
 
+@Test func approvesIsOnlySentWhenTrue() throws {
+    for approves in [true, false] {
+        let status = DeviceStatus(enabled: true, capabilities: [], permissions: [:], approves: approves)
+        let sent = try JSONDecoder().decode(JSONValue.self, from: Data(AppFrame.status(status).encoded().utf8))
+        #expect(sent["approves"] == (approves ? .bool(true) : nil))
+    }
+}
+
 @Test func anEmptyIDIsNoRequest() {
     let text = #"{"type":"request","id":"","session":{"id":"c"},"action":"observe"}"#
     #expect(PebbleFrame(text) == .unknown(id: nil))

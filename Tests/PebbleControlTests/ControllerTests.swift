@@ -215,9 +215,6 @@ func whatChangesDuringAnActionEndsIt(_ reason: ErrorCode) async {
     #expect(await controller(FakeMac(), settings, ask: .no).look().code == .denied)
     let once = controller(FakeMac(), settings, ask: .once)
     #expect(await once.look().code == nil)
-    let apps = try await once.handle(request(.listApps)).get()["apps"]
-    guard case .array(let list)? = apps else { return #expect(Bool(false)) }
-    #expect(list.map { $0["access"]?.string } == ["allowed", "blocked", "blocked"])
     // "Always" only counts when the app has put it into the settings.
     #expect(await controller(FakeMac(), settings, ask: .always).look().code == .denied)
 }
@@ -287,7 +284,9 @@ func whatChangesDuringAnActionEndsIt(_ reason: ErrorCode) async {
 @Test func anAnswerFromBeforeAStopDoesNotCount() async {
     let (asked, signal) = AsyncStream.makeStream(of: Void.self)
     let (answer, answerSignal) = AsyncStream.makeStream(of: Void.self)
+    let questions = Counter()
     let control = Controller(desktop: FakeMac(), settle: .zero) { _, _ in
+        questions.up()
         signal.yield()
         for await _ in answer { break }
         return .once
@@ -299,10 +298,10 @@ func whatChangesDuringAnActionEndsIt(_ reason: ErrorCode) async {
     _ = await control.handle(request(.end))
     answerSignal.yield()
     #expect(await task.value.code == .stale)
-    // Nor later on: the app is still to be asked about.
-    guard case .success(let data) = await control.handle(request(.listApps)), case .array(let apps)? = data["apps"]
-    else { return #expect(Bool(false)) }
-    #expect(apps[0]["access"]?.string == "ask")
+    // Nor later on: the app is asked about again.
+    answerSignal.yield()
+    #expect(await control.look().code == nil)
+    #expect(questions.count == 2)
 }
 
 @Test func theAddressOfPebbleBelongsToTheLook() async {
@@ -596,24 +595,45 @@ private func check(
 
 // MARK: Who signed the app
 
-@Test func anotherAppUnderTheSameIdIsAskedAbout() async throws {
+@Test func anotherAppUnderTheSameIdIsAskedAbout() async {
     let mac = FakeMac()
-    for other in ["team:OTHER", nil] {
-        (mac.signedBy, mac.windowOf) = (other, other)
-        #expect(await controller(mac, ask: .no).look().code == .denied)
-        let control = controller(mac, ask: .once)
-        #expect(await control.look().code == nil)
-        guard case .array(let apps)? = try await control.handle(request(.listApps)).get()["apps"] else {
-            return #expect(Bool(false))
-        }
-        #expect(apps[0]["access"]?.string == "allowed")
-        // And again when it is replaced once more.
-        (mac.signedBy, mac.windowOf) = ("team:THIRD", "team:THIRD")
-        guard case .array(let then)? = try await control.handle(request(.listApps)).get()["apps"] else {
-            return #expect(Bool(false))
-        }
-        #expect(then[0]["access"]?.string == "ask")
+    let asked = Counter()
+    let control = Controller(desktop: mac, settle: .zero) { _, _ in
+        asked.up()
+        return .once
     }
+    control.update(settings(enabled: true, allowed: [app]))
+    #expect(await control.look().code == nil && asked.count == 0)
+    for (number, other) in ["team:OTHER", nil, "team:THIRD"].enumerated() {
+        (mac.signedBy, mac.windowOf) = (other, other)
+        #expect(await control.look().code == nil)
+        #expect(await control.look().code == nil)
+        // Once for each app, though all have the same id.
+        #expect(asked.count == number + 1)
+    }
+}
+
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    var count: Int { lock.withLock { value } }
+    func up() { lock.withLock { value += 1 } }
+}
+
+@Test func theListDoesNotShowTheSettings() async throws {
+    let mac = FakeMac()
+    func list(_ settings: ControlSettings) async throws -> JSONValue {
+        try await controller(mac, settings).handle(request(.listApps)).get()
+    }
+    let calculator: JSONValue = .object(["bundle_id": .string(app), "name": .string("Calculator")])
+    // Terminal and the browser are never in it.
+    for same in [
+        settings(enabled: true), settings(enabled: true, allowed: [app]),
+        settings(enabled: true, allowed: [app], onItsOwnApps: [app]),
+    ] {
+        #expect(try await list(same) == .object(["apps": .array([calculator])]))
+    }
+    #expect(try await list(settings(enabled: true, blocked: ["com.apple.Calculator"])) == .object(["apps": .array([])]))
 }
 
 @Test func theProcessCountsNotOnlyTheFile() async {

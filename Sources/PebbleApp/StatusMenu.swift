@@ -70,8 +70,14 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             menu.addItem(withTitle: "No chat is using this Mac", action: nil, keyEquivalent: "")
         }
         for chat in computer.active {
-            let app = chat.app.map { ": " + AppLookup.name($0) } ?? ""
+            let app = chat.app.map { ": " + $0.name } ?? ""
             menu.addItem(withTitle: chat.session.shownTitle + app, action: nil, keyEquivalent: "")
+            if let app = chat.app {
+                let own = add(menu, "Routine Things on Its Own", #selector(toggleOnItsOwn))
+                own.indentationLevel = 1
+                own.state = computer.isOnItsOwn(app, chat.session) ? .on : .off
+                own.representedObject = chat.id
+            }
         }
         if preferences.isStopped {
             menu.addItem(withTitle: "Stopped, until you switch it on again", action: nil, keyEquivalent: "")
@@ -99,4 +105,11 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     @objc private func settings() { openSettings() }
     @objc private func toggle() { computer.setOn(!computer.isOn) }
     @objc private func stop() { computer.stop() }
+    @objc private func toggleOnItsOwn(_ sender: NSMenuItem) {
+        guard let chat = computer.active.first(where: { $0.id == sender.representedObject as? String }),
+            let app = chat.app
+        else { return }
+        let on = sender.state == .off
+        Task { await computer.setOnItsOwn(on, app, chat.session) }
+    }
 }

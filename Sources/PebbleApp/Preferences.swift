@@ -11,12 +11,12 @@ final class Preferences {
     var address: PebbleAddress? { didSet { store.set(address?.url.absoluteString, forKey: "address") } }
     /// Off until switched on by the person.
     var computerUse: Bool { didSet { store.set(computerUse, forKey: "computerUse") } }
-    var allowedApps: [AppInfo] { didSet { save(allowedApps, "allowedApps") } }
-    var blockedApps: [AppInfo] { didSet { save(blockedApps, "blockedApps") } }
+    /// Stays on this Mac: pebble only learns the answer for an app it asks for.
+    var apps: [AppEntry] { didSet { save(apps, "apps") } }
     /// Stop was pressed. Holds for every chat, also over a restart, until the
     /// person switches computer use on again.
     var isStopped: Bool { didSet { store.set(isStopped, forKey: "isStopped") } }
-    /// Part of the app lists could not be read, so computer use went off.
+    /// Part of the app list could not be read, so computer use went off.
     var listsAreDamaged = false
 
     init(store: UserDefaults = .standard) {
@@ -29,31 +29,37 @@ final class Preferences {
         }
         address = store.string(forKey: "address").flatMap(PebbleAddress.init)
         isStopped = store.bool(forKey: "isStopped")
-        let allowed: Loaded<AppInfo> = Self.load(store, "allowedApps")
-        let blocked: Loaded<AppInfo> = Self.load(store, "blockedApps")
-        allowedApps = allowed.entries
-        blockedApps = blocked.entries
-        let isDamaged = allowed.isDamaged || blocked.isDamaged
-        listsAreDamaged = isDamaged
-        computerUse = store.bool(forKey: "computerUse") && !isDamaged
-        if isDamaged { store.set(false, forKey: "computerUse") }
+        let loaded = Self.loadApps(store)
+        apps = loaded.entries
+        listsAreDamaged = loaded.isDamaged
+        computerUse = store.bool(forKey: "computerUse") && !loaded.isDamaged
+        if loaded.isDamaged { store.set(false, forKey: "computerUse") }
     }
 
     /// The person saw that something is missing: keep what could be read. The
     /// old data stays beside it.
     func acceptLists() {
         guard listsAreDamaged else { return }
-        (allowedApps, blockedApps) = (allowedApps, blockedApps)
+        let good = apps
+        apps = good
         listsAreDamaged = false
     }
 
     /// Our own window shows the approvals, so no agent may ever use it.
     nonisolated static let ownBundleID = "io.github.rinrin32.pebble"
 
+    func access(_ bundleID: String) -> AppAccess? {
+        apps.first { $0.id.lowercased() == bundleID.lowercased() }?.access
+    }
+
     var controlSettings: ControlSettings {
-        ControlSettings(
-            enabled: computerUse && !isStopped, allowed: Set(allowedApps.map(\.bundleID)),
-            blocked: Set(blockedApps.map(\.bundleID) + [Self.ownBundleID]), pebbleOrigin: address?.originText)
+        let allowed = apps.filter { $0.access != .never }
+        let own = apps.filter { $0.access == .onItsOwn }
+        return ControlSettings(
+            enabled: computerUse && !isStopped, allowed: Set(allowed.map(\.id)),
+            blocked: Set(apps.filter { $0.access == .never }.map(\.id) + [Self.ownBundleID]),
+            pebbleOrigin: address?.originText, onItsOwnApps: Set(own.map(\.id)),
+            signers: Dictionary(allowed.compactMap { e in e.signer.map { (e.id, $0) } }) { a, _ in a })
     }
 
     private struct Loaded<T> {
@@ -70,6 +76,14 @@ final class Preferences {
         let old: Loaded<T> = Self.load(store, key)
         if old.isDamaged { store.set(store.object(forKey: key), forKey: key + ".damaged") }
         store.set(try? JSONEncoder().encode(value), forKey: key)
+    }
+
+    /// Before there was one list, blocked apps had their own. They stay blocked;
+    /// allowed ones had no signer, so the Mac asks about them again.
+    private static func loadApps(_ store: UserDefaults) -> Loaded<AppEntry> {
+        if store.object(forKey: "apps") != nil { return load(store, "apps") }
+        let blocked: Loaded<AppInfo> = load(store, "blockedApps")
+        return Loaded(entries: blocked.entries.map { AppEntry(app: $0, access: .never) }, isDamaged: blocked.isDamaged)
     }
 
     /// Entry by entry: one bad entry must not unblock the other apps.
