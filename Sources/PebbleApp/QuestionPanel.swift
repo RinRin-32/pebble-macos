@@ -28,6 +28,11 @@ final class QuestionPanel {
             })
     }
 
+    /// Whether to go on to Touch ID for the apps saved before.
+    func confirm(_ saved: SavedApps) async -> Bool {
+        await ask(orElse: false, allows: { $0 }, content: { SavedQuestion(saved: saved, wait: wait, answer: $0) })
+    }
+
     /// Whether to go on to Touch ID for a sensitive action.
     func show(_ action: SensitiveAction, _ chat: ChatSession) async -> Bool {
         await ask(
@@ -91,7 +96,7 @@ final class QuestionPanel {
     }
 }
 
-private final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
+final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
@@ -121,6 +126,54 @@ private struct AccessQuestion: View {
             }
             Button("Once…") { answer(.init(.once, onItsOwn: onItsOwn)) }.disabled(!ready)
         }
+    }
+}
+
+private struct SavedQuestion: View {
+    let saved: SavedApps
+    let wait: Duration
+    let answer: (Bool) -> Void
+
+    var body: some View {
+        Question(
+            icon: NSApp.applicationIconImage, title: saved.title, wait: wait
+        ) {
+            Text(verbatim: saved.address).font(.callout)
+            if !saved.items.isEmpty { list }
+            Text(
+                saved.items.isEmpty
+                    ? "Computer use was on when pebble started. One touch confirms it."
+                    : "From your list in Settings. One touch confirms it until pebble quits or is stopped."
+            )
+            .font(.callout).foregroundStyle(.secondary)
+        } buttons: { ready in
+            Button(saved.items.isEmpty ? "Not Now" : "Ask About Each") { answer(false) }
+            Button("Confirm…") { answer(true) }.disabled(!ready)
+        }
+    }
+
+    private var list: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(saved.items) { item in
+                    HStack {
+                        Image(nsImage: AppLookup.icon(item.app.bundleID)).resizable().frame(width: 24, height: 24)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading) {
+                            Text(verbatim: item.app.name)
+                            if let note = item.note {
+                                Text(verbatim: note).font(.caption).foregroundStyle(.orange)
+                            }
+                        }
+                        Spacer()
+                        Text(item.isOnItsOwn ? "On its own" : "Allowed").foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding(8)
+        }
+        .frame(height: min(CGFloat(saved.items.count) * 44 + 8, 200))
+        .background(.quaternary, in: .rect(cornerRadius: 6))
     }
 }
 

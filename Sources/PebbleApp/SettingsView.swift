@@ -28,6 +28,10 @@ struct SettingsView: View {
                         "Pebble asks before it uses an app for the first time. \(StopKey.hint(isRegistered: hasStopKey))"
                     )
                 }
+                Toggle(isOn: Binding(get: { preferences.showsLive }, set: { preferences.showsLive = $0 })) {
+                    Text("Show what the agent sees")
+                    Text("A small window on top while pebble uses an app.")
+                }
                 if preferences.isStopped {
                     Text("Stopped. No chat can use this Mac until you switch it on again.").foregroundStyle(.orange)
                 }
@@ -59,6 +63,12 @@ struct SettingsView: View {
             Section {
                 if preferences.apps.isEmpty { Text("None yet").foregroundStyle(.secondary) }
                 ForEach(preferences.apps) { AppRow(entry: $0, computer: computer) }
+                if computer.isOn, computer.needsConfirmation {
+                    LabeledContent("Not confirmed since the start, so the Mac asks about each app.") {
+                        Button("Confirm…") { Task { await computer.confirmSaved() } }
+                    }
+                    .foregroundStyle(.orange)
+                }
                 Button("Add Apps…") { isAdding = true }
             } header: {
                 Text("Apps")

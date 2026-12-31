@@ -16,6 +16,8 @@ final class Preferences {
     /// Stop was pressed. Holds for every chat, also over a restart, until the
     /// person switches computer use on again.
     var isStopped: Bool { didSet { store.set(isStopped, forKey: "isStopped") } }
+    /// The small panel with what the agent sees.
+    var showsLive: Bool { didSet { store.set(!showsLive, forKey: "hidesLive") } }
     /// Part of the app list could not be read, so computer use went off.
     var listsAreDamaged = false
 
@@ -29,8 +31,9 @@ final class Preferences {
         }
         address = store.string(forKey: "address").flatMap(PebbleAddress.init)
         isStopped = store.bool(forKey: "isStopped")
+        showsLive = !store.bool(forKey: "hidesLive")
         let loaded = Self.loadApps(store)
-        apps = loaded.entries
+        apps = Self.onePerApp(loaded.entries)
         listsAreDamaged = loaded.isDamaged
         computerUse = store.bool(forKey: "computerUse") && !loaded.isDamaged
         if loaded.isDamaged { store.set(false, forKey: "computerUse") }
@@ -52,9 +55,23 @@ final class Preferences {
         apps.first { $0.id.lowercased() == bundleID.lowercased() }?.access
     }
 
-    var controlSettings: ControlSettings {
-        let allowed = apps.filter { $0.access != .never }
-        let own = apps.filter { $0.access == .onItsOwn }
+    /// We never write two entries for one app. Of two in the file the stricter
+    /// one counts, and no signer when they name different ones.
+    private static func onePerApp(_ entries: [AppEntry]) -> [AppEntry] {
+        entries.reduce(into: []) { kept, entry in
+            guard let i = kept.firstIndex(where: { $0.app.isSame(as: entry.app) }) else { return kept.append(entry) }
+            let signer = kept[i].signer == entry.signer ? entry.signer : nil
+            if entry.access < kept[i].access { kept[i] = entry }
+            kept[i].signer = signer
+        }
+    }
+
+    /// Apps with access count as far as `confirmed` goes, blocked ones always.
+    func controlSettings(confirmed: [String: ConfirmedAccess] = [:]) -> ControlSettings {
+        let allowed = apps.filter {
+            $0.access != .never && $0.signer != nil && confirmed[$0.id.lowercased()]?.signer == $0.signer
+        }
+        let own = allowed.filter { $0.access == .onItsOwn && confirmed[$0.id.lowercased()]?.access == .onItsOwn }
         return ControlSettings(
             enabled: computerUse && !isStopped, allowed: Set(allowed.map(\.id)),
             blocked: Set(apps.filter { $0.access == .never }.map(\.id) + [Self.ownBundleID]),

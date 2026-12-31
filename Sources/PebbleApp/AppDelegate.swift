@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         status: status)
     private var stopKey: StopKey?
     private var statusMenu: StatusMenu?
+    private lazy var livePanel = LivePanel { [computer] in computer.stop() }
     private var pane: WebPane?
     private var settingsWindow: NSWindow?
 
@@ -35,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
         computer.askPerson = { [questions] in await questions.ask($0, $1, canBeAlways: $2) }
+        computer.showSaved = { [questions] in await questions.confirm($0) }
         computer.showAction = { [questions] action, chat in await questions.show(action, chat) }
         computer.start(Control.make)
         let stopKey = StopKey { [computer] in computer.stop() }
@@ -44,6 +46,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openPebble: { [weak self] in self?.openPebble() },
             openSettings: { [weak self] in self?.openSettings() })
 
+        keepUpdated { [weak self] in
+            guard let self else { return }
+            livePanel.show(preferences.showsLive ? computer.live : nil)
+        }
         connection.loginEnded = { [weak self] in self?.readLogin() }
         WKWebsiteDataStore.default().httpCookieStore.add(self)
         keepUpdated { [weak self] in

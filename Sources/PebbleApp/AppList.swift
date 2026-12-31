@@ -28,8 +28,16 @@ struct AppEntry: Codable, Equatable, Identifiable {
     var access: AppAccess
     /// Who signed it when it was allowed, from `AppSigner`.
     var signer: String?
+    /// The pebble it was allowed for.
+    var address: String?
     var lastUsed: Date?
     var id: String { app.bundleID }
+}
+
+/// What a touch confirmed since the start.
+struct ConfirmedAccess: Equatable {
+    var access: AppAccess
+    var signer: String
 }
 
 /// An app on this Mac that can be added.

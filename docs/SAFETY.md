@@ -22,7 +22,10 @@ server.
    new ones, until computer use is switched on again on the Mac. It survives a
    reconnect and a restart. What a chat saw or was allowed once before that does
    not count afterwards.
-5. While a session is active the menu bar icon shows it.
+5. While a session is active the menu bar icon shows it. A small panel shows the
+   last picture the agent got; it can be switched off. The agent only ever gets
+   a picture of the app's window, so the panel is not in it. Known limit: someone
+   you share your whole screen with can see the panel.
 6. Nothing runs while the screen is locked. The app never unlocks it.
 7. Values of password fields are never read, sent or logged. A field that does
    not say what it is counts as one. Logs hold actions and app names, not typed
