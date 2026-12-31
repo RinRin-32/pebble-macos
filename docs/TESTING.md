@@ -24,7 +24,7 @@ small servers on localhost.
 | 2 sensitive actions take a touch | `LevelTests`, `textThatIsReallyAKey`, `afterANoNobodyIsAskedForAWhile`, `theLevelSentWithTheActionCounts`, `sensitiveActionsTakeATouchEveryTime`, `afterTheTouchEverythingIsCheckedAgain`, `aTouchDoesNotLast`, `checkingDoesNothing`, `theStricterSideWins`, `withoutATouchNothingSensitiveHappens` |
 | 3 only the allowed app's window | `aCaptureWorksOnce`, `aChangeIsStaleAndNothingIsSent`, `findingTheWindow`, `onlyThePictureOfThisWindow`, `partsOfOtherProcessesAndFilePanels`, `shortcutsUseTheMenuButOnlyTheAppsOwn`, `contextMenusDoNotReachOtherApps`, `whatChangesDuringTheSearchStopsTheClick`, `onlyTheAppsOwnWindowIsPhotographed`, `hiddenWindowsAreListedToo`, `openingFollowsTheRulesOfTheApp`, `aStopBeforeOrAfterOpening`, `onlyTheAppThatWasMeantIsOpened`, `aMenuEntryThatChangesBeforeItIsUsed` |
 | 4 Stop | `stopHoldsForEveryChatUntilSwitchedOnAgain`, `stopWorksWithNothingListed`, `stopInTheMiddleOfALongText`, `stopWhileAskingBeatsTheAnswer`, `whatWasSeenBeforeAStopDoesNotCountAfterIt`, `theGateIsAskedBeforeEveryKindOfEvent`, `preferencesSurviveARestart` |
-| 5 visible while active | `theMenuBarShowsAnActiveChatWithStop`, `anEmptyIDIsNoRequest`, `aLostConnectionEndsTheChats` |
+| 5 visible while active | `LivePanelTests`, `theMenuBarShowsAnActiveChatWithStop`, `anEmptyIDIsNoRequest`, `aLostConnectionEndsTheChats` |
 | 6 locked screen | `aLockedScreen`, `whenTheScreenCountsAsLocked` |
 | 7 passwords | `passwordsAreNeverRead`, `fieldsThatDoNotSayWhatTheyAreHideTheirValue`, `whatCannotBeReadIsNotMissing` |
 | 8 never pebble itself | `alwaysIsRememberedAndBlockedIsNeverAsked`, `pebblesPageIsBlocked`, `aPageThatAppearsBeforeTheClick`, `aWindowThatCannotBeSearchedIsNotUsed`, `pebbleBelowAnyElement`, `aPageThatAppearsWhileReading`, `developerToolsStayClosed`, `anotherAddressStartsClean` |
@@ -58,6 +58,9 @@ touching any app.
    does not answer it, and it goes away after 30 seconds. "Once…" and "Always…"
    lead to Touch ID; cancelling that is a no. The same for `click`, which shows a
    made-up sensitive action. Try it once with the lid closed.
+   With a real app: the small panel shows its picture, stays beside its window,
+   and its Stop works while the other app keeps the keyboard. With the app over
+   the whole screen, clicks go through the panel.
 8. Settings, "Add Apps…": add two apps with one touch, change one to "Never"
    without a touch and back with one. Terminal is greyed out.
 9. Stop the fake pebble: Reload shows the page with Retry. Start it: the app

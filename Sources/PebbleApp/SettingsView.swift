@@ -28,6 +28,10 @@ struct SettingsView: View {
                         "Pebble asks before it uses an app for the first time. \(StopKey.hint(isRegistered: hasStopKey))"
                     )
                 }
+                Toggle(isOn: Binding(get: { preferences.showsLive }, set: { preferences.showsLive = $0 })) {
+                    Text("Show what the agent sees")
+                    Text("A small window on top while pebble uses an app.")
+                }
                 if preferences.isStopped {
                     Text("Stopped. No chat can use this Mac until you switch it on again.").foregroundStyle(.orange)
                 }
