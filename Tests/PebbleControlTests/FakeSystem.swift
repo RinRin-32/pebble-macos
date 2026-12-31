@@ -128,11 +128,11 @@ let team = "team:ABC"
 
 /// Settings as the app sends them: with who signed every allowed app.
 func settings(
-    enabled: Bool = false, allowed: Set<String> = [], blocked: Set<String> = [], stoppedChats: Set<String> = [],
+    enabled: Bool = false, allowed: Set<String> = [], blocked: Set<String> = [],
     pebbleOrigin: String? = nil, onItsOwn: Set<OnItsOwn> = [], onItsOwnApps: Set<String> = []
 ) -> ControlSettings {
     ControlSettings(
-        enabled: enabled, allowed: allowed, blocked: blocked, stoppedChats: stoppedChats, pebbleOrigin: pebbleOrigin,
+        enabled: enabled, allowed: allowed, blocked: blocked, pebbleOrigin: pebbleOrigin,
         onItsOwn: onItsOwn, onItsOwnApps: onItsOwnApps,
         signers: Dictionary(uniqueKeysWithValues: allowed.map { ($0, team) }))
 }

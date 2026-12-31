@@ -23,10 +23,8 @@ private func code(_ body: () throws -> Void) -> ErrorCode? {
 }
 
 @Test func theSwitchesComeBeforeTheScreen() {
-    let stopped = rules(settings(enabled: true, stoppedChats: ["a"]))
-    #expect(code { try stopped.check(chat: "a", locked: true) } == .stopped)
-    #expect(code { try stopped.check(chat: "b", locked: true) } == .locked)
-    #expect(code { try stopped.check(chat: "b", locked: false) } == nil)
+    #expect(code { try rules(settings()).check(chat: "a", locked: true) } == .off)
+    #expect(code { try rules().check(chat: "a", locked: true) } == .locked)
 }
 
 @Test func accessPerApp() {
@@ -47,16 +45,11 @@ private func code(_ body: () throws -> Void) -> ErrorCode? {
 
 @Test func onceEndsWithStopOffAndRemove() {
     let on = settings(enabled: true, allowed: [notes])
-    for change in [
-        settings(enabled: false, allowed: [notes]),
-        settings(enabled: true, allowed: [notes], stoppedChats: ["a"]),
-    ] {
-        var rules = rules(on)
-        rules.record(.once, chat: "a", app: "x.y", signer: team)
-        rules.update(change)
-        rules.update(on)
-        #expect(rules.access("x.y", chat: "a", signer: team) == .ask)
-    }
+    var stopped = rules(on)
+    stopped.record(.once, chat: "a", app: "x.y", signer: team)
+    stopped.update(settings(enabled: false, allowed: [notes]))
+    stopped.update(on)
+    #expect(stopped.access("x.y", chat: "a", signer: team) == .ask)
     var rules = rules(on)
     rules.record(.once, chat: "a", app: notes, signer: team)
     rules.update(settings(enabled: true))
@@ -138,11 +131,9 @@ func browsers(_ id: String) { #expect(Browsers.contains(id, handlers: ["com.exam
     }
     rules.end(chat: "a")
     #expect(isNew())
-    rules.update(settings(enabled: true, stoppedChats: ["a"]))
-    #expect(isNew())
+    #expect(rules.generation(chat: "b") == other)
     rules.update(settings(enabled: true))
     #expect(!isNew())
-    #expect(rules.generation(chat: "b") == other)
     rules.update(settings(enabled: false))
     #expect(isNew())
     #expect(rules.generation(chat: "b") > other)

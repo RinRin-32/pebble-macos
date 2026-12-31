@@ -153,13 +153,12 @@ extension Result where Success == JSONValue, Failure == DeviceError {
     let mac = FakeMac()
     let control = controller(mac)
     mac.onEvent = { count in
-        if count == 3 { control.update(settings(enabled: true, allowed: [app], stoppedChats: ["a"])) }
+        if count == 3 { control.update(settings(allowed: [app])) }
     }
     let look = await control.look()
-    #expect(await control.type(String(repeating: "abcd", count: 100), look).code == .stopped)
+    #expect(await control.type(String(repeating: "abcd", count: 100), look).code == .off)
     #expect(mac.events.count == 3)
-    #expect(await control.look().code == .stopped)
-    #expect(await control.look(chat: "b").code == nil)
+    #expect(await control.look().code == .off)
 }
 
 @Test(arguments: [ErrorCode.off, .blocked, .denied, .locked, .permission])
@@ -245,9 +244,9 @@ func whatChangesDuringAnActionEndsIt(_ reason: ErrorCode) async {
     control.update(settings(enabled: true))
     let task = Task { await control.look() }
     for await _ in asked { break }
-    control.update(settings(enabled: true, stoppedChats: ["a"]))
+    control.update(settings())
     answerSignal.yield()
-    #expect(await task.value.code == .stopped)
+    #expect(await task.value.code == .off)
 }
 
 @Test func endForgets() async {
@@ -261,18 +260,16 @@ func whatChangesDuringAnActionEndsIt(_ reason: ErrorCode) async {
 @Test func whatWasSeenBeforeAStopDoesNotCountAfterIt() async {
     let on = settings(enabled: true, allowed: [app])
     let mac = FakeMac()
-    for interruption in [settings(enabled: true, allowed: [app], stoppedChats: ["a"]), settings(allowed: [app])] {
-        let control = controller(mac)
-        let look = await control.look()
-        control.update(interruption)
-        control.update(on)
-        #expect(await control.type("x", look).code == .stale)
-    }
+    let undone = controller(mac)
+    let before = await undone.look()
+    undone.update(settings(allowed: [app]))
+    undone.update(on)
+    #expect(await undone.type("x", before).code == .stale)
     // Also in the middle of a text.
     let control = controller(mac)
     mac.onEvent = { count in
         if count == 2 {
-            control.update(settings(enabled: true, allowed: [app], stoppedChats: ["a"]))
+            control.update(settings(allowed: [app]))
             control.update(on)
         }
     }
@@ -321,8 +318,8 @@ func whatChangesDuringAnActionEndsIt(_ reason: ErrorCode) async {
 @Test func nothingSeenLeavesTheMacAfterAStop() async {
     let mac = FakeMac()
     let control = controller(mac)
-    mac.onLook = { control.update(settings(enabled: true, allowed: [app], stoppedChats: ["a"])) }
-    #expect(await control.look().code == .stopped)
+    mac.onLook = { control.update(settings(allowed: [app])) }
+    #expect(await control.look().code == .off)
 }
 
 @Test func aPictureNeedsScreenRecording() async {
@@ -473,7 +470,7 @@ private func check(
         (.stale, { mac.facts.dialog = true }),
         (.stale, { mac.stale = true }),
         (.locked, { mac.isLocked = true }),
-        (.stopped, { control.update(settings(enabled: true, allowed: [app], stoppedChats: ["a"])) }),
+        (.off, { control.update(settings(allowed: [app])) }),
         (.denied, { control.update(settings(enabled: true)) }),
     ]
     for (expected, change) in changes {
