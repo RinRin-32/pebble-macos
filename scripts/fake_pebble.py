@@ -115,8 +115,8 @@ class Handler(BaseHTTPRequestHandler):
     def socket(self):
         global device
         key = self.headers.get("Sec-WebSocket-Key")
-        if not self.logged_in() or not key:
-            return self.reply("login needed", 401)
+        if not self.logged_in() or not key or self.headers.get("Origin"):
+            return self.reply("login needed", 403)
         accept = hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
         self.send_response(101)
         self.send_header("Upgrade", "websocket")
@@ -125,7 +125,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.close_connection = True
         device = self
-        note("--", f"app connected, Origin {self.headers.get('Origin')}")
+        note("--", "app connected")
         try:
             while True:
                 opcode, data = self.frame()

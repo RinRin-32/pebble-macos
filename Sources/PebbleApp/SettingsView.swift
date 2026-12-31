@@ -12,15 +12,17 @@ struct SettingsView: View {
         Form {
             Section("Pebble") {
                 AddressForm(text: preferences.address?.url.absoluteString ?? "", save: saveAddress)
-                LabeledContent("Connection", value: connection.state.text)
+                LabeledContent("Connection") {
+                    Text(connection.state.text)
+                    if connection.state.waitsForPerson {
+                        Button("Connect") { connection.reconnect() }
+                    }
+                }
             }
             Section("Computer use") {
                 Toggle(isOn: Binding(get: { computer.isOn }, set: { computer.setOn($0) })) {
                     Text("Let pebble use apps on this Mac")
                     Text("Pebble asks before it uses an app for the first time. To stop it at any time, press \(StopKey.label).")
-                }
-                if !Control.isBuiltIn {
-                    Text("This version of the app cannot use other apps yet.").foregroundStyle(.secondary)
                 }
                 ForEach(SystemPermissions.Kind.allCases) { kind in
                     LabeledContent {
@@ -90,13 +92,15 @@ extension ChatSession {
 }
 
 extension DeviceConnection.State {
+    var waitsForPerson: Bool { if case .closed = self { true } else { false } }
+
     var text: String {
         switch self {
         case .signedOut: "Not logged in"
         case .connecting: "Connecting…"
         case .connected: "Connected"
         case .waiting(let reason): reason
-        case .incompatible: "Pebble and this app need the same version. Update them."
+        case .closed(let reason): reason
         }
     }
 }

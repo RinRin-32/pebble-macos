@@ -10,12 +10,15 @@ final class DeviceConnection {
 
     enum State: Equatable {
         case signedOut, connecting, connected
+        /// Connects again by itself.
         case waiting(String)
-        /// Pebble speaks another version of the protocol.
-        case incompatible
+        /// Stays closed until the person asks for it.
+        case closed(String)
     }
 
     private(set) var state: State = .signedOut
+    /// Pebble said the login is over: read the cookie again.
+    @ObservationIgnored var loginEnded: () -> Void = {}
 
     @ObservationIgnored private let computer: ComputerUse
     @ObservationIgnored private let deviceID: String
@@ -51,11 +54,19 @@ final class DeviceConnection {
         self.cookie = cookie
         guard changed else { return }
         // Pebble renews the cookie now and then: a live connection stays.
-        if state == .connected && !mustRestart { return }
+        switch state {
+        case .connected, .closed: if mustRestart { reconnect() }
+        default: reconnect()
+        }
+    }
+
+    /// After sleep the old connection is most likely dead.
+    func wake() {
+        if case .closed = state { return }
         reconnect()
     }
 
-    /// Connect now, for example after sleep.
+    /// Connect now.
     func reconnect() {
         loop?.cancel()
         socket?.cancel(with: .goingAway, reason: nil)
@@ -83,23 +94,25 @@ final class DeviceConnection {
         while !Task.isCancelled {
             guard let address, let cookie else { return }
             state = .connecting
-            let problem = await connectOnce(address, cookie)
-            if Task.isCancelled || state == .incompatible { return }
-            state = .waiting(problem)
+            let ended = await connectOnce(address, cookie)
+            if Task.isCancelled { return }
+            state = ended
+            guard case .waiting = ended else { return }
             try? await Task.sleep(for: backoff.delay())
         }
     }
 
-    /// Returns when the connection is over, with the reason.
-    private func connectOnce(_ address: PebbleAddress, _ cookie: String) async -> String {
+    /// Returns when the connection is over, with the state that follows.
+    private func connectOnce(_ address: PebbleAddress, _ cookie: String) async -> State {
         var request = URLRequest(url: address.deviceSocket)
         request.setValue("\(Self.cookieName)=\(cookie)", forHTTPHeaderField: "Cookie")
-        request.setValue(address.originText, forHTTPHeaderField: "Origin")
+        // No `Origin` header: that is how pebble tells this app from a web page.
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.httpCookieStorage = nil
         let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
         let socket = session.webSocketTask(with: request)
+        socket.maximumMessageSize = maxFrameBytes
         self.socket = socket
         defer {
             socket.cancel(with: .goingAway, reason: nil)
@@ -111,12 +124,15 @@ final class DeviceConnection {
         write(.hello(platform: .macos, deviceID: deviceID, name: name, appVersion: appVersion, status: status), to: socket)
         let sentStatus = status
 
-        let watchdog = Task { [weak self, pingEvery] in
+        let welcomeTimer = Task { [weak self] in
             try? await Task.sleep(for: .seconds(15))
             if !Task.isCancelled, self?.state == .connecting { socket.cancel() }
-            await Self.ping(socket, every: pingEvery)
         }
-        defer { watchdog.cancel() }
+        var pings: Task<Void, Never>?
+        defer {
+            welcomeTimer.cancel()
+            pings?.cancel()
+        }
 
         do {
             while true {
@@ -125,23 +141,36 @@ final class DeviceConnection {
                 let frame = PebbleFrame(text)
                 if case .welcome(let version) = frame {
                     guard version == protocolVersion else {
-                        state = .incompatible
-                        return ""
+                        return .closed("Pebble and this app need the same version. Update them.")
                     }
                     guard state != .connected else { continue }
                     state = .connected
                     backoff.reset()
+                    pings = Task { [pingEvery] in await Self.ping(socket, every: pingEvery) }
                     if status != sentStatus { write(.status(status), to: socket) }
                 } else if state == .connected {
                     handle(frame)
                 }
             }
         } catch {
-            switch (socket.response as? HTTPURLResponse)?.statusCode {
-            case 401, 403: return "Pebble did not accept the login."
-            case 404: return "This pebble does not support devices yet."
-            default: return "No connection to pebble."
-            }
+            return ended(socket)
+        }
+    }
+
+    private func ended(_ socket: URLSessionWebSocketTask) -> State {
+        switch CloseCode(rawValue: socket.closeCode.rawValue) {
+        case .replaced: return .closed("Another copy of this app is connected.")
+        case .disconnected: return .closed("Disconnected in pebble.")
+        case .tooManyDevices: return .closed("Too many devices are connected to pebble.")
+        case .loginEnded:
+            loginEnded()
+            return .waiting("The login ended.")
+        case nil: break
+        }
+        switch (socket.response as? HTTPURLResponse)?.statusCode {
+        case 401, 403: return .waiting("Pebble did not accept the login.")
+        case 404: return .waiting("This pebble does not support devices yet.")
+        default: return .waiting("No connection to pebble.")
         }
     }
 
@@ -162,7 +191,13 @@ final class DeviceConnection {
 
     /// Not `async`, so frames keep their order.
     private func write(_ frame: AppFrame, to socket: URLSessionWebSocketTask) {
-        guard let text = try? frame.encoded() else { return }
+        guard var text = try? frame.encoded() else { return }
+        if text.utf8.count > maxFrameBytes, case .result(let id, _) = frame {
+            // Pebble would close the connection over it.
+            let error = DeviceError(.failed, "The answer is too large.")
+            guard let short = try? AppFrame.result(id: id, .failure(error)).encoded() else { return }
+            text = short
+        }
         socket.send(.string(text)) { error in
             if error != nil { socket.cancel() }
         }

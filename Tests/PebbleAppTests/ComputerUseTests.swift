@@ -150,6 +150,13 @@ struct ComputerUseTests {
     }
 }
 
+@Test func theMenuBarShowsAnActiveChatWithStop() {
+    let idle = MenuBarLook(isActive: false)
+    let active = MenuBarLook(isActive: true)
+    #expect(active.symbol != idle.symbol && active.label != idle.label)
+    #expect(active.hasStopButton && !idle.hasStopButton)
+}
+
 @MainActor @Test func preferencesSurviveARestart() {
     let store = UserDefaults(suiteName: "pebble-tests-\(UUID().uuidString)")!
     let first = Preferences(store: store)

@@ -13,6 +13,17 @@ public struct DeviceStatus: Sendable, Equatable {
     }
 }
 
+/// Largest frame either side accepts.
+public let maxFrameBytes = 8 * 1024 * 1024
+
+/// What pebble says when it closes the connection.
+public enum CloseCode: Int, Sendable {
+    case replaced = 4000
+    case loginEnded = 4001
+    case disconnected = 4003
+    case tooManyDevices = 4008
+}
+
 /// App to pebble.
 public enum AppFrame: Sendable, Equatable {
     case hello(platform: Platform, deviceID: String, name: String, appVersion: String, status: DeviceStatus)

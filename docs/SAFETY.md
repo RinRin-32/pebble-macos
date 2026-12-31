@@ -17,7 +17,10 @@ server.
 6. Nothing runs while the screen is locked. The app never unlocks it.
 7. Values of password fields are never read, sent or logged. Logs hold actions
    and app names, not typed text or screenshots.
-8. Only `https` pebble addresses, except `localhost`.
+8. Pebble itself is never used: not this app, and no window whose web page has
+   the host of the configured pebble. An agent could approve its own requests
+   there. A browser window whose page address cannot be read is refused too.
+9. Only `https` pebble addresses, except `localhost`.
 
 Pebble adds its own layer: every click and keystroke waits for approval in the
 chat, and Smart Approvals never decide them.

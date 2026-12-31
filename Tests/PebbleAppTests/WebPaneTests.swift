@@ -47,7 +47,13 @@ final class PageServer: Sendable {
         }
     }
 
-    func stop() { listener.cancel() }
+    /// Returns when the port is free.
+    func stop() async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            listener.stateUpdateHandler = { if case .cancelled = $0 { done.resume() } }
+            listener.cancel()
+        }
+    }
     var port: NWEndpoint.Port { listener.port! }
     var address: PebbleAddress { PebbleAddress("http://localhost:\(port.rawValue)")! }
 }
@@ -90,7 +96,7 @@ struct WebPaneTests {
         #expect(await eventually { pane.children.values.first?.pane.webView.title == "second" })
         pane.children.values.first?.window.close()
         #expect(pane.children.isEmpty)
-        server.stop()
+        await server.stop()
     }
 
     @Test func savesADownload() async throws {
@@ -109,15 +115,14 @@ struct WebPaneTests {
         click("file", in: pane)
         #expect(await eventually { (try? String(contentsOf: target, encoding: .utf8)) == "a file" })
         #expect(suggested == "note.txt" && pane.problem == nil)
-        server.stop()
+        await server.stop()
     }
 
     @Test func saysWhenPebbleIsAwayAndRetries() async throws {
         var server = try await PageServer()
         let port = server.port
         let pane = pane(server.address)
-        server.stop()
-        try await Task.sleep(for: .milliseconds(200))
+        await server.stop()
         pane.load()
         #expect(await eventually { pane.problem != nil })
         server = try await PageServer(port: port)
@@ -125,6 +130,6 @@ struct WebPaneTests {
         #expect(await eventually { pane.problem == nil && pane.webView.title == "home" })
         pane.webView.load(URLRequest(url: server.address.url.appending(path: "down")))
         #expect(await eventually { pane.problem?.contains("502") == true })
-        server.stop()
+        await server.stop()
     }
 }

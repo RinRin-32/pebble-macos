@@ -1,30 +1,13 @@
+import PebbleControl
 import PebbleProtocol
 
 /// The one place that picks the `DeviceControl`.
 enum Control {
-    /// Whether this build can use other apps. Without it pebble is told the Mac
-    /// has no capabilities, and Settings says so.
-    static var isBuiltIn: Bool {
-        #if DEBUG
-            DemoControl.isWanted
-        #else
-            false
-        #endif
-    }
-
     static func make(_ ask: @escaping AskAccess) -> any DeviceControl {
         #if DEBUG
             if DemoControl.isWanted { return DemoControl(ask: ask) }
         #endif
-        return NoControl()
-    }
-}
-
-/// Until `PebbleControl` is merged.
-private struct NoControl: DeviceControl {
-    func update(_ settings: ControlSettings) {}
-    func handle(_ request: DeviceRequest) async -> Result<JSONValue, DeviceError> {
-        .failure(DeviceError(.unsupported, "This version of the app cannot use other apps yet."))
+        return Controller(desktop: MacDesktop(), ask: ask)
     }
 }
 

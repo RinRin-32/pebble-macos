@@ -52,7 +52,7 @@ func request(
 }
 
 @MainActor func eventually(_ condition: @MainActor () -> Bool) async -> Bool {
-    for _ in 0..<500 {
+    for _ in 0..<2000 {
         if condition() { return true }
         try? await Task.sleep(for: .milliseconds(10))
     }
@@ -66,14 +66,17 @@ final class FakePebble: Sendable {
         var headers: [[String: String]] = []
         var connection: NWConnection?
         var connections = 0
+        var pings = 0
     }
     let state = OSAllocatedUnfairLock(initialState: State())
     private let listener: NWListener
     private let queue = DispatchQueue(label: "fake-pebble")
-    let welcome: String?
+    private let welcome: String
+    private let answersPings: Bool
 
-    init(welcome: String? = #"{"type":"welcome","protocol":1}"#) async throws {
+    init(welcome: String = #"{"type":"welcome","protocol":1}"#, answersPings: Bool = true) async throws {
         self.welcome = welcome
+        self.answersPings = answersPings
         let options = NWProtocolWebSocket.Options()
         let parameters = NWParameters.tcp
         parameters.requiredInterfaceType = .loopback
@@ -98,6 +101,7 @@ final class FakePebble: Sendable {
     var address: PebbleAddress { PebbleAddress("http://localhost:\(listener.port!.rawValue)")! }
     var received: [JSONValue] { state.withLock { $0.received } }
     var connections: Int { state.withLock { $0.connections } }
+    var pings: Int { state.withLock { $0.pings } }
     func received(_ type: String) -> [JSONValue] { received.filter { $0["type"]?.string == type } }
 
     private func accept(_ connection: NWConnection) {
@@ -110,21 +114,34 @@ final class FakePebble: Sendable {
     }
 
     private func read(_ connection: NWConnection) {
-        connection.receiveMessage { [weak self] data, _, _, error in
-            guard let self, error == nil, let data, !data.isEmpty,
-                let frame = try? JSONDecoder().decode(JSONValue.self, from: data)
-            else { return }
-            state.withLock { $0.received.append(frame) }
-            if frame["type"]?.string == "hello", let welcome { send(welcome) }
+        connection.receiveMessage { [weak self] data, context, _, error in
+            guard let self, error == nil, let context else { return }
+            let kind = context.protocolMetadata(definition: NWProtocolWebSocket.definition)
+            if (kind as? NWProtocolWebSocket.Metadata)?.opcode == .ping {
+                state.withLock { $0.pings += 1 }
+                if answersPings { send(data ?? Data(), .init(opcode: .pong)) }
+            } else if let data, let frame = try? JSONDecoder().decode(JSONValue.self, from: data) {
+                state.withLock { $0.received.append(frame) }
+                if frame["type"]?.string == "hello" { send(welcome) }
+            } else {
+                return
+            }
             read(connection)
         }
     }
 
-    func send(_ text: String) {
-        let context = NWConnection.ContentContext(
-            identifier: "text", metadata: [NWProtocolWebSocket.Metadata(opcode: .text)])
+    func send(_ text: String) { send(Data(text.utf8), .init(opcode: .text)) }
+
+    func close(_ code: CloseCode) {
+        let metadata = NWProtocolWebSocket.Metadata(opcode: .close)
+        metadata.closeCode = .privateCode(UInt16(code.rawValue))
+        send(Data(), metadata)
+    }
+
+    private func send(_ data: Data, _ metadata: NWProtocolWebSocket.Metadata) {
+        let context = NWConnection.ContentContext(identifier: "frame", metadata: [metadata])
         state.withLock { $0.connection }?
-            .send(content: Data(text.utf8), contentContext: context, completion: .idempotent)
+            .send(content: data, contentContext: context, completion: .idempotent)
     }
 
     func drop() { state.withLock { $0.connection }?.forceCancel() }

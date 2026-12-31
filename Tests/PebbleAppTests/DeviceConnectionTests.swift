@@ -30,7 +30,7 @@ struct DeviceConnectionTests {
         #expect(await eventually { connection.state == .connected })
         let headers = pebble.state.withLock { $0.headers.first ?? [:] }
         #expect(headers["cookie"] == "turnstone_auth_console=secret")
-        #expect(headers["origin"] == pebble.address.originText)
+        #expect(headers["origin"] == nil)
         #expect(pebble.received.first?["type"] == .string("hello"))
 
         pebble.send(#"{"type":"request","id":"r","session":{"id":"c","title":"T"},"action":"list_apps"}"#)
@@ -80,10 +80,10 @@ struct DeviceConnectionTests {
         let pebble = try await FakePebble(welcome: #"{"type":"welcome","protocol":2}"#)
         let (_, connection) = make()
         connection.update(address: pebble.address, cookie: "secret")
-        #expect(await eventually { connection.state == .incompatible })
+        #expect(await eventually { connection.state.waitsForPerson })
     }
 
-    @Test(arguments: [("401 Unauthorized", "Pebble did not accept the login."),
+    @Test(arguments: [("403 Forbidden", "Pebble did not accept the login."),
         ("404 Not Found", "This pebble does not support devices yet.")])
     func saysWhyPebbleRefused(_ status: String, _ reason: String) async throws {
         let server = try await FixedAnswer(status)
@@ -106,11 +106,55 @@ struct DeviceConnectionTests {
 
     @Test func pingsKeepAGoodConnection() async throws {
         let pebble = try await FakePebble()
-        let (_, connection) = make(pingEvery: .milliseconds(50))
+        let (_, connection) = make(pingEvery: .milliseconds(200))
+        connection.update(address: pebble.address, cookie: "secret")
+        #expect(await eventually { pebble.pings >= 4 })
+        #expect(connection.state == .connected && pebble.connections == 1)
+        connection.update(address: nil, cookie: nil)
+    }
+
+    @Test func aSilentConnectionIsReplaced() async throws {
+        let pebble = try await FakePebble(answersPings: false)
+        let (_, connection) = make(pingEvery: .milliseconds(200))
+        connection.update(address: pebble.address, cookie: "secret")
+        #expect(await eventually { pebble.connections >= 2 })
+        connection.update(address: nil, cookie: nil)
+    }
+
+    @Test(arguments: [CloseCode.replaced, .disconnected, .tooManyDevices])
+    func staysClosedUntilThePersonConnects(_ code: CloseCode) async throws {
+        let pebble = try await FakePebble()
+        let (_, connection) = make()
         connection.update(address: pebble.address, cookie: "secret")
         #expect(await eventually { connection.state == .connected })
-        try await Task.sleep(for: .milliseconds(400))
-        #expect(connection.state == .connected && pebble.connections == 1)
+        pebble.close(code)
+        #expect(await eventually { connection.state.waitsForPerson })
+        connection.wake()
+        #expect(connection.state.waitsForPerson)
+        connection.reconnect()
+        #expect(await eventually { connection.state == .connected && pebble.connections == 2 })
+        connection.update(address: nil, cookie: nil)
+    }
+
+    @Test func readsTheLoginAgainWhenItEnded() async throws {
+        let pebble = try await FakePebble()
+        let (_, connection) = make()
+        connection.loginEnded = { connection.update(address: pebble.address, cookie: "fresh") }
+        connection.update(address: pebble.address, cookie: "secret")
+        #expect(await eventually { connection.state == .connected })
+        pebble.close(.loginEnded)
+        #expect(await eventually { pebble.connections == 2 && connection.state == .connected })
+        #expect(pebble.state.withLock { $0.headers.last?["cookie"] } == "turnstone_auth_console=fresh")
+        connection.update(address: nil, cookie: nil)
+    }
+
+    @Test func aTooLargeAnswerIsNotSent() async throws {
+        let pebble = try await FakePebble()
+        let (computer, connection) = make()
+        connection.update(address: pebble.address, cookie: "secret")
+        #expect(await eventually { connection.state == .connected })
+        computer.send(.result(id: "r", .success(.string(String(repeating: "x", count: maxFrameBytes)))))
+        #expect(await eventually { pebble.received("result").first?["error"]?["code"] == .string("failed") })
         connection.update(address: nil, cookie: nil)
     }
 }

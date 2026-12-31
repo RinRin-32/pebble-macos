@@ -1,6 +1,20 @@
 import AppKit
 import PebbleProtocol
 
+/// What the menu bar shows (docs/SAFETY.md, rules 4 and 5).
+struct MenuBarLook: Equatable {
+    let symbol: String
+    let label: String
+    /// One click on it stops.
+    let hasStopButton: Bool
+
+    init(isActive: Bool) {
+        symbol = isActive ? "cursorarrow.rays" : "oval.fill"
+        label = isActive ? "pebble is using this Mac" : "pebble"
+        hasStopButton = isActive
+    }
+}
+
 /// The menu bar item, and a second one that is only there while a chat uses
 /// the Mac: one click on it stops.
 @MainActor
@@ -30,15 +44,13 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 
     private func updateIcons() {
-        let active = !computer.active.isEmpty
-        let label = active ? "pebble is using this Mac" : "pebble"
-        item.button?.image = NSImage(
-            systemSymbolName: active ? "cursorarrow.rays" : "oval.fill", accessibilityDescription: label)
-        item.button?.toolTip = label
-        if !active, let stopItem {
+        let look = MenuBarLook(isActive: !computer.active.isEmpty)
+        item.button?.image = NSImage(systemSymbolName: look.symbol, accessibilityDescription: look.label)
+        item.button?.toolTip = look.label
+        if !look.hasStopButton, let stopItem {
             NSStatusBar.system.removeStatusItem(stopItem)
             self.stopItem = nil
-        } else if active, stopItem == nil {
+        } else if look.hasStopButton, stopItem == nil {
             let stopItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
             stopItem.button?.attributedTitle = NSAttributedString(
                 string: "Stop", attributes: [.foregroundColor: NSColor.systemRed, .font: NSFont.menuBarFont(ofSize: 0)])

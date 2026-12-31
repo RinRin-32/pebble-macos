@@ -42,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openPebble: { [weak self] in self?.openPebble() },
             openSettings: { [weak self] in self?.openSettings() })
 
+        connection.loginEnded = { [weak self] in self?.readLogin() }
         WKWebsiteDataStore.default().httpCookieStore.add(self)
         keepUpdated { [weak self] in
             guard let self else { return }
@@ -61,7 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var status: DeviceStatus {
-        let ready = Control.isBuiltIn && preferences.computerUse && permissions.screen && permissions.accessibility
+        let ready = preferences.computerUse && permissions.screen && permissions.accessibility
         return DeviceStatus(
             enabled: preferences.computerUse, capabilities: ready ? ["computer"] : [],
             permissions: ["screen": permissions.screen, "accessibility": permissions.accessibility])
@@ -102,7 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    @objc private func didWake() { connection.reconnect() }
+    @objc private func didWake() { connection.wake() }
 
     // MARK: Menus
 
