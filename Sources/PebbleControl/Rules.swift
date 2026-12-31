@@ -22,6 +22,8 @@ struct Rules {
     /// Per chat the apps allowed once, and who had signed them then.
     private var once: [String: [String: String?]] = [:]
     private var refused: [String: [String: ContinuousClock.Instant]] = [:]
+    /// When a chat may ask for a touch in an app again.
+    private var paused: [String: [String: ContinuousClock.Instant]] = [:]
     private var endings: [String: Int] = [:]
     private var switchedOff = 0
 
@@ -101,6 +103,16 @@ struct Rules {
         guard access(app, chat: chat, signer: signer) == .ask else { return false }
         guard let until = refused[chat]?[app.lowercased()] else { return true }
         return now >= until
+    }
+
+    /// Whether the person may be asked for a touch now. After a "no", or no
+    /// answer, not for a while: nobody should be worn down into a "yes".
+    func mayAskForTouch(chat: String, app: String, now: ContinuousClock.Instant = .now) -> Bool {
+        paused[chat]?[app.lowercased()].map { now >= $0 } ?? true
+    }
+
+    mutating func touchRefused(chat: String, app: String, now: ContinuousClock.Instant = .now) {
+        paused[chat, default: [:]][app.lowercased()] = now + Self.quiet
     }
 
     /// `always` needs nothing here: it arrives through `update`.

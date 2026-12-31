@@ -18,6 +18,27 @@ public enum Act: Equatable, Sendable {
     case scroll(ref: String?, Direction, amount: Int)
 }
 
+/// What pebble thinks of an action. The stricter side wins.
+struct Opinion: Equatable {
+    var level = Level.routine
+    var reason: String?
+
+    init(level: Level = .routine, reason: String? = nil) {
+        self.level = level
+        self.reason = reason
+    }
+
+    /// From the params of an action. Without a level it says nothing.
+    init(_ params: JSONValue) throws {
+        reason = params["reason"]?.string
+        guard let given = params["level"], given != .null else { return }
+        guard let level = given.string.flatMap(Level.init(rawValue:)) else {
+            throw DeviceError(.failed, "level is routine or sensitive.")
+        }
+        self.level = level
+    }
+}
+
 indirect enum Command: Equatable {
     case listApps
     case open(app: String, screenshot: Bool)
