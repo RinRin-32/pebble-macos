@@ -34,6 +34,11 @@ extension PebbleError {
         }
     }
 
+    init(network error: any Error) {
+        let code = (error as? URLError)?.code
+        self = error is CancellationError || code == .cancelled ? .cancelled : .unreachable(code ?? .unknown)
+    }
+
     private static let beforeSending: Set<URLError.Code> = [
         .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .callIsActive, .cannotFindHost,
         .dnsLookupFailed, .cannotConnectToHost, .secureConnectionFailed, .serverCertificateUntrusted,
@@ -56,8 +61,9 @@ public struct SignInOptions: Equatable, Sendable {
 public actor PebbleClient {
     public nonisolated let address: PebbleAddress
     private let store: any LoginStore
-    private let transport: any Transport
-    private let now: @Sendable () -> Date
+    let transport: any Transport
+    let now: @Sendable () -> Date
+    let sleep: @Sendable (Duration) async throws -> Void
     private var known: Login? {
         didSet { if known?.userID != oldValue?.userID { person += 1 } }
     }
@@ -66,20 +72,23 @@ public actor PebbleClient {
     private var stored: Login?
     /// Goes up when somebody else, or nobody, is logged in. What was asked before
     /// belongs to the one before.
-    private var person = 0
+    private(set) var person = 0
     /// Goes up with each signing in and out. Only the last one counts.
     private var attempt = 0
     private var renewal: Task<Void, Never>?
+    private var lastRenewal = Date.distantPast
 
     /// Starts with the login kept for this address.
     public init(
         address: PebbleAddress, store: any LoginStore, transport: any Transport = WebTransport(),
-        now: @escaping @Sendable () -> Date = { .now }
+        now: @escaping @Sendable () -> Date = { .now },
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.address = address
         self.store = store
         self.transport = transport
         self.now = now
+        self.sleep = sleep
     }
 
     /// Nil if nobody is logged in, and also while `isLocked`.
@@ -157,7 +166,7 @@ public actor PebbleClient {
     ) async throws(PebbleError) -> Data {
         var request = try request(method, path, query: query)
         if let json { request.setJSON(json) }
-        guard login != nil else { throw isLocked ? .loginLocked : .signedOut }
+        _ = try currentLogin()
         let mine = person
         await renewIfOld()
         // Once more if the login was renewed meanwhile. Never as somebody else.
@@ -184,20 +193,43 @@ public actor PebbleClient {
         try read(try await data(path, method: method, query: query, json: json))
     }
 
+    /// For the device connection, a WebSocket: the request that opens it, with
+    /// the login in it. For this address only, so do not keep it.
+    public func deviceRequest() async throws(PebbleError) -> URLRequest {
+        _ = try currentLogin()
+        let mine = person
+        await renewIfOld()
+        guard person == mine else { throw .signedOut }
+        var request = URLRequest(url: address.deviceSocket)
+        request.httpShouldHandleCookies = false
+        request.setLogin(try currentLogin())
+        return request
+    }
+
     // MARK: The login
+
+    func currentLogin() throws(PebbleError) -> Login {
+        guard let login else { throw isLocked ? .loginLocked : .signedOut }
+        return login
+    }
 
     /// A login lasts a day from its last renewal. So it is renewed after an hour
     /// of use, not shortly before it ends.
-    private func renewIfOld() async {
-        // Also when the clock was set back.
-        guard let old = login, abs(now().timeIntervalSince(old.received)) > 3600 else { return }
-        if renewal == nil {
-            renewal = Task {
-                await renew(old)
-                renewal = nil
-            }
-        }
+    func renewIfOld() async {
+        startRenewal()
         await renewal?.value
+    }
+
+    func startRenewal() {
+        // `abs`: also when the clock was set back.
+        guard renewal == nil, let old = login, abs(now().timeIntervalSince(old.received)) > 3600 else { return }
+        // One that failed is tried again after a minute, not with every line of a stream.
+        guard abs(now().timeIntervalSince(lastRenewal)) > 60 else { return }
+        lastRenewal = now()
+        renewal = Task {
+            await renew(old)
+            renewal = nil
+        }
     }
 
     private func renew(_ old: Login) async {
@@ -243,7 +275,7 @@ public actor PebbleClient {
     }
 
     /// Pebble does not take this login any more.
-    private func refused(_ used: Login) {
+    func refused(_ used: Login) {
         guard known == used else { return }
         do {
             let there = try store.login(for: address)
@@ -277,7 +309,7 @@ public actor PebbleClient {
 
     // MARK: Sending
 
-    private func request(
+    func request(
         _ method: String, _ path: [String], query: [String: String] = [:]
     ) throws(PebbleError) -> URLRequest {
         guard let url = address.url(path, query: query) else {
@@ -291,12 +323,11 @@ public actor PebbleClient {
 
     private func send(_ request: URLRequest) async throws(PebbleError) -> (Data, HTTPURLResponse) {
         do { return try await transport.send(request) } catch {
-            let code = (error as? URLError)?.code
-            throw error is CancellationError || code == .cancelled ? .cancelled : .unreachable(code ?? .unknown)
+            throw PebbleError(network: error)
         }
     }
 
-    private func checked(_ data: Data, _ response: HTTPURLResponse) throws(PebbleError) -> Data {
+    func checked(_ data: Data, _ response: HTTPURLResponse) throws(PebbleError) -> Data {
         switch response.statusCode {
         case 200..<300: return data
         case 300..<400: throw .notPebble
@@ -331,7 +362,7 @@ extension JSONEncoder {
 }
 
 extension URLRequest {
-    fileprivate mutating func setLogin(_ login: Login) {
+    mutating func setLogin(_ login: Login) {
         setValue("Bearer \(login.token)", forHTTPHeaderField: "Authorization")
     }
 

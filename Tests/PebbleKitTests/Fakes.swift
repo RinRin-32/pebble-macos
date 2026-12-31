@@ -80,6 +80,54 @@ actor FakeWeb: Transport {
             url: request.url!, statusCode: status, httpVersion: nil, headerFields: headers)!
         return (Data(body.utf8), response)
     }
+
+    func open(_ request: URLRequest) async throws -> (AsyncThrowingStream<Data, any Error>, HTTPURLResponse) {
+        throw URLError(.unsupportedURL)
+    }
+}
+
+/// Streams from a script: one entry per connection, then nothing more comes.
+actor FakeStreams: Transport {
+    enum Line: Sendable {
+        case text(String)
+        case fail(URLError.Code)
+        case wait(@Sendable () async -> Void)
+    }
+    struct Connection: Sendable {
+        var status = 200
+        var type = "text/event-stream; charset=utf-8"
+        var lines: [Line] = []
+    }
+    private var script: [Connection]
+    private(set) var asked: [URLRequest] = []
+    private let answer: String
+    init(_ script: [Connection], answer: String = "{}") { (self.script, self.answer) = (script, answer) }
+
+    var resumed: [String?] { asked.map { $0.value(forHTTPHeaderField: "Last-Event-ID") } }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        (Data(answer.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+    }
+
+    func open(_ request: URLRequest) async throws -> (AsyncThrowingStream<Data, any Error>, HTTPURLResponse) {
+        asked.append(request)
+        let now = script.isEmpty ? Connection(status: 418) : script.removeFirst()
+        let response = HTTPURLResponse(
+            url: request.url!, statusCode: now.status, httpVersion: nil, headerFields: ["Content-Type": now.type])!
+        let pieces = AsyncThrowingStream<Data, any Error> { pieces in
+            Task {
+                for line in now.lines {
+                    switch line {
+                    case .text(let text): pieces.yield(Data(text.utf8))
+                    case .fail(let code): return pieces.finish(throwing: URLError(code))
+                    case .wait(let until): await until()
+                    }
+                }
+                pieces.finish()
+            }
+        }
+        return (pieces, response)
+    }
 }
 
 /// Holds an answer back until the test lets it go.
@@ -98,16 +146,26 @@ final class Gate: Sendable {
 final class LocalServer: Sendable {
     private let listener: NWListener
     let requests = OSAllocatedUnfairLock(initialState: [String]())
+    private let closed = AsyncStream.makeStream(of: Void.self)
 
-    init(_ answer: String) async throws {
+    /// `stays`: the connection is left open after the answer, until the other side closes it.
+    init(_ answer: String, stays: Bool = false) async throws {
         let parameters = NWParameters.tcp
         parameters.requiredInterfaceType = .loopback
         listener = try NWListener(using: parameters)
         let queue = DispatchQueue(label: "server")
-        listener.newConnectionHandler = { [requests] connection in
+        listener.newConnectionHandler = { [requests, closed] connection in
             connection.start(queue: queue)
             connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in
                 requests.withLock { $0.append(String(decoding: data ?? Data(), as: UTF8.self)) }
+                if stays {
+                    connection.send(content: Data(answer.utf8), completion: .idempotent)
+                    // Nothing more is asked, so this returns when the connection is closed.
+                    return connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, _, _ in
+                        closed.continuation.finish()
+                        connection.cancel()
+                    }
+                }
                 connection.send(
                     content: Data(answer.utf8), isComplete: true,
                     completion: .contentProcessed { _ in connection.cancel() })
@@ -120,4 +178,6 @@ final class LocalServer: Sendable {
     }
     var address: PebbleAddress { PebbleAddress("http://localhost:\(listener.port!.rawValue)")! }
     func stop() { listener.cancel() }
+    /// Until the other side has closed a connection that stays.
+    func isClosed() async { for await _ in closed.stream {} }
 }
