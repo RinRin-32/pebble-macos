@@ -80,11 +80,17 @@ public struct ControlSettings: Sendable, Equatable {
     public var pebbleOrigin: String?
     /// Confirmed with Touch ID, and gone when the chat ends or is stopped.
     public var onItsOwn: Set<OnItsOwn>
+    /// Bundle ids set to "Allowed, on its own" in Settings, for every chat.
+    /// Also in `allowed`. Empty from Stop until computer use is switched on again.
+    public var onItsOwnApps: Set<String>
+    /// Who signed each app in `allowed`, from `AppSigner`. An app whose signer
+    /// is another one now, or not in here, is asked about like a new one.
+    public var signers: [String: String]
 
     public init(
         enabled: Bool = false, allowed: Set<String> = [], blocked: Set<String> = [],
         stoppedChats: Set<String> = [], pebbleOrigin: String? = nil,
-        onItsOwn: Set<OnItsOwn> = []
+        onItsOwn: Set<OnItsOwn> = [], onItsOwnApps: Set<String> = [], signers: [String: String] = [:]
     ) {
         self.enabled = enabled
         self.allowed = allowed
@@ -92,6 +98,8 @@ public struct ControlSettings: Sendable, Equatable {
         self.stoppedChats = stoppedChats
         self.pebbleOrigin = pebbleOrigin
         self.onItsOwn = onItsOwn
+        self.onItsOwnApps = onItsOwnApps
+        self.signers = signers
     }
 }
 
