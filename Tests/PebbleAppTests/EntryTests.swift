@@ -13,6 +13,9 @@ actor FakeStore: EntryStore {
     var events: [Event]
     var items: [Reminder]
     var writes = 0
+    var looks = 0
+    /// Thrown by every change after its checks.
+    var problem: (any Error)?
     var alert: AlertChange?
 
     init(events: [Event] = [], items: [Reminder] = []) { (self.events, self.items) = (events, items) }
@@ -32,32 +35,43 @@ actor FakeStore: EntryStore {
     }
 
     // Returns everything on purpose: the service has to filter again.
-    func events(from: When, to: When, calendars: Set<String>) -> [Event] { events }
-    func create(_ event: Event, alertMinutes: Int?) -> Event {
+    func events(from: When, to: When, calendars: Set<String>) -> [Event] {
+        looks += 1
+        return events
+    }
+    func fail(with problem: any Error) { self.problem = problem }
+    private func write() throws {
+        if let problem { throw problem }
         writes += 1
+    }
+    func create(_ event: Event, alertMinutes: Int?) throws -> Event {
+        try write()
         return event
     }
     func updateEvent(_ id: String, alert: AlertChange, _ check: @Sendable (Event) throws -> Event) throws -> Event {
         guard let event = events.first(where: { $0.id == id }) else { throw DeviceError.gone }
         let new = try check(event)
-        writes += 1
+        try write()
         self.alert = alert
         return new
     }
     func deleteEvent(_ id: String, _ check: @Sendable (Event) throws -> Void) throws {
         guard let event = events.first(where: { $0.id == id }) else { throw DeviceError.gone }
         try check(event)
-        writes += 1
+        try write()
     }
-    func reminders(lists: Set<String>, done: Bool) -> [Reminder] { items.filter { $0.done == done } }
-    func create(_ reminder: Reminder) -> Reminder {
-        writes += 1
+    func reminders(lists: Set<String>, done: Bool) -> [Reminder] {
+        looks += 1
+        return items.filter { $0.done == done }
+    }
+    func create(_ reminder: Reminder) throws -> Reminder {
+        try write()
         return reminder
     }
     func updateReminder(_ id: String, _ check: @Sendable (Reminder) throws -> Reminder) throws -> Reminder {
         guard let item = items.first(where: { $0.id == id }) else { throw DeviceError.gone }
         let new = try check(item)
-        writes += 1
+        try write()
         return new
     }
 }
@@ -150,7 +164,7 @@ actor FakeStore: EntryStore {
     private func run(
         _ action: Action, _ params: JSONValue = [:], store: FakeStore, access: Access = all
     ) async -> Result<JSONValue, DeviceError> {
-        let service = EntryService(store: store) { access }
+        let service = EntryService(store: store, isLocked: { false }, access: { access })
         return await service.handle(
             DeviceRequest(
                 id: "1", session: ChatSession(id: "c", title: ""), action: action, params: params,
@@ -265,6 +279,94 @@ actor FakeStore: EntryStore {
         #expect(found["more"] == .bool(true))
     }
 
+    /// Anyone can send an invitation with a long text.
+    @Test func aLongTextHidesNothing() async throws {
+        let long = String(repeating: "ก", count: 3_000_000)
+        func found(_ events: [Event]) async throws -> [JSONValue] {
+            let params: JSONValue = ["start": "2027-03-01", "end": "2027-03-02"]
+            let data = try await run(.calendarEvents, params, store: FakeStore(events: events)).get()
+            guard case .array(let found)? = data["events"] else { throw DeviceError.gone }
+            #expect(data["more"] == .bool(false))
+            #expect(try AppFrame.result(id: "1", .success(data)).encoded().utf8.count < 1_000_000)
+            return found
+        }
+        var invitation = event("long", title: long)
+        (invitation.location, invitation.notes) = (long, long)
+        let one = try await found([event("a"), invitation, event("b")])
+        #expect(one.map { $0["id"] } == ["a", "long", "b"] && one[2] == event("b").json)
+        let notes = try #require(one[1]["notes"]?.string)
+        #expect(notes.hasSuffix("ก… (shortened)") && (9_990...10_030).contains(notes.utf8.count))
+        // One character can have any number of accents.
+        invitation.title = "e" + String(repeating: "\u{301}", count: 1_000_000)
+        #expect(try await found([invitation])[0]["title"]?.string?.utf8.count ?? 0 > 9_000)
+
+        let many = try await found(
+            (0..<200).map { i in
+                var event = invitation
+                event.id = "\(i)"
+                return event
+            })
+        #expect(many.count == 200)
+    }
+
+    /// Too large an answer would be reported as "not done".
+    @Test func aSavedChangeIsAnsweredHoweverLong() async throws {
+        var full = event()
+        full.notes = String(repeating: "x", count: maxFrameBytes)
+        let data = try await run(.calendarUpdate, change(), store: FakeStore(events: [full])).get()
+        #expect(data["event"]?["title"] == "Doctor")
+        #expect(try AppFrame.result(id: "1", .success(data)).encoded().utf8.count < 100_000)
+    }
+
+    @Test func whatMayBeSavedIsNeverNotDone() async {
+        let store = FakeStore(events: [event()], items: [Reminder(id: "r", listID: "home", title: "Milk")])
+        let calendar: JSONValue = [
+            "calendar_id": "home", "title": "x", "start": "2027-03-01", "end": "2027-03-01",
+        ]
+        let changes: [(Action, JSONValue)] = [
+            (.calendarCreate, calendar), (.calendarUpdate, change()), (.calendarDelete, delete()),
+            (.reminderCreate, ["list_id": "home", "title": "x"]),
+            (.reminderComplete, ["id": "r", "expect": ["title": "Milk"], "done": .bool(true)]),
+        ]
+        #expect(Set(changes.map(\.0)) == Set(Action.allCases.filter { $0.entryKind != nil && $0.acts }))
+        let problems: [(any Error, ErrorCode)] = [
+            (CocoaError(.fileWriteUnknown), .timeout), (CancellationError(), .failed),
+            (DeviceError(.failed, "Refused"), .failed),
+        ]
+        for (problem, expected) in problems {
+            await store.fail(with: problem)
+            for (action, params) in changes {
+                #expect(code(await run(action, params, store: store)) == expected, "\(action) \(problem)")
+            }
+        }
+    }
+
+    /// Without calendars EventKit would look in all of them.
+    @Test func nothingPickedIsNotAll() async throws {
+        let store = FakeStore(events: [event()], items: [Reminder(listID: "home", title: "Milk")])
+        var none = Self.all
+        (none.calendarIDs, none.listIDs) = ([], [])
+        let range: JSONValue = ["start": "2027-03-01", "end": "2027-03-02"]
+        #expect(code(await run(.calendarEvents, range, store: store, access: none)) == nil)
+        #expect(code(await run(.reminderItems, store: store, access: none)) == nil)
+        #expect(await store.looks == 0)
+    }
+
+    @Test func allDayAloneIsNotIgnored() async throws {
+        let store = FakeStore(events: [event()])
+        func update(_ fields: [String: JSONValue]) async -> ErrorCode? {
+            let expect: JSONValue = ["title": "Dentist", "start": .string(Self.start)]
+            return code(
+                await run(.calendarUpdate, .object(fields.merging(["id": "e", "expect": expect]) { $1 }), store: store))
+        }
+        #expect(await update(["all_day": .bool(true)]) == .failed)
+        #expect(await update(["all_day": .bool(true), "title": "x"]) == .failed)
+        #expect(await update(["all_day": .bool(false), "start": "2027-03-01", "end": "2027-03-01"]) == .failed)
+        #expect(await store.writes == 0)
+        #expect(await update(["all_day": .bool(false), "title": "x"]) == nil)
+        #expect(await update(["all_day": .bool(true), "start": "2027-03-01", "end": "2027-03-01"]) == nil)
+    }
+
     @Test func changesOnlyWhatWasApproved() async throws {
         let store = FakeStore(events: [event()])
         #expect(code(await run(.calendarUpdate, change(title: "Dentist "), store: store)) == .stale)
@@ -313,6 +415,29 @@ actor FakeStore: EntryStore {
         #expect(code(await complete("b", "Gift")) == .stale)
         #expect(await store.writes == 0)
         #expect(try await complete("a", "Milk").get()["item"]?["done"] == .bool(true))
+    }
+
+    /// A repeating reminder keeps its title and its id from day to day.
+    @Test func theDayOfAReminderIsCompared() async {
+        let store = FakeStore(items: [
+            Reminder(id: "day", listID: "home", title: "Pills", due: When("2027-03-02")),
+            Reminder(id: "time", listID: "home", title: "Pills", due: When("2027-03-02T10:00:00Z")),
+            Reminder(id: "none", listID: "home", title: "Pills"),
+        ])
+        func complete(_ id: String, _ due: JSONValue) async -> ErrorCode? {
+            code(
+                await run(
+                    .reminderComplete,
+                    ["id": .string(id), "expect": ["title": "Pills", "due": due], "done": .bool(true)], store: store))
+        }
+        for (id, due) in [("day", "2027-03-01"), ("day", ""), ("time", "2027-03-02"), ("none", "2027-03-02")] {
+            #expect(await complete(id, .string(due)) == .stale, "\(id) \(due)")
+        }
+        for wrong in [JSONValue.null, .int(1), "soon"] { #expect(await complete("day", wrong) == .failed) }
+        #expect(await store.writes == 0)
+        for (id, due) in [("day", "2027-03-02"), ("time", "2027-03-02T11:00:00+01:00"), ("none", "")] {
+            #expect(await complete(id, .string(due)) == nil, "\(id) \(due)")
+        }
     }
 
     @Test func wrongTypesAreErrors() async {
@@ -386,7 +511,28 @@ private final class FakeEventKit: EKEventStore {
             get { EKCalendar(for: .event, eventStore: EKEventStore()) }
             set {}
         }
+        /// False once it is deleted, which it is here for lack of a calendar.
+        override func refresh() -> Bool {
+            if kit.invitesOnRefresh { object_setClass(self, Meeting.self) }
+            return true
+        }
+        override func rollback() { kit.rollbacks += 1 }
+        private var kit: FakeEventKit { FakeEventKit.of(self) }
     }
+    /// The same for a reminder.
+    final class SavedReminder: EKReminder {
+        override var calendar: EKCalendar! {
+            get { EKCalendar(for: .reminder, eventStore: EKEventStore()) }
+            set {}
+        }
+        override func rollback() { FakeEventKit.of(self).rollbacks += 1 }
+    }
+    private static nonisolated(unsafe) var key = 0
+    private static func of(_ object: EKObject) -> FakeEventKit {
+        objc_getAssociatedObject(object, &key) as! FakeEventKit
+    }
+    private func own(_ object: EKObject) { objc_setAssociatedObject(object, &Self.key, self, .OBJC_ASSOCIATION_ASSIGN) }
+
     final class Meeting: Saved { override var hasAttendees: Bool { true } }
     lazy var home: EKCalendar = {
         let calendar = EKCalendar(for: .event, eventStore: self)
@@ -399,18 +545,55 @@ private final class FakeEventKit: EKEventStore {
         event.title = "Dentist"
         event.startDate = When(EntryServiceTests.start)!.date()
         event.endDate = event.startDate + 3600
+        own(event)
         return event
     }()
+    /// The same event a day earlier: all occurrences have one identifier.
+    lazy var dayBefore: EKEvent = {
+        let event = EKEvent(eventStore: self)
+        object_setClass(event, Saved.self)
+        event.title = "Day before"
+        event.startDate = self.event.startDate - 86_400
+        event.endDate = event.startDate + 3600
+        own(event)
+        return event
+    }()
+    lazy var reminder: EKReminder = {
+        let reminder = EKReminder(eventStore: self)
+        object_setClass(reminder, SavedReminder.self)
+        reminder.title = "Milk"
+        own(reminder)
+        return reminder
+    }()
     var spans: [EKSpan] = []
+    var reminderSaves = 0
+    var (resets, rollbacks) = (0, 0)
+    var invitesOnRefresh = false
+    var problem: (any Error)?
 
     override func calendars(for type: EKEntityType) -> [EKCalendar] { [home] }
     override func refreshSourcesIfNecessary() {}
     override func predicateForEvents(withStart: Date, end: Date, calendars: [EKCalendar]?) -> NSPredicate {
         NSPredicate(value: true)
     }
-    override func events(matching predicate: NSPredicate) -> [EKEvent] { [event] }
-    override func save(_ event: EKEvent, span: EKSpan) throws { spans.append(span) }
-    override func remove(_ event: EKEvent, span: EKSpan) throws { spans.append(span) }
+    override func events(matching predicate: NSPredicate) -> [EKEvent] { [dayBefore, event] }
+    override func save(_ event: EKEvent, span: EKSpan) throws {
+        if let problem { throw problem }
+        spans.append(span)
+    }
+    override func remove(_ event: EKEvent, span: EKSpan) throws { try save(event, span: span) }
+    override func calendarItem(withIdentifier identifier: String) -> EKCalendarItem? { reminder }
+    override func save(_ reminder: EKReminder, commit: Bool) throws {
+        if let problem { throw problem }
+        reminderSaves += 1
+    }
+    override func fetchReminders(
+        matching predicate: NSPredicate, completion: @escaping ([EKReminder]?) -> Void
+    ) -> Any {
+        completion([reminder])
+        return 0
+    }
+    override func reset() { resets += 1 }
 }
 
 @Suite struct EventKitStoreTests {
@@ -457,6 +640,8 @@ private final class FakeEventKit: EKEventStore {
             { _ = try await store.create(new, alertMinutes: nil) },
             { _ = try await store.updateEvent(id, alert: .keep) { $0 } },
             { try await store.deleteEvent(id) { _ in } },
+            { _ = try await store.create(Reminder(listID: calendarID, title: "New")) },
+            { _ = try await store.updateReminder("r") { $0 } },
         ]
         for work in work {
             let task = Task {
@@ -465,6 +650,62 @@ private final class FakeEventKit: EKEventStore {
             }
             await #expect(throws: CancellationError.self) { try await task.value }
         }
-        #expect(kit.spans.isEmpty)
+        #expect(kit.spans.isEmpty && kit.reminderSaves == 0)
+    }
+
+    @Test func theOccurrenceIsFoundByItsStart() async throws {
+        let store = EventKitStore(store: kit)
+        try await store.deleteEvent(id) { #expect($0.title == "Dentist") }
+        let before = EventID.make("e", start: kit.dayBefore.startDate)
+        try await store.deleteEvent(before) { #expect($0.title == "Day before") }
+        let never = EventID.make("e", start: kit.event.startDate + 3600)
+        await #expect(throws: DeviceError.gone) { try await store.deleteEvent(never) { _ in } }
+        #expect(kit.spans.count == 2)
+    }
+
+    @Test func anInvitationFromAMomentAgoCounts() async throws {
+        kit.invitesOnRefresh = true
+        try await EventKitStore(store: kit).deleteEvent(id) { #expect($0.hasOthers) }
+    }
+
+    @Test func anUnknownCalendarIsNotAll() async throws {
+        let store = EventKitStore(store: kit)
+        let day = When("2027-03-01")!
+        #expect(try await store.events(from: day, to: day, calendars: ["nope"]).isEmpty)
+        #expect(try await store.reminders(lists: ["nope"], done: false).isEmpty)
+        let home: Set = [kit.home.calendarIdentifier]
+        #expect(try await store.events(from: day, to: day, calendars: home).count == 2)
+        #expect(try await store.reminders(lists: home, done: false).count == 1)
+    }
+
+    /// Nothing of a change that failed may be saved with the next one.
+    @Test func aFailedChangeLeavesNothingBehind() async {
+        let (store, id) = (EventKitStore(store: kit), id)
+        let calendarID = kit.home.calendarIdentifier
+        let start = When(EntryServiceTests.start)!
+        let new = Event(calendarID: calendarID, title: "New", start: start, end: start)
+        let work: [@Sendable () async throws -> Void] = [
+            { _ = try await store.create(new, alertMinutes: nil) },
+            { try await store.deleteEvent(id) { _ in } },
+            { _ = try await store.create(Reminder(listID: calendarID, title: "New")) },
+            { _ = try await store.updateEvent(id, alert: .keep) { $0 } },
+            { _ = try await store.updateReminder("r") { $0 } },
+        ]
+        // Surely refused, and a problem that says nothing about it.
+        for (problem, isRefused) in [
+            (EKError(.calendarReadOnly) as any Error, true), (EKError(.internalFailure), false),
+        ] {
+            kit.problem = problem
+            (kit.resets, kit.rollbacks) = (0, 0)
+            for (i, work) in work.enumerated() {
+                do {
+                    try await work()
+                    Issue.record("not thrown")
+                } catch {
+                    #expect((error as? DeviceError)?.code == (isRefused ? .failed : nil))
+                }
+                #expect(kit.resets == min(i + 1, 3) && kit.rollbacks == max(i - 2, 0), "\(i)")
+            }
+        }
     }
 }

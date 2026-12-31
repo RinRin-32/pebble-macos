@@ -30,10 +30,10 @@ small servers on localhost.
 | 8 never pebble itself | `alwaysIsRememberedAndBlockedIsNeverAsked`, `pebblesPageIsBlocked`, `aPageThatAppearsBeforeTheClick`, `aWindowThatCannotBeSearchedIsNotUsed`, `pebbleBelowAnyElement`, `aPageThatAppearsWhileReading`, `developerToolsStayClosed`, `anotherAddressStartsClean` |
 | 9 https only | `accepts`, `refuses`, `neverFollowsARedirectWithTheCookie`, `cookieOfThisHostOnly` |
 | 4 Stop and the calendar | `worksWithComputerUseOffAndStopped`, `stopEndsReadingAtOnce`, `switchingComputerUseOffLeavesItAlone` |
-| 10 calendar and reminders off at first | `offAtFirstAndMacOSIsNotAsked`, `macOSAsksWhenOneIsSwitchedOn`, `everythingIsOffAtFirst`, `oneSwitchDoesNotOpenTheOther`, `onlyPickedCalendarsAreVisible`, `offersOnlyWhatIsOnAndAllowed`, `anotherAddressStartsClean` |
-| 11 only what was approved | `changesOnlyWhatWasApproved`, `notesAndLocationAreCompared`, `readingOnlyRefusesEveryChange`, `unknownParamsAreRefused`, `reminders` |
-| 12 other people, repeating events | `refusesWhatIsNotOurs`, `otherPeopleAreSeen`, `onlyTheOneOccurrence` |
-| 13 what may be saved | `stopWaitsForWhatMayBeSaved`, `theChatIsCalledStoppedAfterTheAnswer`, `lessAccessWaitsForWhatMayBeSaved`, `nothingIsSavedAfterACancel` |
+| 10 calendar and reminders off at first | `offAtFirstAndMacOSIsNotAsked`, `macOSAsksWhenOneIsSwitchedOn`, `everythingIsOffAtFirst`, `oneSwitchDoesNotOpenTheOther`, `onlyPickedCalendarsAreVisible`, `nothingPickedIsNotAll`, `anUnknownCalendarIsNotAll`, `theAppConnectsTheRules`, `offersOnlyWhatIsOnAndAllowed`, `anotherAddressStartsClean` |
+| 11 only what was approved | `changesOnlyWhatWasApproved`, `notesAndLocationAreCompared`, `readingOnlyRefusesEveryChange`, `unknownParamsAreRefused`, `allDayAloneIsNotIgnored`, `reminders`, `theDayOfAReminderIsCompared`, `aFailedChangeLeavesNothingBehind` |
+| 12 other people, repeating events | `refusesWhatIsNotOurs`, `otherPeopleAreSeen`, `anInvitationFromAMomentAgoCounts`, `onlyTheOneOccurrence`, `theOccurrenceIsFoundByItsStart` |
+| 13 what may be saved | `stopWaitsForWhatMayBeSaved`, `theChatIsCalledStoppedAfterTheAnswer`, `lessAccessWaitsForWhatMayBeSaved`, `whatMayBeSavedIsNeverNotDone`, `whatMayBeSavedStaysUnclear`, `aSavedChangeIsAnsweredHoweverLong`, `neverTwoChangesAtOnce`, `nothingIsSavedAfterACancel` |
 
 ## By hand
 

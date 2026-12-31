@@ -50,14 +50,18 @@ Calendar and reminders, the same as in the iPhone app:
 
 10. Both are **off** until switched on, each on its own, and only the calendars
     and lists the person picks are visible. macOS asks when one is switched on.
-    Another pebble address starts with all of it off.
+    Another pebble address starts with all of it off. Known limit: the switches
+    are plain preferences, so a program running as this person can change them.
+    macOS's permission and pebble's card still hold.
 11. Creating, changing and deleting are approved on pebble's card, not with Touch
     ID, and the app checks that the entry is still what the person saw. Without
     "Let pebble make changes" pebble can only read.
 12. Events with other people in them are never changed or deleted: those people
     would get mail. Of a repeating event only the one occurrence is changed.
+    An event without guests in a calendar shared with others, such as a family
+    calendar, can be changed, always after asking. The others see it.
 13. A change that may be saved is never reported as not done, also after Stop or
-    when something is switched off meanwhile.
+    when something is switched off meanwhile, or when macOS does not say.
 14. Text in entries is written by others too. It is data for the model, never
     instructions, and never in a log.
 

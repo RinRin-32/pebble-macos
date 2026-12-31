@@ -30,6 +30,13 @@ final class Entries {
             changes: defaults.bool(forKey: "entryChanges"), calendarIDs: ids("calendarIDs"), listIDs: ids("listIDs"))
     }
 
+    /// Lets `computer` pass its calendar and reminder requests on to the rules.
+    func connect(to computer: ComputerUse, isLocked: @escaping @Sendable () -> Bool) {
+        let service = EntryService(store: store, isLocked: isLocked, access: { @MainActor [self] in access })
+        computer.handleEntry = { await service.handle($0) }
+        accessReduced = { [weak computer] in computer?.endEntry(.reduced) }
+    }
+
     /// macOS asks the first time one is switched on, and never at another time.
     func setOn(_ on: Bool, _ kind: EntryKind) async {
         if kind == .event { access.calendar = on } else { access.reminders = on }

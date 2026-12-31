@@ -12,7 +12,9 @@ struct EntrySettings: View {
             ForEach(EntryKind.allCases, id: \.self) { card($0) }
             if entries.access.hasEntries {
                 SettingsCard(
-                    title: "Changes", note: "Events with other people in them are never changed or deleted."
+                    title: "Changes",
+                    note: "Events with other people in them are never changed or deleted. "
+                        + "In a calendar you share, the others see changes."
                 ) {
                     SwitchRow(
                         title: "Let pebble make changes", note: "It asks in the chat first. Off: it can only read.",

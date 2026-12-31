@@ -42,11 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         computer.showSaved = { [questions] in await questions.confirm($0) }
         computer.showAction = { [questions] action, chat in await questions.show(action, chat) }
         computer.start(Control.make)
-        let service = EntryService(
-            store: entries.store, isLocked: { RealMac().isLocked },
-            access: { @MainActor [entries] in entries.access })
-        computer.handleEntry = { await service.handle($0) }
-        entries.accessReduced = { [computer] in computer.endEntry(.reduced) }
+        entries.connect(to: computer, isLocked: { RealMac().isLocked })
         entryTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [entries] _ in
             MainActor.assumeIsolated {
                 // Nothing to look for while both are off.

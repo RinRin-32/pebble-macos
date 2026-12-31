@@ -40,7 +40,8 @@ own: Stop ends their requests that are there, later ones are answered as before.
 {"type":"cancel","id":"<request id>"}
 ```
 
-Requests of one device run one at a time, in order. A request the app has not
+Requests of one device run one at a time, in order; calendar and reminder
+requests of a Mac run beside those of `computer`, also one at a time. A request the app has not
 finished within `timeout_ms` is answered with `timeout`. A cancelled request
 is not answered. `observe` has a long `timeout_ms`, because the person may be
 asked first.
@@ -158,7 +159,7 @@ in the app are visible.
 | `reminder_lists` | | `lists`: `[{id, name, writable}]` |
 | `reminder_items` | `list_id?`, `done` (bool) | `items`: `[{id, list_id, title, due?, done, notes?}]`, `more` |
 | `reminder_create` | `list_id`, `title`, `due?`, `notes?` | `item` |
-| `reminder_complete` | `id`, `expect` (`title`), `done` | `item` |
+| `reminder_complete` | `id`, `expect` (`title`, `due?`), `done` | `item` |
 
 `expect` is what the person saw when approving; a mismatch is `stale`. Updating
 or deleting a repeating event touches that one occurrence only.
@@ -171,6 +172,12 @@ Details both sides rely on:
 - `expect.notes` and `expect.location` are the full text; an empty string means
   there was none. Missing means not compared, so pebble sends them whenever the
   person saw them or the change replaces them.
+- `expect.due` is `due` as it was sent; an empty string means there was none.
+  Missing means not compared. Pebble should always send it: a repeating reminder
+  keeps its id and title from one day to the next.
+- `all_day` alone changes nothing: it has to fit `start` and `end`, else `failed`.
+- A text that makes an answer too large is shortened and ends in "… (shortened)";
+  no entry is left out for it. As `expect` such a text is `stale`.
 - `alert_minutes` in an update: missing keeps the alerts, a number replaces them
   all with one, `null` removes them.
 - `others` is true for an event with other people in it. Changing or deleting it
@@ -179,9 +186,10 @@ Details both sides rely on:
   answered `failed`, never ignored: a dropped one would be reported as done.
 - The app sends `permissions` with `calendar`, `reminders` and `changes` (bool).
   With `changes` false, a change is answered `denied`.
-- Any error but `timeout` means that nothing was changed. When Stop or a switch
+- `timeout` means that the change may have been saved, also when macOS does not
+  say. Any other error means that nothing was changed. When Stop or a switch
   ends a change that is running, the answer waits until it is known: the entry if
-  it was saved, else `stopped` or `off`.
+  it was saved, `timeout` if that is unclear, else `stopped` or `off`.
 - Ids belong to the device that sent them. On another one they are `stale`.
 - The Mac answers `locked` while its screen is locked.
 
