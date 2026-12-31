@@ -89,7 +89,7 @@ and turns out sensitive is asked, not refused.
 
 | Action | Params | Data |
 |---|---|---|
-| `list_apps` | | `apps`: `[{bundle_id, name, running, access}]`, access `allowed`, `ask` or `blocked` |
+| `list_apps` | | `apps`: `[{bundle_id, name}]`: the installed apps that can be used at all. Blocked ones are left out; what the person chose for the others is not told |
 | `observe` | `app` (bundle id), `screenshot` (bool) | `capture_id`, `app`, `window` (title), `width`, `height`, `elements`: `[{ref, role, name, value?, x, y, w, h}]`, `more`, `screenshot?` (base64 JPEG), `note?` |
 | `check` | `action`, `params` (as for that action), `level` (`routine` or `sensitive`), `reason?` | `level`, `label`, `on_its_own`; nothing runs, see above |
 | `open` | `app` (bundle id), `screenshot` (bool) | a new observation |

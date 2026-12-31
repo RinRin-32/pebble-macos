@@ -9,6 +9,10 @@ public protocol MacSystem: Sendable {
     var isLocked: Bool { get }
     var permissions: Permissions { get }
     func apps() -> [InstalledApp]
+    /// Who signed the app that would be opened.
+    func signer(bundleID: String) -> String?
+    /// Who signed the app that runs.
+    func signer(of pid: pid_t) -> String?
     /// Starts the app behind the others. False if there is no such app.
     func open(bundleID: String) -> Bool
     func process(bundleID: String) -> MacProcess?

@@ -55,6 +55,8 @@ public actor WindowDesktop<System: MacSystem>: Desktop {
     public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
     private let system: System
+    /// The latest answer: a process does not change who signed it.
+    private var signed: (process: MacProcess, signer: String?)?
 
     init(system: System) { self.system = system }
 
@@ -64,6 +66,19 @@ public actor WindowDesktop<System: MacSystem>: Desktop {
         Browsers.contains(bundleID, handlers: system.webHandlers)
     }
     public func apps() -> [InstalledApp] { system.apps() }
+
+    public func signer(of app: String) -> String? {
+        system.process(bundleID: app).map(signer) ?? system.signer(bundleID: app)
+    }
+
+    public func signer(of target: Target) -> String? { signer(target.process) }
+
+    private func signer(_ process: MacProcess) -> String? {
+        if let signed, signed.process == process { return signed.signer }
+        let signer = system.signer(of: process.pid)
+        signed = (process, signer)
+        return signer
+    }
 
     public func open(_ app: String, gate: Gate) throws {
         try gate {
