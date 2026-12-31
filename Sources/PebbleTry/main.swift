@@ -95,7 +95,7 @@ while let line = readLine() {
         show(await send(.scroll, params))
     case "stop":
         // With a time, Stop comes in the middle of the next action.
-        let settings = ControlSettings(enabled: true, stoppedChats: [chat.id], pebbleOrigin: origin)
+        let settings = ControlSettings(pebbleOrigin: origin)
         DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(Int(rest) ?? 0)) { control.update(settings) }
     case "allow": control.update(ControlSettings(enabled: true, pebbleOrigin: origin))
     case "check":

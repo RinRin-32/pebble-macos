@@ -317,8 +317,10 @@ public final class Controller<D: Desktop>: DeviceControl {
             guard let note = plan.note, case .object(var data) = next else { return next }
             data["note"] = .string(note)
             return .object(data)
-        } catch let error as DeviceError {
-            throw DeviceError(error.code, "The action was done, but looking again failed: \(error.message)")
+        } catch {
+            // Never the code of the look: `denied` would read as "not done".
+            let why = (error as? DeviceError ?? Self.cancelled).message
+            throw DeviceError(.failed, "The action was done, but looking again failed: \(why)")
         }
     }
 

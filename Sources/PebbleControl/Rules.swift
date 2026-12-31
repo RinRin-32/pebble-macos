@@ -38,7 +38,6 @@ struct Rules {
             switchedOff += 1
             once = [:]
         }
-        for chat in new.stoppedChats.subtracting(settings.stoppedChats) { end(chat: chat) }
         let lost = removed.union(Self.lower(new.blocked))
         once = once.mapValues { apps in apps.filter { !lost.contains($0.key) } }
         settings = new
@@ -75,9 +74,6 @@ struct Rules {
     /// Whether this chat may do anything at all now.
     func check(chat: String, locked: Bool) throws {
         if !settings.enabled { throw DeviceError(.off, "Computer use is switched off on the Mac.") }
-        if settings.stoppedChats.contains(chat) {
-            throw DeviceError(.stopped, "The person pressed Stop. Only they can allow this chat again, on the Mac.")
-        }
         if locked { throw DeviceError(.locked, "The screen is locked.") }
     }
 
