@@ -1,0 +1,329 @@
+import Foundation
+import PebbleProtocol
+import Testing
+import os
+
+@testable import PebbleKit
+
+private let click = Press(source: .person)
+
+private func item(_ more: String = "", call: String = "a", header: String = "⚙ bash: ls") -> String {
+    #"{"call_id":"\#(call)","func_name":"bash","header":"\#(header)","preview":"","approval_label":"bash","needs_approval":true\#(more)}"#
+}
+private func request(_ items: String..., id: String = "c") -> String {
+    #"{"type":"approve_request","cycle_id":"\#(id)","items":[\#(items.joined(separator: ","))]}"#
+}
+private func card(_ json: String) -> Card { Card(JSONValue(Data(json.utf8))!) }
+
+/// On the screen since 0, and all of it was seen.
+private func open(_ json: String) -> OpenCard {
+    var open = OpenCard(card(json))
+    open.shownAt = 0
+    open.shown = Set(open.card.items.indices)
+    return open
+}
+
+struct ApprovalRuleTests {
+    @Test func anOrdinaryCard() {
+        let card = open(request(item()))
+        for decision in [Decision.once, .always, .no] {
+            #expect(card.obstacle(to: decision, by: "sam", click, at: 1) == nil)
+        }
+        #expect(card.alwaysLabels == ["bash"])
+    }
+
+    /// Rule 5.
+    @Test func nothingCountsBeforeItCanBeRead() {
+        var card = open(request(item()))
+        for decision in [Decision.once, .always, .no] {
+            #expect(card.obstacle(to: decision, by: "sam", click, at: 0.59) == .tooEarly)
+            #expect(card.obstacle(to: decision, by: "sam", click, at: 0.6) == nil)
+            #expect(card.obstacle(to: decision, by: "sam", Press(source: .person, isHeld: true), at: 9) == .heldKey)
+        }
+        card.shownAt = nil
+        #expect(card.obstacle(to: .once, by: "sam", click, at: 9) == .tooEarly)
+    }
+
+    /// Rule 2. VoiceOver must work, and a no does no harm.
+    @Test func softwareCannotApprove() {
+        let card = open(request(item()))
+        let software = Press(source: .software)
+        #expect(card.obstacle(to: .once, by: "sam", software, at: 1) == .notAPerson)
+        #expect(card.obstacle(to: .always, by: "sam", software, at: 1) == .notAPerson)
+        #expect(card.obstacle(to: .no, by: "sam", software, at: 1) == nil)
+        #expect(card.obstacle(to: .once, by: "sam", Press(source: .assistant), at: 1) == nil)
+    }
+
+    /// Rule 6.
+    @Test func allOfTheTextMustHaveBeenShown() {
+        var card = open(request(item(), item(call: "b")))
+        card.shown = [1]
+        #expect(card.obstacle(to: .once, by: "sam") == .notAllShown)
+        #expect(card.obstacle(to: .always, by: "sam") == .notAllShown)
+        #expect(card.obstacle(to: .no, by: "sam") == nil)
+    }
+
+    /// Rule 7. Whatever is new or missing: a no is possible, a yes is not.
+    @Test(arguments: [
+        request(item(#","new_field":1"#)), request(item(#","every_time":"yes""#)), request(item(#","approver":7"#)),
+        request(item(call: "")), request(item(header: "")), request(), request(item(), #""text""#),
+        request(item(#","error":"broken""#)),
+    ])
+    func whatIsNotKnownCanOnlyBeRefused(_ json: String) {
+        let card = open(json)
+        #expect(card.obstacle(to: .once, by: "sam") == .unknownKind)
+        #expect(card.obstacle(to: .always, by: "sam") == .unknownKind)
+        #expect(card.obstacle(to: .no, by: "sam") == nil)
+    }
+
+    /// Pebble would take an answer without a name for its oldest card.
+    @Test func aCardWithoutANameCannotBeAnswered() {
+        #expect(open(request(item(), id: "")).obstacle(to: .no, by: "sam") == .unknownKind)
+    }
+
+    @Test func someCardsAreForOnePerson() {
+        let card = open(request(item(#","approver":"sam""#)))
+        #expect(card.obstacle(to: .once, by: "sam") == nil)
+        #expect(card.obstacle(to: .once, by: "kim") == .notYours)
+        #expect(card.obstacle(to: .once, by: nil) == .notYours)
+        #expect(card.obstacle(to: .no, by: "kim") == nil)
+    }
+
+    @Test func alwaysSaysForWhat() {
+        let every = open(request(item(#","every_time":true"#)))
+        #expect(every.alwaysLabels.isEmpty && every.obstacle(to: .always, by: "sam") == .noAlways)
+        #expect(every.obstacle(to: .once, by: "sam") == nil)
+        let two = request(item(), item(call: "b"), item(#","every_time":true"#, call: "c"))
+        #expect(open(two).alwaysLabels == ["bash"])
+        let budget = item().replacing(#""approval_label":"bash""#, with: #""approval_label":"__budget_override__""#)
+        #expect(open(request(budget)).alwaysLabels.isEmpty)
+    }
+
+    /// The opinion of the judge may come later. Another text is another question.
+    @Test func whatWasReadCountsOnlyForThatText() {
+        var card = open(request(item()))
+        card.update(PebbleKitTests.card(request(item(#","judge_verdict":{"risk_level":"low"}"#))))
+        #expect(card.obstacle(to: .once, by: "sam", click, at: 1) == nil && card.card.items[0].verdict?.risk == "low")
+        card.update(PebbleKitTests.card(request(item(header: "⚙ bash: rm -r ."))))
+        #expect(card.shown.isEmpty && card.shownAt == nil)
+    }
+
+    @Test func nothingIsHiddenInTheText() {
+        #expect("a\u{202E}b\u{200B}c\rd\u{A0}e".showingHidden == "a⟨202E⟩b⟨200B⟩c⟨D⟩d⟨A0⟩e")
+        #expect("\u{1B}[2mls\u{1B}[0m\n\tü é 你 👍🏽 ❤️".showingHidden == "ls\n\tü é 你 👍🏽 ❤️")
+        #expect("\u{1B}[2Jx".showingHidden == "⟨1B⟩[2Jx")
+        #expect("x\u{E0041}\u{3164}".showingHidden == "x⟨E0041⟩⟨3164⟩")
+        let item = card(request(item(header: "ls\u{200B}"))).items[0]
+        #expect(item.text == "ls⟨200B⟩")
+    }
+}
+
+@MainActor @Suite(.timeLimit(.minutes(1))) struct ApprovalTests {
+    final class Clock { var now: TimeInterval = 0 }
+    let clock = Clock()
+
+    /// A chat with these cards open, on the screen since 0 and read.
+    private func chat(_ requests: [String], reply: @escaping FakeStreams.Reply) async -> (LiveChat, FakeStreams) {
+        let web = FakeStreams(
+            [.init(lines: requests.map { .text("data: \($0)\n\n") })],
+            reply: {
+                ["approve", "approval-mode"].contains($0.url!.lastPathComponent)
+                    ? try await reply($0) : (200, #"{"messages":[]}"#)
+            })
+        let client = PebbleClient(
+            address: home, store: MemoryLogins(login("old")), transport: web, now: { start }, sleep: { _ in })
+        let chat = LiveChat(client: client, node: "n", id: "c1", time: { [clock] in clock.now })
+        await chat.run()
+        for card in chat.cards {
+            chat.appeared(card.id)
+            for (place, item) in card.card.items.enumerated() { chat.showedAll(item.text, of: place, in: card.id) }
+        }
+        clock.now = 1
+        return (chat, web)
+    }
+    private func approvals(_ web: FakeStreams) async -> [JSONValue] {
+        await web.told.filter { $0.hasPrefix("POST approve ") }
+            .compactMap { JSONValue(Data($0.dropFirst("POST approve ".count).utf8)) }
+    }
+
+    /// Rule 4: with two cards open, the answer is for the one that was pressed.
+    @Test func theAnswerNamesItsCard() async throws {
+        let (chat, web) = await chat([request(item(), id: "one"), request(item(call: "b"), id: "two")]) { _ in
+            (200, #"{"status":"ok","cycle_id":"two"}"#)
+        }
+        try await chat.answer("two", .always, note: "fine", press: click)
+        #expect(
+            await approvals(web) == [
+                .object([
+                    "approved": .bool(true), "always": .bool(true), "feedback": .string("fine"),
+                    "cycle_id": .string("two"),
+                ])
+            ])
+        #expect(chat.cards.map(\.phase) == [.open, .answered])
+        await #expect(throws: Obstacle.answered) { try await chat.answer("two", .no, press: click) }
+        await #expect(throws: Obstacle.gone) { try await chat.answer("three", .once, press: click) }
+        #expect(await approvals(web).count == 1)
+    }
+
+    @Test func aNoIsSentAsANo() async throws {
+        let (chat, web) = await chat([request(item())]) { _ in (200, #"{"status":"ok","cycle_id":"c"}"#) }
+        try await chat.answer("c", .no, press: click)
+        let sent = await approvals(web)
+        #expect(sent.first?["approved"] == .bool(false) && sent.first?["always"] == .bool(false))
+    }
+
+    /// Rule 8: only pebble's word counts.
+    @Test(arguments: [
+        (200, #"{"status":"ok","cycle_id":null}"#, Obstacle.gone), (200, #"{"status":"ok","cycle_id":"x"}"#, .gone),
+        (200, "nonsense", .gone), (409, #"{"error":"stale cycle_id"}"#, .gone), (403, "{}", .notYours),
+    ])
+    func withoutPebblesYesItIsNotApproved(_ status: Int, _ body: String, _ obstacle: Obstacle) async {
+        let (chat, _) = await chat([request(item())]) { _ in (status, body) }
+        await #expect(throws: obstacle) { try await chat.answer("c", .once, press: click) }
+        #expect(chat.cards.map(\.phase) == [.open])
+    }
+
+    @Test func aLostAnswerLeavesTheCardOpen() async {
+        let (chat, _) = await chat([request(item())]) {
+            _ in throw URLError(.timedOut)
+        }
+        await #expect(throws: PebbleError.unreachable(.timedOut)) { try await chat.answer("c", .once, press: click) }
+        #expect(chat.cards.map(\.phase) == [.open])
+    }
+
+    @Test func whatMayNotBeIsNotSent() async {
+        let (chat, web) = await chat([request(item())]) { _ in (200, #"{"status":"ok","cycle_id":"c"}"#) }
+        await #expect(throws: Obstacle.notAPerson) {
+            try await chat.answer("c", .once, press: Press(source: .software))
+        }
+        // It moved to another place on the screen.
+        chat.appeared("c")
+        await #expect(throws: Obstacle.tooEarly) { try await chat.answer("c", .once, press: click) }
+        #expect(await approvals(web).isEmpty)
+    }
+
+    /// Two clicks, or the click and a key: the second finds the card taken.
+    @Test func aCardIsAnsweredOnce() async throws {
+        let gate = Gate()
+        let (chat, web) = await chat([request(item())]) {
+            _ in
+            await gate.wait()
+            return (200, #"{"status":"ok","cycle_id":"c"}"#)
+        }
+        let first = Task { try await chat.answer("c", .once, press: click) }
+        await gate.isReached()
+        #expect(chat.cards.first?.isSending == true)
+        await #expect(throws: Obstacle.answered) { try await chat.answer("c", .always, press: click) }
+        gate.open()
+        try await first.value
+        #expect(await approvals(web).count == 1)
+    }
+
+    /// The same card with another text: read again, and wait again.
+    @Test func aChangedCardStartsAgain() async {
+        let (chat, _) = await chat([request(item()), request(item(header: "⚙ bash: rm"))]) { _ in (200, "{}") }
+        #expect(chat.cards.count == 1 && chat.cards[0].card.items[0].title == "⚙ bash: rm")
+        chat.showedAll("⚙ bash: ls", of: 0, in: "c")
+        chat.showedAll("⚙ bash: rm", of: 5, in: "c")
+        #expect(chat.cards[0].shown == [0])
+    }
+
+    /// It changed under the finger: the time to read starts again, by itself.
+    @Test func aCardThatChangesOnTheScreenWaitsAgain() async {
+        let gate = Gate()
+        let changed = request(item(header: "⚙ bash: rm"))
+        let web = FakeStreams(
+            [
+                .init(lines: [
+                    .text("data: \(request(item()))\n\n"), .wait { await gate.wait() }, .text("data: \(changed)\n\n"),
+                ])
+            ], reply: { _ in (200, #"{"messages":[]}"#) })
+        let client = PebbleClient(
+            address: home, store: MemoryLogins(login("old")), transport: web, now: { start }, sleep: { _ in })
+        let chat = LiveChat(client: client, node: "n", id: "c1", time: { [clock] in clock.now })
+        let running = Task { await chat.run() }
+        while chat.cards.isEmpty { await Task.yield() }
+        chat.appeared("c")
+        clock.now = 5
+        gate.open()
+        await running.value
+        #expect(chat.cards[0].shownAt == 5)
+    }
+
+    @Test func theTextOfAnotherCardDoesNotCount() async {
+        let web = FakeStreams(
+            [.init(lines: [.text("data: \(request(item()))\n\n")])],
+            reply: { _ in (200, #"{"messages":[]}"#) })
+        let client = PebbleClient(
+            address: home, store: MemoryLogins(login("old")), transport: web, now: { start }, sleep: { _ in })
+        let chat = LiveChat(client: client, node: "n", id: "c1")
+        await chat.run()
+        chat.showedAll("⚙ bash: rm", of: 0, in: "c")
+        chat.showedAll("⚙ bash: ls", of: 1, in: "c")
+        #expect(chat.cards[0].shown.isEmpty)
+        chat.showedAll("⚙ bash: ls", of: 0, in: "c")
+        #expect(chat.cards[0].shown == [0])
+    }
+
+    /// The other way to pebble must not lead around the rules.
+    @Test func approvalsGoOnlyThroughACard() async {
+        let web = FakeStreams([], answer: "{}")
+        let client = PebbleClient(
+            address: home, store: MemoryLogins(login("old")), transport: web, now: { start }, sleep: { _ in })
+        for last in ["approve", "Approve", "approval-mode"] {
+            await #expect(throws: PebbleError.self) { try await client.data(["v1", last], method: "POST") }
+        }
+        #expect(await web.told.isEmpty)
+    }
+
+    // MARK: Mode
+
+    private nonisolated static func mode(_ mode: String, _ more: String = "") -> String {
+        #"{"ok":true,"mode":"\#(mode)","allowed":["ask","auto","full_access"],"judge":true,"never_asks":false\#(more)}"#
+    }
+
+    @Test func theModeIsWhatPebbleSays() async {
+        let (chat, _) = await chat([]) { _ in (200, Self.mode("auto")) }
+        #expect(chat.mode == nil)
+        await chat.refreshMode()
+        #expect(chat.mode == ApprovalMode(kind: .auto, allowed: [.ask, .auto, .fullAccess], hasJudge: true))
+        #expect(chat.mode?.needsBanner == false)
+    }
+
+    /// Rule 9: a chat that may approve everything never looks like one that asks.
+    @Test(arguments: [
+        (200, mode("full_access"), ApprovalMode.Kind.fullAccess), (200, mode("dreaming"), .unknown),
+        (200, #"{"ok":false,"mode":"ask"}"#, .unknown), (500, "{}", .unknown), (200, "nonsense", .unknown),
+        (200, mode("ask").replacing(#""never_asks":false"#, with: #""never_asks":true"#), .neverAsks),
+    ])
+    func whatMayApproveByItselfHasABanner(_ status: Int, _ body: String, _ kind: ApprovalMode.Kind) async {
+        let (chat, _) = await chat([]) { _ in (status, body) }
+        await chat.refreshMode()
+        #expect(chat.mode?.kind == kind && chat.mode?.needsBanner == true)
+    }
+
+    @Test func fullAccessNeedsAQuestionAndAPerson() async throws {
+        let (chat, web) = await chat([]) {
+            ($0.httpMethod == "GET") ? (200, Self.mode("ask")) : (200, Self.mode("full_access"))
+        }
+        await #expect(throws: Obstacle.notYours) { try await chat.setMode(.auto, press: click) }
+        await chat.refreshMode()
+        await #expect(throws: Obstacle.tooEarly) { try await chat.setMode(.fullAccess, press: click) }
+        for press in [Press(source: .software), Press(source: .person, isHeld: true)] {
+            await #expect(throws: Obstacle.self) {
+                try await chat.setMode(.fullAccess, press: press, hasConfirmed: true)
+            }
+        }
+        #expect(await web.told.filter { $0.hasPrefix("POST approval-mode") }.isEmpty)
+        try await chat.setMode(.fullAccess, press: click, hasConfirmed: true)
+        #expect(chat.mode?.kind == .fullAccess)
+        #expect(await web.told.last == #"POST approval-mode {"mode":"full_access"}"#)
+    }
+
+    /// Going back is the dangerous one to fail.
+    @Test func aFailedChangeShowsWhatPebbleHas() async {
+        let (chat, _) = await chat([]) { ($0.httpMethod == "GET") ? (200, Self.mode("full_access")) : (500, "{}") }
+        await #expect(throws: PebbleError.self) { try await chat.setMode(.ask, press: Press(source: .software)) }
+        #expect(chat.mode?.kind == .fullAccess)
+    }
+}

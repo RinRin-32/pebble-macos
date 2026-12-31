@@ -160,7 +160,18 @@ public actor PebbleClient {
 
     /// Sends a request with the login and gives the answer's body. Each part of
     /// `path` is one step.
+    ///
+    /// Approvals do not go this way, only through `LiveChat` and its rules.
     public func data(
+        _ path: [String], method: String = "GET", query: [String: String] = [:],
+        json: (any Encodable & Sendable)? = nil
+    ) async throws(PebbleError) -> Data {
+        guard method == "GET" || !path.contains(where: { ["approve", "approval-mode"].contains($0.lowercased()) })
+        else { throw .refused(status: 0, message: "Approvals need a card.") }
+        return try await fetch(path, method: method, query: query, json: json)
+    }
+
+    func fetch(
         _ path: [String], method: String = "GET", query: [String: String] = [:],
         json: (any Encodable & Sendable)? = nil
     ) async throws(PebbleError) -> Data {

@@ -21,6 +21,8 @@ public struct Card: Identifiable, Equatable, Sendable {
         /// The only person who may answer, by user id.
         public let approver: String?
         public let error: String?
+        /// Every field was one we know. A new one could change what a yes means.
+        let isUnderstood: Bool
         public internal(set) var verdict: Verdict?
     }
 
@@ -56,7 +58,24 @@ public struct Card: Identifiable, Equatable, Sendable {
                 label: item["approval_label"]?.string ?? "", isAsked: item["needs_approval"]?.bool ?? true,
                 isExact: item["exact"]?.bool == true, isAskedEveryTime: item["every_time"]?.bool == true,
                 approver: item["approver"]?.string, error: item["error"]?.string,
+                isUnderstood: Self.isKnown(item),
                 verdict: Verdict(item["judge_verdict"] ?? item["heuristic_verdict"]))
+        }
+    }
+
+    private static func isKnown(_ item: JSONValue) -> Bool {
+        guard case .object(let fields) = item else { return false }
+        return fields.allSatisfy { name, value in
+            switch name {
+            case "call_id", "header", "preview", "func_name", "approval_label", "parent_call_id",
+                "auto_approve_reason", "approver":
+                value.string != nil
+            case "needs_approval", "every_time", "exact", "auto_approved": value.bool != nil
+            case "error": value.string != nil || value == .null
+            // Its value goes back to nobody, and the opinions of the judge decide nothing here.
+            case "grant", "heuristic_verdict", "judge_verdict": true
+            default: false
+            }
         }
     }
 
