@@ -614,11 +614,12 @@ private func facts(_ act: Act, _ mac: FakeSystem, change: () -> Void = {}) async
     let secret = FakeNode("AXTextField", "Password", at(10, 60), value: "x", subrole: "AXSecureTextField")
     let mac = FakeSystem([field, secret])
     mac.focus(field)
-    #expect(try await facts(.key(KeyCombo("return")), mac).parts == [.init(role: "AXTextField", label: "To")])
+    #expect(
+        try await facts(.key(KeyCombo("return")), mac).parts == [.init(role: "AXTextField", label: "To", selected: 5)])
     #expect(try await facts(.type("a", ref: "e2"), mac).parts.first?.secure == true)
     // What is typed is not a label.
     field["AXTitle"] = nil
-    #expect(try await facts(.type("a", ref: nil), mac).parts == [.init(role: "AXTextField", label: "")])
+    #expect(try await facts(.type("a", ref: nil), mac).parts == [.init(role: "AXTextField", label: "", selected: 5)])
     mac.app["AXMenuBar"] = menuBar([], [], [entry("Send", "N")])
     #expect(try await facts(.key(KeyCombo("cmd+n")), mac).menu == "Send")
     mac.window["AXChildren"] = [webPage("https://other.example", [field]), secret]
@@ -671,4 +672,52 @@ private func facts(_ act: Act, _ mac: FakeSystem, change: () -> Void = {}) async
     #expect(try await facts(.type("a", ref: "e1"), mac).asKeys)
     area.settable = ["AXSelectedText"]
     #expect(try await !facts(.type("a", ref: "e1"), mac).asKeys)
+}
+
+@Test func howMuchTypingWouldReplace() async throws {
+    let field = FakeNode("AXTextField", "To", at(10, 10), value: "twelve chars")
+    let area = FakeNode("AXTextArea", "Note", at(10, 60), value: "twelve chars")
+    let mac = FakeSystem([field, area])
+    func selected(_ act: Act) async throws -> Int?? { try await facts(act, mac).parts.first?.selected }
+    let key = Act.key(try KeyCombo("a"))
+    for node in [field, area] {
+        mac.focus(node)
+        // Without a selection to read, it could be all of it.
+        node["AXSelectedTextRange"] = nil
+        #expect(try await selected(key) == 12)
+        node["AXNumberOfCharacters"] = 300
+        #expect(try await selected(key) == 300)
+        node["AXSelectedTextRange"] = CFRange(location: 4, length: 3)
+        #expect(try await selected(key) == 3)
+        #expect(try await selected(.type("a", ref: nil)) == 3)
+    }
+    // A field of one line marks everything when it gets the keyboard, an area does not.
+    #expect(try await selected(.type("a", ref: "e1")) == 300)
+    mac.focus(field)
+    #expect(try await selected(.type("a", ref: "e1")) == 3)
+    #expect(try await selected(.type("a", ref: "e2")) == 3)
+    for name in ["AXSelectedTextRange", "AXNumberOfCharacters", "AXValue"] { field[name] = nil }
+    #expect(try await selected(key) == .some(nil))
+}
+
+@Test func aRangeIsReadFromTheMac() throws {
+    var range = CFRange(location: 2, length: 7)
+    let value = try #require(AXValueCreate(.cfRange, &range))
+    #expect((AXNode.convert(value) as? CFRange)?.length == 7)
+}
+
+@Test func theButtonsOfADialog() async throws {
+    let (close, cancel) = (FakeNode("AXButton", "Close", at(10, 10)), FakeNode("AXButton", "Cancel", at(10, 60)))
+    let back = FakeNode("AXButton", "Back", at(10, 100))
+    let sheet = FakeNode("AXSheet", nil, at(0, 0, 200, 90), [close, cancel])
+    let mac = FakeSystem([sheet, back])
+    #expect(try await facts(.key(KeyCombo("tab")), mac).dialogButtons == ["Cancel", "Close"])
+    // A window can be a dialog without saying so.
+    mac.window["AXChildren"] = [close, cancel]
+    #expect(try await facts(.key(KeyCombo("tab")), mac).dialogButtons == [])
+    mac.window["AXModal"] = true
+    let found = try await facts(click("e1"), mac)
+    #expect(found.dialogButtons == ["Cancel", "Close"] && found.parts.first?.inDialog == true)
+    mac.window["AXChildren"] = (0..<Reading.maxElements).map { FakeNode("AXStaticText", "\($0)", at(0, 0)) } + [cancel]
+    #expect(try await facts(.key(KeyCombo("tab")), mac).dialogButtons == nil)
 }

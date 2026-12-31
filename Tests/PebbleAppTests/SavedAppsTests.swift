@@ -158,6 +158,16 @@ struct SavedAppsTests {
         #expect(control.settings?.blocked.contains("com.example.bank") == true)
     }
 
+    /// Whatever the list says, no more than a touch confirmed.
+    @Test func neverMoreThanWasConfirmed() {
+        let preferences = Preferences(store: store)
+        let confirmed = ["com.example.mail": ConfirmedAccess(access: .allowed, signer: "team:A")]
+        let settings = preferences.controlSettings(confirmed: confirmed)
+        #expect(settings.allowed == ["com.example.mail"] && settings.onItsOwnApps == [])
+        let other = ["com.example.mail": ConfirmedAccess(access: .onItsOwn, signer: "team:Other")]
+        #expect(preferences.controlSettings(confirmed: other).allowed == [])
+    }
+
     @Test func anotherSignerIsNotOffered() async {
         let (computer, _, control) = start(signer: "team:Other")
         await run("1", computer, control)

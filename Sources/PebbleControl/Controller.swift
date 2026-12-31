@@ -187,6 +187,7 @@ public final class Controller<D: Desktop>: DeviceControl {
         let app: String
         let signer: String?
         let judgement: Judgement
+        var auto = false
         switch command {
         case .open(let id, _):
             guard !desktop.isBrowser(id), !rules.with({ $0.isBlocked(id) })
@@ -199,6 +200,7 @@ public final class Controller<D: Desktop>: DeviceControl {
             app = id
             signer = await desktop.signer(of: id)
             judgement = Judgement(level: .routine, summary: "Open \(Judge.quoted(info.name))")
+            auto = level == .routine && rules.with { $0.isAllowedForGood(id, signer: signer) }
         case .act(let act, let capture, _):
             guard let last = await looks.peek(capture, chat: turn.chat.id), last.generation == turn.generation else {
                 throw DeviceError(.stale, "This capture_id is not the latest. Look again.")
@@ -208,6 +210,7 @@ public final class Controller<D: Desktop>: DeviceControl {
             app = last.app
             signer = last.signer
             judgement = Judge.judge(act, plan.facts, app: app)
+            auto = judgement.auto && max(level, last.opinion.level) == .routine
             if level == .sensitive {
                 await looks.raise(capture, chat: turn.chat.id, Opinion(level: level, reason: reason))
             }
@@ -217,7 +220,7 @@ public final class Controller<D: Desktop>: DeviceControl {
         try check(turn)
         return .object([
             "level": .string(max(level, judgement.level).rawValue), "label": .string(judgement.summary),
-            "on_its_own": .bool(onItsOwn),
+            "on_its_own": .bool(onItsOwn), "auto": .bool(auto),
         ])
     }
 
