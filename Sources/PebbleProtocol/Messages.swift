@@ -7,12 +7,23 @@ public let protocolVersion = 1
 public enum Action: String, Codable, Sendable, CaseIterable {
     case listApps = "list_apps"
     case observe, click, type, key, scroll, end
+    case calendarList = "calendar_list"
+    case calendarEvents = "calendar_events"
+    case calendarCreate = "calendar_create"
+    case calendarUpdate = "calendar_update"
+    case calendarDelete = "calendar_delete"
+    case reminderLists = "reminder_lists"
+    case reminderItems = "reminder_items"
+    case reminderCreate = "reminder_create"
+    case reminderComplete = "reminder_complete"
 
-    /// Whether the action changes something in an app.
+    /// Whether the action changes something on the device.
     public var acts: Bool {
         switch self {
-        case .click, .type, .key, .scroll: true
-        case .listApps, .observe, .end: false
+        case .click, .type, .key, .scroll, .calendarCreate, .calendarUpdate, .calendarDelete,
+            .reminderCreate, .reminderComplete: true
+        case .listApps, .observe, .end, .calendarList, .calendarEvents, .reminderLists,
+            .reminderItems: false
         }
     }
 }

@@ -1,4 +1,7 @@
-# Protocol between the Mac app and pebble, version 1
+# Protocol between pebble and its apps, version 1
+
+Used by [pebble-macos](https://github.com/RinRin-32/pebble-macos) and
+[pebble-ios](https://github.com/RinRin-32/pebble-ios). This file is the original.
 
 One WebSocket, opened by the app: `wss://<pebble>/v1/api/devices/connect`.
 The app sends the console login cookie of its own pebble window. A device
@@ -8,9 +11,13 @@ Text frames, one JSON object each. Unknown fields are ignored; an unknown
 
 ## App to pebble
 
+`platform` is `macos` or `ios`. `capabilities` says what the device can do now:
+`computer`, `calendar`, `reminders`. Pebble offers a chat only the matching
+tools, and `status` may change the list. `permissions` depends on the platform.
+
 ```json
-{"type":"hello","protocol":1,"device_id":"<uuid made on first run>","name":"My Mac","app_version":"0.1.0","enabled":true,"permissions":{"screen":true,"accessibility":true}}
-{"type":"status","enabled":false,"permissions":{"screen":true,"accessibility":true}}
+{"type":"hello","protocol":1,"device_id":"<uuid made on first run>","name":"My Mac","app_version":"0.1.0","platform":"macos","enabled":true,"capabilities":["computer"],"permissions":{"screen":true,"accessibility":true}}
+{"type":"status","enabled":false,"capabilities":[],"permissions":{"screen":true,"accessibility":true}}
 {"type":"result","id":"<request id>","ok":true,"data":{}}
 {"type":"result","id":"<request id>","ok":false,"error":{"code":"stale","message":"…"}}
 {"type":"stopped","session":"<chat id>"}
@@ -30,7 +37,7 @@ chat with `stopped` until the person allows it again on the Mac.
 Requests of one device run one at a time, in order. A request the app has not
 finished within `timeout_ms` is answered with `timeout`.
 
-## Actions
+## Actions: computer (macOS)
 
 | Action | Params | Data |
 |---|---|---|
@@ -46,6 +53,27 @@ Coordinates are pixels of the screenshot, from the top left of the window.
 A `capture_id` is valid for one action. If the window, or the element meant,
 changed since then, the app answers `stale` and does nothing. Values of
 password fields are never sent.
+
+## Actions: calendar and reminders
+
+Times are ISO 8601 with offset; all-day events use dates. `calendar_id` and
+`list_id` come from the lists. Only calendars and lists the person switched on
+in the app are visible.
+
+| Action | Params | Data |
+|---|---|---|
+| `calendar_list` | | `calendars`: `[{id, name, writable}]` |
+| `calendar_events` | `start`, `end` (at most 62 days), `calendar_id?`, `query?` | `events`: `[{id, calendar_id, title, start, end, all_day, location?, notes?, repeats}]`, `more` |
+| `calendar_create` | `calendar_id`, `title`, `start`, `end`, `all_day`, `location?`, `notes?`, `alert_minutes?` | `event` |
+| `calendar_update` | `id`, `expect` (`title`, `start`), changed fields | `event` |
+| `calendar_delete` | `id`, `expect` (`title`, `start`) | `{}` |
+| `reminder_lists` | | `lists`: `[{id, name, writable}]` |
+| `reminder_items` | `list_id?`, `done` (bool) | `items`: `[{id, list_id, title, due?, done, notes?}]`, `more` |
+| `reminder_create` | `list_id`, `title`, `due?`, `notes?` | `item` |
+| `reminder_complete` | `id`, `expect` (`title`), `done` | `item` |
+
+`expect` is what the person saw when approving; a mismatch is `stale`. Updating
+or deleting a repeating event touches that one occurrence only.
 
 ## Error codes
 

@@ -3,7 +3,8 @@ import PackageDescription
 
 let package = Package(
     name: "pebble-macos",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v14), .iOS(.v17)],
+    products: [.library(name: "PebbleProtocol", targets: ["PebbleProtocol"])],
     targets: [
         .target(name: "PebbleProtocol"),
         .target(name: "PebbleControl", dependencies: ["PebbleProtocol"]),
