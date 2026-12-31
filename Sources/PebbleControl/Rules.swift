@@ -19,7 +19,8 @@ struct Rules {
     static let quiet = Duration.seconds(120)
 
     private(set) var settings = ControlSettings()
-    private var once: [String: Set<String>] = [:]
+    /// Per chat the apps allowed once, and who had signed them then.
+    private var once: [String: [String: String?]] = [:]
     private var refused: [String: [String: ContinuousClock.Instant]] = [:]
     private var endings: [String: Int] = [:]
     private var switchedOff = 0
@@ -36,21 +37,36 @@ struct Rules {
             once = [:]
         }
         for chat in new.stoppedChats.subtracting(settings.stoppedChats) { end(chat: chat) }
-        for chat in once.keys { once[chat]?.subtract(removed.union(Self.lower(new.blocked))) }
+        let lost = removed.union(Self.lower(new.blocked))
+        once = once.mapValues { apps in apps.filter { !lost.contains($0.key) } }
         settings = new
     }
 
-    func access(_ app: String, chat: String) -> Access {
+    /// `signer`: who signed the app that is there now. If that is not who
+    /// signed it when it was allowed, it is another app, and asked about.
+    func access(_ app: String, chat: String, signer: String?) -> Access {
         let id = app.lowercased()
         if BlockedApps.contains(id) || Self.lower(settings.blocked).contains(id) { return .blocked }
-        return Self.lower(settings.allowed).contains(id) || once[chat, default: []].contains(id) ? .allowed : .ask
+        if isAllowedForGood(id, signer: signer) { return .allowed }
+        if let then = once[chat]?[id], then == signer { return .allowed }
+        return .ask
+    }
+
+    private func isAllowedForGood(_ app: String, signer: String?) -> Bool {
+        let known = settings.signers.first { $0.key.lowercased() == app.lowercased() }?.value
+        return signer != nil && signer == known && Self.lower(settings.allowed).contains(app.lowercased())
+    }
+
+    /// Whether the signer makes a difference. Looking it up takes a moment.
+    func dependsOnSigner(_ app: String, chat: String) -> Bool {
+        Self.lower(settings.allowed).contains(app.lowercased()) || once[chat]?[app.lowercased()] != nil
     }
 
     /// Whether routine steps may run without being approved in the chat.
-    /// `onItsOwnApps` does not count yet: that needs the check of the signer.
-    func isOnItsOwn(_ app: String, chat: String) -> Bool {
-        access(app, chat: chat) == .allowed
-            && settings.onItsOwn.contains { $0.chat == chat && $0.app.lowercased() == app.lowercased() }
+    func isOnItsOwn(_ app: String, chat: String, signer: String?) -> Bool {
+        guard access(app, chat: chat, signer: signer) == .allowed else { return false }
+        return settings.onItsOwn.contains { $0.chat == chat && $0.app.lowercased() == app.lowercased() }
+            || isAllowedForGood(app, signer: signer) && Self.lower(settings.onItsOwnApps).contains(app.lowercased())
     }
 
     /// Whether this chat may do anything at all now.
@@ -72,8 +88,8 @@ struct Rules {
     }
 
     /// Whether the chat may use this app now. "Not asked yet" is a no.
-    func check(chat: String, app: String) throws {
-        switch access(app, chat: chat) {
+    func check(chat: String, app: String, signer: String?) throws {
+        switch access(app, chat: chat, signer: signer) {
         case .allowed: return
         case .blocked: throw DeviceError(.blocked, "This app can never be used.")
         case .ask: throw DeviceError(.denied, "The person did not allow this app.")
@@ -81,19 +97,19 @@ struct Rules {
     }
 
     /// Whether to put the question to the person now.
-    func shouldAsk(chat: String, app: String, now: ContinuousClock.Instant = .now) -> Bool {
-        guard access(app, chat: chat) == .ask else { return false }
+    func shouldAsk(chat: String, app: String, signer: String?, now: ContinuousClock.Instant = .now) -> Bool {
+        guard access(app, chat: chat, signer: signer) == .ask else { return false }
         guard let until = refused[chat]?[app.lowercased()] else { return true }
         return now >= until
     }
 
     /// `always` needs nothing here: it arrives through `update`.
     mutating func record(
-        _ answer: AccessAnswer, chat: String, app: String, now: ContinuousClock.Instant = .now
+        _ answer: AccessAnswer, chat: String, app: String, signer: String?, now: ContinuousClock.Instant = .now
     ) {
         switch answer {
         case .always: break
-        case .once: once[chat, default: []].insert(app.lowercased())
+        case .once: once[chat, default: [:]].updateValue(signer, forKey: app.lowercased())
         case .no: refused[chat, default: [:]][app.lowercased()] = now + Self.quiet
         }
     }

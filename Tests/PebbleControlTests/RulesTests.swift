@@ -6,7 +6,7 @@ import Testing
 
 private let notes = "com.apple.Notes"
 
-private func rules(_ settings: ControlSettings = .init(enabled: true)) -> Rules {
+private func rules(_ settings: ControlSettings = settings(enabled: true)) -> Rules {
     var rules = Rules()
     rules.update(settings)
     return rules
@@ -23,7 +23,7 @@ private func code(_ body: () throws -> Void) -> ErrorCode? {
 }
 
 @Test func theSwitchesComeBeforeTheScreen() {
-    let stopped = rules(.init(enabled: true, stoppedChats: ["a"]))
+    let stopped = rules(settings(enabled: true, stoppedChats: ["a"]))
     #expect(code { try stopped.check(chat: "a", locked: true) } == .stopped)
     #expect(code { try stopped.check(chat: "b", locked: true) } == .locked)
     #expect(code { try stopped.check(chat: "b", locked: false) } == nil)
@@ -31,46 +31,46 @@ private func code(_ body: () throws -> Void) -> ErrorCode? {
 
 @Test func accessPerApp() {
     var rules = rules(
-        .init(enabled: true, allowed: ["com.apple.calculator", "com.apple.Terminal"], blocked: ["org.Bank"]))
-    #expect(rules.access("com.apple.Calculator", chat: "a") == .allowed)
-    #expect(rules.access(notes, chat: "a") == .ask)
-    #expect(rules.access("org.bank", chat: "a") == .blocked)
-    #expect(rules.access("com.apple.Terminal", chat: "a") == .blocked)
+        settings(enabled: true, allowed: ["com.apple.calculator", "com.apple.Terminal"], blocked: ["org.Bank"]))
+    #expect(rules.access("com.apple.Calculator", chat: "a", signer: team) == .allowed)
+    #expect(rules.access(notes, chat: "a", signer: team) == .ask)
+    #expect(rules.access("org.bank", chat: "a", signer: team) == .blocked)
+    #expect(rules.access("com.apple.Terminal", chat: "a", signer: team) == .blocked)
     // Not asked yet is a no.
-    #expect(code { try rules.check(chat: "a", app: notes) } == .denied)
-    rules.record(.once, chat: "a", app: notes)
-    #expect(rules.access(notes, chat: "a") == .allowed)
-    #expect(rules.access(notes, chat: "b") == .ask)
+    #expect(code { try rules.check(chat: "a", app: notes, signer: team) } == .denied)
+    rules.record(.once, chat: "a", app: notes, signer: team)
+    #expect(rules.access(notes, chat: "a", signer: team) == .allowed)
+    #expect(rules.access(notes, chat: "b", signer: team) == .ask)
     rules.end(chat: "a")
-    #expect(rules.access(notes, chat: "a") == .ask)
+    #expect(rules.access(notes, chat: "a", signer: team) == .ask)
 }
 
 @Test func onceEndsWithStopOffAndRemove() {
-    let on = ControlSettings(enabled: true, allowed: [notes])
+    let on = settings(enabled: true, allowed: [notes])
     for change in [
-        ControlSettings(enabled: false, allowed: [notes]),
-        ControlSettings(enabled: true, allowed: [notes], stoppedChats: ["a"]),
+        settings(enabled: false, allowed: [notes]),
+        settings(enabled: true, allowed: [notes], stoppedChats: ["a"]),
     ] {
         var rules = rules(on)
-        rules.record(.once, chat: "a", app: "x.y")
+        rules.record(.once, chat: "a", app: "x.y", signer: team)
         rules.update(change)
         rules.update(on)
-        #expect(rules.access("x.y", chat: "a") == .ask)
+        #expect(rules.access("x.y", chat: "a", signer: team) == .ask)
     }
     var rules = rules(on)
-    rules.record(.once, chat: "a", app: notes)
-    rules.update(.init(enabled: true))
-    #expect(rules.access(notes, chat: "a") == .ask)
+    rules.record(.once, chat: "a", app: notes, signer: team)
+    rules.update(settings(enabled: true))
+    #expect(rules.access(notes, chat: "a", signer: team) == .ask)
 }
 
 @Test func aNoIsQuietForAWhile() {
     var rules = rules()
     let now = ContinuousClock.now
-    rules.record(.no, chat: "a", app: notes, now: now)
+    rules.record(.no, chat: "a", app: notes, signer: team, now: now)
     rules.end(chat: "a")
-    #expect(!rules.shouldAsk(chat: "a", app: notes, now: now + .seconds(5)))
-    #expect(rules.shouldAsk(chat: "b", app: notes, now: now + .seconds(5)))
-    #expect(rules.shouldAsk(chat: "a", app: notes, now: now + Rules.quiet))
+    #expect(!rules.shouldAsk(chat: "a", app: notes, signer: team, now: now + .seconds(5)))
+    #expect(rules.shouldAsk(chat: "b", app: notes, signer: team, now: now + .seconds(5)))
+    #expect(rules.shouldAsk(chat: "a", app: notes, signer: team, now: now + Rules.quiet))
 }
 
 @Test func permissions() {
@@ -122,10 +122,10 @@ func browsers(_ id: String) { #expect(Browsers.contains(id, handlers: ["com.exam
 
 @Test func onceIsLostWhenThePersonBlocks() {
     var rules = rules()
-    rules.record(.once, chat: "a", app: notes)
-    rules.update(.init(enabled: true, blocked: [notes]))
-    rules.update(.init(enabled: true))
-    #expect(rules.access(notes, chat: "a") == .ask)
+    rules.record(.once, chat: "a", app: notes, signer: team)
+    rules.update(settings(enabled: true, blocked: [notes]))
+    rules.update(settings(enabled: true))
+    #expect(rules.access(notes, chat: "a", signer: team) == .ask)
 }
 
 @Test func everyEndingStartsANewGeneration() {
@@ -138,20 +138,69 @@ func browsers(_ id: String) { #expect(Browsers.contains(id, handlers: ["com.exam
     }
     rules.end(chat: "a")
     #expect(isNew())
-    rules.update(.init(enabled: true, stoppedChats: ["a"]))
+    rules.update(settings(enabled: true, stoppedChats: ["a"]))
     #expect(isNew())
-    rules.update(.init(enabled: true))
+    rules.update(settings(enabled: true))
     #expect(!isNew())
     #expect(rules.generation(chat: "b") == other)
-    rules.update(.init(enabled: false))
+    rules.update(settings(enabled: false))
     #expect(isNew())
     #expect(rules.generation(chat: "b") > other)
 }
 
 @Test func onItsOwnNeedsAnAllowedApp() {
     let own: Set<OnItsOwn> = [OnItsOwn(chat: "a", app: notes)]
-    #expect(rules(.init(enabled: true, allowed: [notes], onItsOwn: own)).isOnItsOwn("com.apple.notes", chat: "a"))
-    #expect(!rules(.init(enabled: true, onItsOwn: own)).isOnItsOwn(notes, chat: "a"))
     #expect(
-        !rules(.init(enabled: true, allowed: [notes], blocked: [notes], onItsOwn: own)).isOnItsOwn(notes, chat: "a"))
+        rules(settings(enabled: true, allowed: [notes], onItsOwn: own)).isOnItsOwn(
+            "com.apple.notes", chat: "a", signer: team))
+    #expect(!rules(settings(enabled: true, onItsOwn: own)).isOnItsOwn(notes, chat: "a", signer: team))
+    #expect(
+        !rules(settings(enabled: true, allowed: [notes], blocked: [notes], onItsOwn: own)).isOnItsOwn(
+            notes, chat: "a", signer: team))
+}
+
+@Test func theSigner() {
+    let id = "com.apple.notes"
+    let allowed = ControlSettings(enabled: true, allowed: [notes], onItsOwnApps: [notes], signers: [notes: team])
+    var rules = rules(allowed)
+    #expect(rules.access(id, chat: "a", signer: team) == .allowed)
+    #expect(rules.isOnItsOwn(id, chat: "a", signer: team))
+    for other in ["team:OTHER", nil] {
+        #expect(rules.access(id, chat: "a", signer: other) == .ask)
+        #expect(rules.shouldAsk(chat: "a", app: id, signer: other))
+        #expect(!rules.isOnItsOwn(id, chat: "a", signer: other))
+    }
+    // Allowed once does not put another app on its own.
+    rules.record(.once, chat: "a", app: notes, signer: "team:OTHER")
+    #expect(rules.access(id, chat: "a", signer: "team:OTHER") == .allowed)
+    #expect(!rules.isOnItsOwn(id, chat: "a", signer: "team:OTHER"))
+    // No entry, or an app without a signature: asked about, also with "Always".
+    let unknown = Rules().updated(.init(enabled: true, allowed: [notes]))
+    #expect(unknown.access(id, chat: "a", signer: team) == .ask)
+    #expect(unknown.access(id, chat: "a", signer: nil) == .ask)
+}
+
+@Test func theFourSettings() {
+    let own = settings(enabled: true, allowed: [notes], onItsOwnApps: [notes])
+    let table: [(ControlSettings, Access, Bool)] = [
+        (settings(enabled: true), .ask, false),
+        (settings(enabled: true, allowed: [notes]), .allowed, false),
+        (own, .allowed, true),
+        (settings(enabled: true, blocked: [notes]), .blocked, false),
+        (settings(enabled: true, allowed: [notes], blocked: [notes], onItsOwnApps: [notes]), .blocked, false),
+        // On its own is nothing without allowed.
+        (settings(enabled: true, onItsOwnApps: [notes]), .ask, false),
+    ]
+    for (settings, access, own) in table {
+        #expect(rules(settings).access(notes, chat: "a", signer: team) == access)
+        #expect(rules(settings).isOnItsOwn(notes, chat: "a", signer: team) == own)
+    }
+}
+
+extension Rules {
+    fileprivate func updated(_ settings: ControlSettings) -> Rules {
+        var rules = self
+        rules.update(settings)
+        return rules
+    }
 }

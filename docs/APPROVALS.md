@@ -36,7 +36,9 @@ Settings has a list of apps, so they can be set up before an agent asks:
   also for a running action.
 - Apps that can never be used are shown greyed out, with the reason.
 - An entry holds the bundle id and who signed the app. If another app shows up
-  under the same id, it is asked about again.
+  under the same id, it is asked about again. For a running app the process is
+  checked, not the file. An app that is signed for this Mac only, for several
+  kinds of processor, may be asked about each time.
 - Each entry shows when it was last used. The list stays on this Mac: pebble can
   neither read nor change it, and only learns the answer for the app it asks for.
 - Sensitive actions take Touch ID in every app on the list.

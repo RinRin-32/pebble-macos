@@ -634,3 +634,19 @@ private func facts(_ act: Act, _ mac: FakeSystem, change: () -> Void = {}) async
     #expect(try await facts(click(105, 105), FakeSystem([image])).parts.first?.label == "Map")
     #expect(try await facts(click("e1"), FakeSystem([image] + many)).parts.first?.label == "Map")
 }
+
+@Test func theSignerOfTheProcess() async throws {
+    let mac = FakeSystem()
+    let desktop = WindowDesktop(system: mac)
+    let (_, target) = try await desktop.look()
+    #expect(await desktop.signer(of: target) == team)
+    #expect(await desktop.signer(of: calculator) == team)
+    // Asked once per process, and again for another one with the same number.
+    #expect(mac.askedForSigner == 1)
+    mac.process = MacProcess(pid: 7, bundleID: calculator, launched: .now)
+    mac.signers = [7: "team:OTHER"]
+    #expect(await desktop.signer(of: calculator) == "team:OTHER")
+    // Not running: the file counts.
+    mac.process = nil
+    #expect(await desktop.signer(of: calculator) == "file")
+}

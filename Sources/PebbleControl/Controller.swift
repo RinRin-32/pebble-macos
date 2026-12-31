@@ -95,11 +95,16 @@ public final class Controller<D: Desktop>: DeviceControl {
         let apps = await desktop.apps()
         try check(turn)
         let rules = rules.with { $0 }
+        var signers: [String: String] = [:]
+        for app in apps.map(\.info.bundleID) where rules.dependsOnSigner(app, chat: turn.chat.id) {
+            signers[app] = await desktop.signer(of: app)
+        }
         return .object([
             "apps": .array(
                 apps.map { app -> JSONValue in
                     let id = app.info.bundleID
-                    let access = desktop.isBrowser(id) ? .blocked : rules.access(id, chat: turn.chat.id)
+                    let access =
+                        desktop.isBrowser(id) ? .blocked : rules.access(id, chat: turn.chat.id, signer: signers[id])
                     return .object([
                         "bundle_id": .string(id), "name": .string(app.info.name),
                         "running": .bool(app.running),
@@ -114,7 +119,8 @@ public final class Controller<D: Desktop>: DeviceControl {
             throw DeviceError(.blocked, "Browsers on the Mac are never used. Use pebble's own browser.")
         }
         let chat = turn.chat
-        guard rules.with({ $0.shouldAsk(chat: chat.id, app: app) }) else { return }
+        let signer = await desktop.signer(of: app)
+        guard rules.with({ $0.shouldAsk(chat: chat.id, app: app, signer: signer) }) else { return }
         try rules.with { try $0.check(permissions: desktop.permissions, screenshot: false) }
         // Only apps that exist: the question must not carry a name pebble made up.
         guard let info = await desktop.apps().first(where: { $0.info.bundleID.lowercased() == app.lowercased() })?.info
@@ -123,16 +129,17 @@ public final class Controller<D: Desktop>: DeviceControl {
         // Stop, a timeout or a locked screen while asking beat the answer.
         try rules.with {
             try check($0, turn)
-            $0.record(answer, chat: chat.id, app: app)
+            $0.record(answer, chat: chat.id, app: app, signer: signer)
         }
     }
 
     /// Opens the app, then looks until it shows a window.
     private func open(_ app: String, screenshot: Bool, _ turn: Turn) async throws -> JSONValue {
         let pebble = rules.with { $0.settings.pebbleOrigin }
+        let signer = await desktop.signer(of: app)
         try await desktop.open(app) { event in
             try self.rules.with { rules in
-                try self.check(rules, turn, app: app, pebble: pebble, screenshot: screenshot)
+                try self.check(rules, turn, app: app, signer: signer, pebble: pebble, screenshot: screenshot)
                 try event()
             }
         }
@@ -142,7 +149,7 @@ public final class Controller<D: Desktop>: DeviceControl {
             do {
                 return try await look(app, screenshot: screenshot, turn)
             } catch let error as DeviceError where [.failed, .stale].contains(error.code) {
-                try check(turn, app: app, pebble: pebble, screenshot: screenshot)
+                try check(turn, app: app, signer: signer, pebble: pebble, screenshot: screenshot)
                 guard ContinuousClock.now < end else {
                     throw DeviceError(.failed, "The app was opened, but shows no window that can be used yet.")
                 }
@@ -152,13 +159,17 @@ public final class Controller<D: Desktop>: DeviceControl {
 
     private func look(_ app: String, screenshot: Bool, _ turn: Turn) async throws -> JSONValue {
         let pebble = rules.with { $0.settings.pebbleOrigin }
-        try check(turn, app: app, pebble: pebble, screenshot: screenshot)
+        var signer = await desktop.signer(of: app)
+        try check(turn, app: app, signer: signer, pebble: pebble, screenshot: screenshot)
         let (view, target) = try await desktop.look(at: app, screenshot: screenshot, pebble: pebble)
-        // Nothing seen leaves the Mac if it was stopped meanwhile.
-        try check(turn, app: app, pebble: pebble, screenshot: screenshot)
+        // Nothing seen leaves the Mac if it was stopped meanwhile, or if the
+        // window is one of another app with the same id.
+        signer = await desktop.signer(of: target)
+        try check(turn, app: app, signer: signer, pebble: pebble, screenshot: screenshot)
         let id = UUID().uuidString.lowercased()
         let look = Look(
-            id: id, app: app, screenshot: screenshot, pebble: pebble, generation: turn.generation, target: target)
+            id: id, app: app, signer: signer, screenshot: screenshot, pebble: pebble, generation: turn.generation,
+            target: target)
         await looks.keep(look, chat: turn.chat.id)
         return try view.json(captureID: id, app: app)
     }
@@ -167,30 +178,34 @@ public final class Controller<D: Desktop>: DeviceControl {
     /// leaves the capture as it is.
     private func judge(_ command: Command, _ level: Level, _ reason: String?, _ turn: Turn) async throws -> JSONValue {
         let app: String
+        let signer: String?
         let judgement: Judgement
         switch command {
         case .open(let id, _):
-            guard !desktop.isBrowser(id), rules.with({ $0.access(id, chat: turn.chat.id) }) != .blocked else {
+            guard !desktop.isBrowser(id), rules.with({ $0.access(id, chat: turn.chat.id, signer: nil) }) != .blocked
+            else {
                 throw DeviceError(.blocked, "This app can never be used.")
             }
             guard
                 let info = await desktop.apps().first(where: { $0.info.bundleID.lowercased() == id.lowercased() })?.info
             else { throw DeviceError(.failed, "There is no such app on this Mac.") }
             app = id
+            signer = await desktop.signer(of: id)
             judgement = Judgement(level: .routine, summary: "Open \(Judge.quoted(info.name))")
         case .act(let act, let capture, _):
             guard let last = await looks.peek(capture, chat: turn.chat.id), last.generation == turn.generation else {
                 throw DeviceError(.stale, "This capture_id is not the latest. Look again.")
             }
-            try check(turn, app: last.app, pebble: last.pebble)
+            try check(turn, app: last.app, signer: last.signer, pebble: last.pebble)
             let plan = try await desktop.plan(act, on: last.target)
             app = last.app
+            signer = last.signer
             judgement = Judge.judge(act, plan.facts, app: app)
             // The action itself does not carry what pebble thinks of it.
             if level == .sensitive { await looks.raise(capture, chat: turn.chat.id, reason: reason) }
         default: throw DeviceError(.failed, "check needs an action that acts.")
         }
-        let onItsOwn = rules.with { $0.isOnItsOwn(app, chat: turn.chat.id) }
+        let onItsOwn = rules.with { $0.isOnItsOwn(app, chat: turn.chat.id, signer: signer) }
         try check(turn)
         return .object([
             "level": .string(max(level, judgement.level).rawValue), "label": .string(judgement.summary),
@@ -210,10 +225,10 @@ public final class Controller<D: Desktop>: DeviceControl {
         let action = SensitiveAction(
             app: known ?? AppInfo(bundleID: last.app, name: last.app), window: plan.facts.window,
             summary: judgement.summary, text: judgement.text, pebbleReason: last.reason)
-        try check(turn, app: last.app, pebble: last.pebble)
+        try check(turn, app: last.app, signer: last.signer, pebble: last.pebble)
         let yes = await authorize(action, turn.chat)
         let until = ContinuousClock.now + touch
-        try check(turn, app: last.app, pebble: last.pebble)
+        try check(turn, app: last.app, signer: last.signer, pebble: last.pebble)
         guard yes else { throw DeviceError(.denied, "The person did not approve this action.") }
         let again = try await desktop.plan(act, on: last.target)
         guard again.facts == plan.facts else {
@@ -225,13 +240,13 @@ public final class Controller<D: Desktop>: DeviceControl {
     private func perform(
         _ act: Act, _ last: Look<D.Target>, screenshot: Bool, _ turn: Turn
     ) async throws -> JSONValue {
-        try check(turn, app: last.app, pebble: last.pebble, screenshot: screenshot)
+        try check(turn, app: last.app, signer: last.signer, pebble: last.pebble, screenshot: screenshot)
         let (plan, until) = try await approved(act, last, turn)
         for (sent, step) in plan.steps.enumerated() {
             do {
                 try await desktop.send(step, to: last.target) { event in
                     try self.rules.with { rules in
-                        try self.check(rules, turn, app: last.app, pebble: last.pebble)
+                        try self.check(rules, turn, app: last.app, signer: last.signer, pebble: last.pebble)
                         if let until, ContinuousClock.now >= until {
                             throw DeviceError(.denied, "The approval ran out.")
                         }
@@ -253,14 +268,17 @@ public final class Controller<D: Desktop>: DeviceControl {
         }
     }
 
-    private func check(_ turn: Turn, app: String? = nil, pebble: String? = nil, screenshot: Bool = false) throws {
-        try rules.with { try check($0, turn, app: app, pebble: pebble, screenshot: screenshot) }
+    private func check(
+        _ turn: Turn, app: String? = nil, signer: String? = nil, pebble: String? = nil, screenshot: Bool = false
+    ) throws {
+        try rules.with { try check($0, turn, app: app, signer: signer, pebble: pebble, screenshot: screenshot) }
     }
 
     /// The order of docs/PROTOCOL.md: the person's switches, the Mac, the app.
     /// `pebble` is the address that the window was checked against.
     private func check(
-        _ rules: Rules, _ turn: Turn, app: String? = nil, pebble: String? = nil, screenshot: Bool = false
+        _ rules: Rules, _ turn: Turn, app: String? = nil, signer: String? = nil, pebble: String? = nil,
+        screenshot: Bool = false
     ) throws {
         try rules.check(chat: turn.chat.id, locked: desktop.isLocked)
         if Task.isCancelled { throw Self.cancelled }
@@ -270,7 +288,7 @@ public final class Controller<D: Desktop>: DeviceControl {
         }
         guard let app else { return }
         try rules.check(permissions: desktop.permissions, screenshot: screenshot)
-        try rules.check(chat: turn.chat.id, app: app)
+        try rules.check(chat: turn.chat.id, app: app, signer: signer)
         guard rules.settings.pebbleOrigin == pebble else {
             throw DeviceError(.stale, "The address of pebble changed. Look again.")
         }
@@ -289,6 +307,8 @@ private struct Turn {
 struct Look<Target: Sendable>: Sendable {
     let id: String
     let app: String
+    /// Who signed the process. Every event goes to that process only.
+    let signer: String?
     let screenshot: Bool
     /// The address the window was checked against.
     let pebble: String?

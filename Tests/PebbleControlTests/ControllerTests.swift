@@ -32,6 +32,12 @@ private final class FakeMac: Desktop, @unchecked Sendable {
         set { lock.withLock { _permissions = newValue } }
     }
 
+    /// Who signed the app, and the process that is looked at.
+    var signedBy: String? = team
+    var windowOf: String? = team
+    func signer(of app: String) async -> String? { signedBy }
+    func signer(of target: Target) async -> String? { windowOf }
+
     func isBrowser(_ bundleID: String) -> Bool { bundleID == "org.browser" }
 
     func apps() async -> [InstalledApp] {
@@ -72,7 +78,7 @@ private final class FakeMac: Desktop, @unchecked Sendable {
 }
 
 private func controller(
-    _ mac: FakeMac, _ settings: ControlSettings = .init(enabled: true, allowed: [app]), ask: AccessAnswer = .no,
+    _ mac: FakeMac, _ settings: ControlSettings = settings(enabled: true, allowed: [app]), ask: AccessAnswer = .no,
     start: Duration = .seconds(10)
 ) -> Controller<FakeMac> {
     let control = Controller(desktop: mac, settle: .zero, start: start) { _, _ in ask }
@@ -147,7 +153,7 @@ extension Result where Success == JSONValue, Failure == DeviceError {
     let mac = FakeMac()
     let control = controller(mac)
     mac.onEvent = { count in
-        if count == 3 { control.update(.init(enabled: true, allowed: [app], stoppedChats: ["a"])) }
+        if count == 3 { control.update(settings(enabled: true, allowed: [app], stoppedChats: ["a"])) }
     }
     let look = await control.look()
     #expect(await control.type(String(repeating: "abcd", count: 100), look).code == .stopped)
@@ -163,9 +169,9 @@ func whatChangesDuringAnActionEndsIt(_ reason: ErrorCode) async {
     mac.onEvent = { count in
         guard count == 2 else { return }
         switch reason {
-        case .off: control.update(.init(enabled: false, allowed: [app]))
-        case .blocked: control.update(.init(enabled: true, allowed: [app], blocked: [app]))
-        case .denied: control.update(.init(enabled: true))
+        case .off: control.update(settings(enabled: false, allowed: [app]))
+        case .blocked: control.update(settings(enabled: true, allowed: [app], blocked: [app]))
+        case .denied: control.update(settings(enabled: true))
         case .locked: mac.isLocked = true
         default: mac.permissions = Permissions(screen: true, accessibility: false)
         }
@@ -205,7 +211,7 @@ func whatChangesDuringAnActionEndsIt(_ reason: ErrorCode) async {
 }
 
 @Test func asking() async throws {
-    let settings = ControlSettings(enabled: true)
+    let settings = settings(enabled: true)
     #expect(await controller(FakeMac(), settings, ask: .no).look().code == .denied)
     let once = controller(FakeMac(), settings, ask: .once)
     #expect(await once.look().code == nil)
@@ -222,7 +228,7 @@ func whatChangesDuringAnActionEndsIt(_ reason: ErrorCode) async {
         Issue.record("asked")
         return .once
     }
-    control.update(.init(enabled: true))
+    control.update(settings(enabled: true))
     #expect(await control.handle(request(.observe, ["app": .string("com.apple.Terminal")])).code == .blocked)
     #expect(await control.handle(request(.observe, ["app": .string("org.browser")])).code == .blocked)
     #expect(await control.handle(request(.observe, ["app": .string("made.up")])).code == .failed)
@@ -239,26 +245,26 @@ func whatChangesDuringAnActionEndsIt(_ reason: ErrorCode) async {
         for await _ in answer { break }
         return .once
     }
-    control.update(.init(enabled: true))
+    control.update(settings(enabled: true))
     let task = Task { await control.look() }
     for await _ in asked { break }
-    control.update(.init(enabled: true, stoppedChats: ["a"]))
+    control.update(settings(enabled: true, stoppedChats: ["a"]))
     answerSignal.yield()
     #expect(await task.value.code == .stopped)
 }
 
 @Test func endForgets() async {
     let mac = FakeMac()
-    let control = controller(mac, .init(enabled: true), ask: .once)
+    let control = controller(mac, settings(enabled: true), ask: .once)
     let look = await control.look()
     #expect(await control.handle(request(.end)).code == nil)
     #expect(await control.type("x", look).code == .stale)
 }
 
 @Test func whatWasSeenBeforeAStopDoesNotCountAfterIt() async {
-    let on = ControlSettings(enabled: true, allowed: [app])
+    let on = settings(enabled: true, allowed: [app])
     let mac = FakeMac()
-    for interruption in [ControlSettings(enabled: true, allowed: [app], stoppedChats: ["a"]), .init(allowed: [app])] {
+    for interruption in [settings(enabled: true, allowed: [app], stoppedChats: ["a"]), settings(allowed: [app])] {
         let control = controller(mac)
         let look = await control.look()
         control.update(interruption)
@@ -269,7 +275,7 @@ func whatChangesDuringAnActionEndsIt(_ reason: ErrorCode) async {
     let control = controller(mac)
     mac.onEvent = { count in
         if count == 2 {
-            control.update(.init(enabled: true, allowed: [app], stoppedChats: ["a"]))
+            control.update(settings(enabled: true, allowed: [app], stoppedChats: ["a"]))
             control.update(on)
         }
     }
@@ -286,7 +292,7 @@ func whatChangesDuringAnActionEndsIt(_ reason: ErrorCode) async {
         for await _ in answer { break }
         return .once
     }
-    control.update(.init(enabled: true))
+    control.update(settings(enabled: true))
     let task = Task { await control.look() }
     for await _ in asked { break }
     // The connection was lost: the app sends `end` meanwhile.
@@ -300,8 +306,8 @@ func whatChangesDuringAnActionEndsIt(_ reason: ErrorCode) async {
 }
 
 @Test func theAddressOfPebbleBelongsToTheLook() async {
-    let old = ControlSettings(enabled: true, allowed: [app], pebbleOrigin: "https://old.example")
-    let new = ControlSettings(enabled: true, allowed: [app], pebbleOrigin: "https://new.example")
+    let old = settings(enabled: true, allowed: [app], pebbleOrigin: "https://old.example")
+    let new = settings(enabled: true, allowed: [app], pebbleOrigin: "https://new.example")
     let mac = FakeMac()
     let control = controller(mac, old)
     let look = await control.look()
@@ -316,7 +322,7 @@ func whatChangesDuringAnActionEndsIt(_ reason: ErrorCode) async {
 @Test func nothingSeenLeavesTheMacAfterAStop() async {
     let mac = FakeMac()
     let control = controller(mac)
-    mac.onLook = { control.update(.init(enabled: true, allowed: [app], stoppedChats: ["a"])) }
+    mac.onLook = { control.update(settings(enabled: true, allowed: [app], stoppedChats: ["a"])) }
     #expect(await control.look().code == .stopped)
 }
 
@@ -357,8 +363,8 @@ private func open(_ id: String = app, screenshot: Bool = false) -> DeviceRequest
 
 @Test func openingFollowsTheRulesOfTheApp() async {
     let mac = FakeMac()
-    let on = ControlSettings(enabled: true)
-    #expect(await controller(mac, .init(allowed: [app])).handle(open()).code == .off)
+    let on = settings(enabled: true)
+    #expect(await controller(mac, settings(allowed: [app])).handle(open()).code == .off)
     #expect(await controller(mac, on, ask: .no).handle(open()).code == .denied)
     #expect(await controller(mac, on, ask: .once).handle(open("com.apple.Terminal")).code == .blocked)
     #expect(await controller(mac, on, ask: .once).handle(open("org.browser")).code == .blocked)
@@ -371,7 +377,7 @@ private func open(_ id: String = app, screenshot: Bool = false) -> DeviceRequest
 }
 
 @Test func aStopBeforeOrAfterOpening() async {
-    let stop = ControlSettings(enabled: false, allowed: [app])
+    let stop = settings(enabled: false, allowed: [app])
     let mac = FakeMac()
     var control = controller(mac)
     mac.beforeOpen = { [control] in control.update(stop) }
@@ -407,7 +413,7 @@ private final class Touch: @unchecked Sendable {
 private func controller(_ mac: FakeMac, _ touch: Touch, lasts: Duration = .seconds(60)) -> Controller<FakeMac> {
     let control = Controller(
         desktop: mac, settle: .zero, touch: lasts, authorize: { action, _ in touch.ask(action) }, ask: { _, _ in .no })
-    control.update(.init(enabled: true, allowed: [app]))
+    control.update(settings(enabled: true, allowed: [app]))
     return control
 }
 
@@ -468,11 +474,11 @@ private func check(
         (.stale, { mac.facts.dialog = true }),
         (.stale, { mac.stale = true }),
         (.locked, { mac.isLocked = true }),
-        (.stopped, { control.update(.init(enabled: true, allowed: [app], stoppedChats: ["a"])) }),
-        (.denied, { control.update(.init(enabled: true)) }),
+        (.stopped, { control.update(settings(enabled: true, allowed: [app], stoppedChats: ["a"])) }),
+        (.denied, { control.update(settings(enabled: true)) }),
     ]
     for (expected, change) in changes {
-        control.update(.init(enabled: true, allowed: [app]))
+        control.update(settings(enabled: true, allowed: [app]))
         (mac.facts, mac.stale, mac.isLocked) = (send, false, false)
         touch.onAsk = nil
         let look = await control.look()
@@ -547,9 +553,9 @@ private func check(
         #expect(await control.handle(nested).code != nil, "\(action)")
     }
     #expect(await control.handle(check(look, "harmless")).code == .failed)
-    control.update(.init(enabled: true))
+    control.update(settings(enabled: true))
     #expect(await control.handle(check(look)).code == .denied)
-    control.update(.init(enabled: false))
+    control.update(settings(enabled: false))
     #expect(await control.handle(check(look)).code == .off)
     #expect(mac.events.isEmpty)
 }
@@ -559,11 +565,11 @@ private func check(
     let control = controller(mac)
     let own = OnItsOwn(chat: "a", app: app)
     for (settings, expected) in [
-        (ControlSettings(enabled: true, allowed: [app], onItsOwn: [own]), true),
-        (ControlSettings(enabled: true, allowed: [app], onItsOwn: [OnItsOwn(chat: "b", app: app)]), false),
-        (ControlSettings(enabled: true, allowed: [app], onItsOwn: [OnItsOwn(chat: "a", app: "x.y")]), false),
-        // Not before the signer is checked.
-        (ControlSettings(enabled: true, allowed: [app], onItsOwnApps: [app]), false),
+        (settings(enabled: true, allowed: [app], onItsOwn: [own]), true),
+        (settings(enabled: true, allowed: [app], onItsOwn: [OnItsOwn(chat: "b", app: app)]), false),
+        (settings(enabled: true, allowed: [app], onItsOwn: [OnItsOwn(chat: "a", app: "x.y")]), false),
+        (settings(enabled: true, allowed: [app], onItsOwnApps: [app]), true),
+        (settings(enabled: true, allowed: [app], onItsOwnApps: ["x.y"]), false),
     ] {
         control.update(settings)
         #expect(try await control.handle(check(await control.look())).get()["on_its_own"] == .bool(expected))
@@ -576,14 +582,66 @@ private func check(
     let touch = Touch(false)
     let control = controller(mac, touch)
     let look = await control.look()
-    touch.onAsk = { control.update(.init(enabled: false, allowed: [app])) }
+    touch.onAsk = { control.update(settings(enabled: false, allowed: [app])) }
     #expect(await control.handle(click(look)).code == .off)
 }
 
 @Test func checkingALookFromBeforeAStop() async {
     let control = controller(FakeMac())
     let look = await control.look()
-    control.update(.init(enabled: false, allowed: [app]))
-    control.update(.init(enabled: true, allowed: [app]))
+    control.update(settings(enabled: false, allowed: [app]))
+    control.update(settings(enabled: true, allowed: [app]))
     #expect(await control.handle(check(look)).code == .stale)
+}
+
+// MARK: Who signed the app
+
+@Test func anotherAppUnderTheSameIdIsAskedAbout() async throws {
+    let mac = FakeMac()
+    for other in ["team:OTHER", nil] {
+        (mac.signedBy, mac.windowOf) = (other, other)
+        #expect(await controller(mac, ask: .no).look().code == .denied)
+        let control = controller(mac, ask: .once)
+        #expect(await control.look().code == nil)
+        guard case .array(let apps)? = try await control.handle(request(.listApps)).get()["apps"] else {
+            return #expect(Bool(false))
+        }
+        #expect(apps[0]["access"]?.string == "allowed")
+        // And again when it is replaced once more.
+        (mac.signedBy, mac.windowOf) = ("team:THIRD", "team:THIRD")
+        guard case .array(let then)? = try await control.handle(request(.listApps)).get()["apps"] else {
+            return #expect(Bool(false))
+        }
+        #expect(then[0]["access"]?.string == "ask")
+    }
+}
+
+@Test func theProcessCountsNotOnlyTheFile() async {
+    let mac = FakeMac()
+    mac.windowOf = "team:OTHER"
+    #expect(await controller(mac).look().code == .denied)
+}
+
+@Test func aSignerThatChangesInTheSettingsEndsAnAction() async {
+    let mac = FakeMac()
+    let control = controller(mac)
+    mac.onEvent = { count in
+        guard count == 2 else { return }
+        control.update(ControlSettings(enabled: true, allowed: [app], signers: [app: "team:OTHER"]))
+    }
+    #expect(await control.type(String(repeating: "abcd", count: 100), await control.look()).code == .denied)
+    #expect(mac.events.count == 2)
+}
+
+@Test func openingAnotherAppUnderTheSameId() async {
+    let mac = FakeMac()
+    mac.signedBy = "team:OTHER"
+    #expect(await controller(mac).handle(open()).code == .denied)
+    #expect(mac.events.isEmpty)
+    // It is replaced between the question and the start.
+    mac.signedBy = team
+    let control = controller(mac)
+    mac.beforeOpen = { control.update(ControlSettings(enabled: true, allowed: [app], signers: [app: "team:NEW"])) }
+    #expect(await control.handle(open()).code == .denied)
+    #expect(mac.events.isEmpty)
 }

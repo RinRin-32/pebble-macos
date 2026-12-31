@@ -1,4 +1,5 @@
 import ApplicationServices
+import PebbleProtocol
 
 @testable import PebbleControl
 
@@ -94,6 +95,13 @@ final class FakeSystem: MacSystem, @unchecked Sendable {
     }
 
     func apps() -> [InstalledApp] { [] }
+    var signers: [pid_t: String] = [7: team]
+    var askedForSigner = 0
+    func signer(bundleID: String) -> String? { "file" }
+    func signer(of pid: pid_t) -> String? {
+        askedForSigner += 1
+        return signers[pid]
+    }
     func open(bundleID: String) -> Bool {
         if installed { opened.append(bundleID) }
         return installed
@@ -114,4 +122,17 @@ final class FakeSystem: MacSystem, @unchecked Sendable {
         onEvent?(events.count)
     }
     func pause(milliseconds: Int) {}
+}
+
+let team = "team:ABC"
+
+/// Settings as the app sends them: with who signed every allowed app.
+func settings(
+    enabled: Bool = false, allowed: Set<String> = [], blocked: Set<String> = [], stoppedChats: Set<String> = [],
+    pebbleOrigin: String? = nil, onItsOwn: Set<OnItsOwn> = [], onItsOwnApps: Set<String> = []
+) -> ControlSettings {
+    ControlSettings(
+        enabled: enabled, allowed: allowed, blocked: blocked, stoppedChats: stoppedChats, pebbleOrigin: pebbleOrigin,
+        onItsOwn: onItsOwn, onItsOwnApps: onItsOwnApps,
+        signers: Dictionary(uniqueKeysWithValues: allowed.map { ($0, team) }))
 }

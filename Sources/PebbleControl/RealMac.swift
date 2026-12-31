@@ -40,11 +40,20 @@ public struct RealMac: MacSystem {
         return found.values.sorted { $0.info.name.localizedStandardCompare($1.info.name) == .orderedAscending }
     }
 
-    public func open(bundleID: String) -> Bool {
+    public func signer(bundleID: String) -> String? { Self.place(of: bundleID).flatMap(AppSigner.of) }
+    public func signer(of pid: pid_t) -> String? { AppSigner.of(process: pid) }
+
+    /// Where the running app lies, or the one macOS would open.
+    private static func place(of bundleID: String) -> URL? {
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.bundleURL
         guard let url = running ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID),
             Bundle(url: url)?.bundleIdentifier?.lowercased() == bundleID.lowercased()
-        else { return false }
+        else { return nil }
+        return url
+    }
+
+    public func open(bundleID: String) -> Bool {
+        guard let url = Self.place(of: bundleID) else { return false }
         // Whether it worked shows in its window. macOS may ask the person first.
         NSWorkspace.shared.openApplication(at: url, configuration: Self.inBackground, completionHandler: nil)
         return true
