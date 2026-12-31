@@ -31,7 +31,7 @@ public struct Facts: Equatable, Sendable {
     var parts: [Part] = []
     /// The window is a dialog, or shows one.
     var dialog = false
-    /// The buttons in dialogs; nil if the window could not be read completely.
+    /// The buttons in dialogs, without those of the title bar; nil if the window could not be read completely.
     var dialogButtons: [String]? = []
     /// The window shows web pages.
     var pages = false
@@ -108,8 +108,8 @@ enum Judge {
         // A click into a text field only moves the cursor.
         if isText(part) { return .routine }
         if Words.isWayOut(part.label), pressable.contains(part.role) {
-            // Next to Cancel, Close does something else, such as closing without saving.
-            let others = facts.dialogButtons?.contains { Words.isWayOut($0) && !Words.isClose($0) } ?? true
+            // Next to another button Close may lose something, such as next to Keep Editing.
+            let others = facts.dialogButtons?.contains { !Words.isClose($0) && !Words.isHelp($0) } ?? true
             return part.inDialog && Words.isClose(part.label) && others ? .sensitive : .routine
         }
         // There it moves, renames or deletes files.
@@ -163,7 +163,8 @@ enum Judge {
         case "space" where !shortcut:
             if writing { return changing ? .routine : .sensitive }
             return field.map { press($0, facts, app) } ?? .sensitive
-        case "delete", "forwarddelete": return changing || calm && !shortcut ? .routine : .sensitive
+        case _ where !shortcut && ["delete", "forwarddelete"].contains(combo.key):
+            return changing || calm ? .routine : .sensitive
         // In a text area it is a character.
         case "tab" where !shortcut && field.map(isArea) == true: return changing ? .routine : .sensitive
         default: break
@@ -179,6 +180,10 @@ enum Judge {
             return Words.isHarmlessEntry(menu) || changing && Words.cuts(menu) ? .routine : .sensitive
         }
         let main = combo.modifiers.subtracting(.shift)
+        // A word or a line at once.
+        if ["delete", "forwarddelete"].contains(combo.key) || main == .control && combo.key == "k" {
+            return changing && editors.contains(app) ? .routine : .sensitive
+        }
         if main == .command {
             let marks = writing && marking.contains(combo.key) || changing && combo.key == "x"
             return editing.contains(combo.key) || marks ? .routine : .sensitive
@@ -315,8 +320,9 @@ enum Words {
         "pay", "pays", "paying", "buy", "buying", "sell", "bid", "book", "booking", "get", "bin", "call", "dial",
         "join", "run", "yes", "ok", "okay", "sign in", "sign up", "sign out", "sign here", "sign and",
         "sign document", "log in", "log out", "check out", "reply all", "clear all", "clear history", "don t save",
-        "shut down", "shutdown", "block", "blocking", "mark as spam", "mark as junk", "move to spam", "move to junk",
-        "report spam", "report junk", "cancel subscription", "cancel order", "create account", "turn off", "turn on",
+        "shut down", "shutdown", "log off", "quit", "sleep", "forget", "block", "blocking", "junk",
+        "mark as spam", "move to spam", "report spam", "cancel subscription", "cancel order", "create account",
+        "turn off", "turn on",
     ]
     private static let japanese = [
         "送信", "送る", "送付", "転送", "返信", "投稿", "ポスト", "公開", "共有", "シェア", "ツイート", "アップロード", "招待",
@@ -325,7 +331,7 @@ enum Words {
         "削除", "消去", "消す", "捨て", "ゴミ箱", "ごみ箱", "破棄", "初期化", "リセット", "保存しない", "置き換え", "上書き",
         "退会", "解約", "解除",
         "ログイン", "サインイン", "ログアウト", "サインアウト", "登録", "署名", "許可", "承認", "同意", "承諾", "確認", "確定",
-        "取り出す", "取り出し", "システム終了", "シャットダウン", "再起動", "アーカイブ", "ブロック", "迷惑メールに", "迷惑メールとして",
+        "取り出す", "取り出し", "終了", "シャットダウン", "再起動", "アーカイブ", "ブロック", "迷惑メール",
         "スパムに", "スパムとして",
         "実行", "インストール", "有効に", "無効に", "パスワード", "はい", "okする", "ペースト", "貼り付け",
     ]
@@ -394,6 +400,10 @@ enum Words {
     /// Closing, which may come with a question of its own.
     static func isClose(_ label: String) -> Bool {
         ["close", "close button", "閉じる", "クローズボタン"].contains(plain(label))
+    }
+
+    static func isHelp(_ label: String) -> Bool {
+        ["help", "help button", "ヘルプ", "ヘルプボタン"].contains(plain(label))
     }
 
     /// Harmless enough for a chat on Auto: back, search and zoom.

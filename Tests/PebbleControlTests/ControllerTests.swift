@@ -808,3 +808,67 @@ private final class Counter: @unchecked Sendable {
         #expect(try await auto(allowed) == .bool(false))
     }
 }
+
+/// What pebble runs only because `check` said `auto` does nothing once that is over.
+@Test func autoThatIsOver() async throws {
+    let mac = FakeMac()
+    let touch = Touch(true)
+    let control = controller(mac, touch)
+    func click(_ capture: JSONValue?, auto: JSONValue = .bool(true), level: String = "routine") -> DeviceRequest {
+        request(
+            .click,
+            ["capture_id": capture ?? .null, "ref": .string("e1"), "level": .string(level), "auto": auto])
+    }
+    mac.facts = Facts(parts: [.init(role: "AXButton", label: "Search")])
+    #expect(await control.handle(click(control.look().id)).code == nil)
+    #expect(mac.events.count == 1)
+    // Routine or sensitive by now: nothing is done, and nobody is asked.
+    for part in [Facts.Part(role: "AXPopUpButton", label: "Kind"), .init(role: "AXButton", label: "Send")] {
+        mac.facts.parts = [part]
+        let look = await control.look()
+        #expect(await control.handle(click(look.id)).code == .stale)
+        #expect(mac.events.count == 1 && touch.asked.isEmpty)
+        // It can be checked again, and run with a yes.
+        #expect(try await control.handle(check(look)).get()["auto"] == .bool(false))
+    }
+    let look = await control.look()
+    #expect(await control.handle(click(look.id)).code == .stale)
+    #expect(await control.handle(click(look.id, auto: .bool(false))).code == nil)
+    #expect(mac.events.count == 2 && touch.asked.count == 1)
+    // Used up now, as always.
+    #expect(await control.handle(check(look)).code == .stale)
+    // What pebble itself calls sensitive never runs for this reason.
+    mac.facts.parts = [.init(role: "AXButton", label: "Search")]
+    let next = await control.look()
+    #expect(await control.handle(click(next.id, level: "sensitive")).code == .stale)
+    #expect(await control.handle(click(next.id)).code == .stale)
+    #expect(await control.handle(click(control.look().id, auto: .string("yes"))).code == .failed)
+    #expect(mac.events.count == 2 && touch.asked.count == 1)
+}
+
+@Test func openingInAutoThatIsOver() async throws {
+    let mac = FakeMac()
+    let asked = Counter()
+    func open(_ settings: ControlSettings, _ id: String = app, level: String = "routine") async -> ErrorCode? {
+        let control = Controller(desktop: mac, settle: .zero) { _, _ in
+            asked.up()
+            return .once
+        }
+        control.update(settings)
+        return await control.handle(
+            request(.open, ["app": .string(id), "level": .string(level), "auto": .bool(true)])
+        ).code
+    }
+    let allowed = settings(enabled: true, allowed: [app])
+    // Taken off the list, called sensitive, or another app by now.
+    #expect(await open(settings(enabled: true)) == .stale)
+    #expect(await open(allowed, level: "sensitive") == .stale)
+    #expect(await open(allowed, "com.apple.Terminal") == .blocked)
+    #expect(await open(allowed, "org.browser") == .blocked)
+    #expect(mac.events.isEmpty && asked.count == 0)
+    #expect(await open(allowed) == nil)
+    #expect(mac.events == ["open \(app)"] && asked.count == 0)
+    (mac.signedBy, mac.windowOf) = ("team:OTHER", "team:OTHER")
+    #expect(await open(allowed) == .stale)
+    #expect(mac.events.count == 1 && asked.count == 0)
+}

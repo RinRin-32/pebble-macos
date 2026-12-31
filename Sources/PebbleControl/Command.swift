@@ -22,6 +22,8 @@ public enum Act: Equatable, Sendable {
 struct Opinion: Equatable {
     var level = Level.routine
     var reason: String?
+    /// The action runs without a yes only because `check` called it `auto`.
+    var needsAuto = false
 
     init(level: Level = .routine, reason: String? = nil) {
         self.level = level
@@ -31,6 +33,11 @@ struct Opinion: Equatable {
     /// From the params of an action. Without a level it says nothing.
     init(_ params: JSONValue) throws {
         reason = params["reason"]?.string
+        switch params["auto"] {
+        case nil, .null?: break
+        case .bool(let auto)?: needsAuto = auto
+        default: throw DeviceError(.failed, "auto is true or false.")
+        }
         guard let given = params["level"], given != .null else { return }
         guard let level = given.string.flatMap(Level.init(rawValue:)) else {
             throw DeviceError(.failed, "level is routine or sensitive.")

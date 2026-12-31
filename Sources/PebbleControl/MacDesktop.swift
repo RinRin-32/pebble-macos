@@ -244,7 +244,15 @@ public actor WindowDesktop<System: MacSystem>: Desktop {
         facts.dialog = now.contains(where: \.inDialog) || isModal
         facts.dialogButtons =
             reader.more
-            ? nil : now.filter { ($0.inDialog || isModal) && Judge.pressable.contains($0.role) }.map(\.name).sorted()
+            ? nil
+            : now.filter {
+                ($0.inDialog || isModal) && Reading.pressRoles.contains($0.role) && !Self.isWindowButton($0.node)
+            }.map(\.name).sorted()
+        // It comes after what it covers, so in a long window it may not have been read.
+        if reader.more, !facts.dialog {
+            let children = target.window.value(kAXChildrenAttribute) as? [Node]
+            facts.dialog = children?.contains { $0.role == kAXSheetRole } ?? true
+        }
         facts.pages = !target.pages.found.isEmpty
         facts.defaultButton = target.window.node(kAXDefaultButtonAttribute).map {
             Reading.label($0, role: kAXButtonRole)
@@ -310,6 +318,14 @@ public actor WindowDesktop<System: MacSystem>: Desktop {
         case .scroll: break
         }
         return facts
+    }
+
+    /// The buttons in the title bar.
+    private static func isWindowButton(_ node: Node) -> Bool {
+        let subroles = [
+            kAXCloseButtonSubrole, kAXMinimizeButtonSubrole, kAXZoomButtonSubrole, kAXFullScreenButtonSubrole,
+        ]
+        return node.string(kAXSubroleAttribute).map(subroles.contains) == true
     }
 
     private func steps(for act: Act, on target: Target) throws -> [Step] {

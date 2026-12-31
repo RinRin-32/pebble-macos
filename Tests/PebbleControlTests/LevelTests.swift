@@ -21,6 +21,7 @@ private func key(_ keys: String, _ facts: Facts, app: String = "x.y") throws -> 
     "Move to Bin", "Don't Save", "Don’t Save", "Share", "Sharing", "Sign", "Sign in", "Log out", "Allow", "I agree",
     "Unlock", "OK", "Yes", "Paste", "Ｓｅｎｄ", "Sénd", "Subscribe", "Check out",
     "送信", "送る", "転送", "返信", "申請", "応募する", "削除", "消す", "捨てる", "ゴミ箱に入れる", "買う", "課金する", "振り込み", "購入手続きへ",
+    "Quit", "Force Quit", "Log Off", "Sleep", "Junk", "Forget This Device", "迷惑メール", "終了", "強制終了",
     "Eject", "Shut Down…", "Restart", "Archive", "Mark as Spam", "Block",
     "取り出す", "システム終了…", "再起動", "アーカイブ", "迷惑メールにする", "ブロック", "ポストする", "シェア", "ツイート", "ログイン", "許可", "ﾛｸﾞｲﾝ", "はい", "OKする",
     "ペースト", "確認する",
@@ -129,9 +130,13 @@ func harmlessWords(_ label: String) {
         func close(_ others: [String]?) -> Level {
             level(.click(.ref("e1"), button: .left, count: 1), Facts(parts: [part], dialogButtons: others))
         }
-        #expect(close([label, "Close button", "Help"]) == .routine)
-        #expect(close([label, "Cancel"]) == .sensitive)
-        #expect(close([label, "戻る"]) == .sensitive)
+        #expect(close([label]) == .routine)
+        #expect(close([label, "Help"]) == .routine)
+        #expect(close([label, "ヘルプ"]) == .routine)
+        // Whatever the other one is called.
+        for other in ["Cancel", "戻る", "Keep Editing", "No", "いいえ", ""] {
+            #expect(close([label, other]) == .sensitive, "\(other)")
+        }
         #expect(close(nil) == .sensitive)
         let facts = Facts(dialog: true, dialogButtons: [label, "Cancel"], defaultButton: label)
         #expect(level(.key(.returnKey), facts) == .sensitive)
@@ -207,7 +212,7 @@ func harmlessWords(_ label: String) {
     }
     // Only in text.
     for keys in [
-        "delete", "forwarddelete", "cmd+x", "cmd+b", "ctrl+k", "ctrl+a", "alt+left", "alt+delete", "e", "space",
+        "delete", "forwarddelete", "cmd+x", "cmd+b", "ctrl+a", "alt+left", "e", "space",
     ] {
         #expect(try key(keys, area) == .routine, "\(keys)")
         #expect(try key(keys, list) == .sensitive, "\(keys)")
@@ -436,4 +441,20 @@ private let byPoint = Act.click(.point(x: 1, y: 1), button: .left, count: 1)
     #expect(!auto(act, Facts(parts: [area()])))
     #expect(try !auto(.key(KeyCombo("e")), Facts(parts: [area()])))
     #expect(try !auto(.key(KeyCombo("delete")), Facts(parts: [area()]), app: notes))
+}
+
+/// A word or a line at once, though nothing is marked.
+@Test func deletingALineAtOnce() throws {
+    for keys in ["cmd+delete", "alt+delete", "alt+forwarddelete", "ctrl+k", "ctrl+shift+k"] {
+        for app in [notes, "com.apple.TextEdit"] {
+            #expect(try key(keys, Facts(parts: [area()]), app: app) == .routine, "\(keys)")
+            #expect(try key(keys, Facts(parts: [area(nil)]), app: app) == .sensitive, "\(keys)")
+            #expect(try !auto(.key(KeyCombo(keys)), Facts(parts: [area()]), app: app), "\(keys)")
+            // The name of a menu entry still counts.
+            #expect(try key(keys, Facts(parts: [area()], menu: "Blorp"), app: app) == .sensitive, "\(keys)")
+        }
+        for app in ["x.y", calculator] {
+            #expect(try key(keys, Facts(parts: [area()]), app: app) == .sensitive, "\(keys)")
+        }
+    }
 }

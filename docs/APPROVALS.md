@@ -79,7 +79,8 @@ sensitive**, also a button with a name it does not know, or without one.
 
 - **Harmless:** tabs, rows of a list, menus and boxes that open, scrolling, text
   fields, and buttons with names such as Back, Search, Cancel or New Note. In a
-  dialog only Cancel and the like, and Close only if there is no Cancel.
+  dialog only Cancel and the like, and Close only if there is
+  no other button but Help.
 - **Sensitive by name**, wherever it stands: sending, buying, deleting, sharing,
   signing in, allowing, archiving, blocking, ejecting, shutting down and so on. The names are known in English and Japanese.
 - **Shortcuts** go by the name of their menu entry, whatever the keys: an entry
@@ -90,6 +91,8 @@ sensitive**, also a button with a name it does not know, or without one.
 - **Keys:** moving, copying, undo and typing in a text field are routine. Return
   is sensitive except in a search field and in Notes and TextEdit, since
   messengers send on it. So is a line break that goes out as a key.
+  Deleting a word or a line at once (alt+delete, cmd+delete, ctrl+k) is routine
+  only in Notes and TextEdit, and never `auto`.
 - **Pasting** is sensitive: the app does not know what the clipboard holds.
 - **Finder:** opening something is sensitive, it can start any app. So are undo
   and redo, which move and delete files. In Notes and TextEdit undo is routine.
@@ -101,12 +104,14 @@ sensitive**, also a button with a name it does not know, or without one.
 A chat on Auto runs a small part of what is routine without asking, in apps that
 are allowed. `check` calls it `auto`:
 
-- opening an app that is Allowed or On its own in Settings, not one allowed once
+- opening an app that is Allowed or On its own in Settings
 - scrolling, everywhere
 - a click into a text by ref, and in a text the arrow keys, home, end, page up and down
 - tabs, and buttons and menu entries named Back, Search, Find, Zoom or Actual Size
 - Calculator: its buttons, digits, return and delete
 - Notes and TextEdit: typing while nothing is marked
+
+In an app that was allowed once the steps can be `auto`, opening it cannot.
 
 Never in a dialog, or in a window that shows a web page, as Electron apps do. All
 else that is routine is asked in the chat: rows of lists, menus, saving, escape,

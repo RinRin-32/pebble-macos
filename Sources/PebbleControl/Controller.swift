@@ -72,8 +72,14 @@ public final class Controller<D: Desktop>: DeviceControl {
         case .end: return .object([:])
         case .listApps: return try await listApps(turn)
         case .open(let app, let screenshot):
+            let opinion = try Opinion(turn.request.params)
+            // Before the question about the app: this was to run unasked.
+            if opinion.needsAuto, !desktop.isBrowser(app), !rules.with({ $0.isBlocked(app) }) {
+                let signer = await desktop.signer(of: app)
+                guard opensInAuto(app, signer, opinion.level) else { throw Self.notAuto }
+            }
             try await askIfNeeded(app, turn)
-            return try await open(app, screenshot: screenshot, try Opinion(turn.request.params), turn)
+            return try await open(app, screenshot: screenshot, opinion, turn)
         case .observe(let app, let screenshot):
             try await askIfNeeded(app, turn)
             return try await look(app, screenshot: screenshot, turn)
@@ -89,7 +95,8 @@ public final class Controller<D: Desktop>: DeviceControl {
                     .stale, "This capture_id was used, is not the latest, or is from before a Stop. Look again.")
             }
             if opinion.level == .sensitive { last.opinion = opinion }
-            return try await perform(act, last, screenshot: screenshot ?? last.screenshot, turn)
+            return try await perform(
+                act, last, needsAuto: opinion.needsAuto, screenshot: screenshot ?? last.screenshot, turn)
         }
     }
 
@@ -200,7 +207,7 @@ public final class Controller<D: Desktop>: DeviceControl {
             app = id
             signer = await desktop.signer(of: id)
             judgement = Judgement(level: .routine, summary: "Open \(Judge.quoted(info.name))")
-            auto = level == .routine && rules.with { $0.isAllowedForGood(id, signer: signer) }
+            auto = opensInAuto(id, signer, level)
         case .act(let act, let capture, _):
             guard let last = await looks.peek(capture, chat: turn.chat.id), last.generation == turn.generation else {
                 throw DeviceError(.stale, "This capture_id is not the latest. Look again.")
@@ -224,13 +231,26 @@ public final class Controller<D: Desktop>: DeviceControl {
         ])
     }
 
+    private func opensInAuto(_ app: String, _ signer: String?, _ level: Level) -> Bool {
+        level == .routine && rules.with { $0.isAllowedForGood(app, signer: signer) }
+    }
+
+    private static var notAuto: DeviceError {
+        DeviceError(.stale, "This may not run by itself any more. Nothing was done. Check it again.")
+    }
+
     /// Asks the person if the act is sensitive. Afterwards everything is
     /// planned and judged again: it has to be the same act on the same thing.
     private func approved(
-        _ act: Act, _ last: Look<D.Target>, _ turn: Turn
+        _ act: Act, _ last: Look<D.Target>, needsAuto: Bool, _ turn: Turn
     ) async throws -> (plan: Plan<D.Step>, until: ContinuousClock.Instant?) {
         let plan = try await desktop.plan(act, on: last.target)
         let judgement = Judge.judge(act, plan.facts, app: last.app)
+        if needsAuto, !judgement.auto || last.opinion.level == .sensitive {
+            // Nothing was done, so pebble can check the same thing again.
+            await looks.keep(last, chat: turn.chat.id)
+            throw Self.notAuto
+        }
         guard max(judgement.level, last.opinion.level) == .sensitive else { return (plan, nil) }
         let action = SensitiveAction(
             app: await info(last.app), window: plan.facts.window,
@@ -274,10 +294,10 @@ public final class Controller<D: Desktop>: DeviceControl {
     }
 
     private func perform(
-        _ act: Act, _ last: Look<D.Target>, screenshot: Bool, _ turn: Turn
+        _ act: Act, _ last: Look<D.Target>, needsAuto: Bool, screenshot: Bool, _ turn: Turn
     ) async throws -> JSONValue {
         try check(turn, app: last.app, signer: last.signer, pebble: last.pebble, screenshot: screenshot)
-        let (plan, until) = try await approved(act, last, turn)
+        let (plan, until) = try await approved(act, last, needsAuto: needsAuto, turn)
         for (sent, step) in plan.steps.enumerated() {
             do {
                 try await desktop.send(step, to: last.target) { event in
