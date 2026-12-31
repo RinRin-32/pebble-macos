@@ -12,7 +12,7 @@ struct ComputerUseTests {
     let touch = FakeTouch()
 
     func make(_ control: FakeControl, on: Bool = true) -> ComputerUse {
-        let computer = ComputerUse(preferences: preferences, authenticator: touch)
+        let computer = ComputerUse(preferences: preferences, authenticator: touch, signer: { _ in "team:A" })
         computer.send = { [sent] in sent.frames.append($0) }
         computer.start { _, _ in control }
         if on { computer.setOn(true) }
@@ -116,7 +116,7 @@ struct ComputerUseTests {
     }
 
     @Test func alwaysIsRememberedAndBlockedIsNeverAsked() async {
-        let computer = ComputerUse(preferences: preferences, authenticator: touch)
+        let computer = ComputerUse(preferences: preferences, authenticator: touch, signer: { _ in "team:A" })
         computer.send = { [sent] in sent.frames.append($0) }
         var asked: [String] = []
         computer.askPerson = { app, _ in
@@ -127,10 +127,9 @@ struct ComputerUseTests {
         computer.setOn(true)
         computer.receive(request("1", app: "com.example.a"))
         #expect(await eventually { sent.frames.count == 1 })
-        #expect(preferences.allowedApps.map(\.bundleID) == ["com.example.a"])
+        #expect(preferences.access("com.example.a") == .allowed)
 
-        computer.block(AppInfo(bundleID: "com.example.a", name: "A"))
-        #expect(preferences.allowedApps.isEmpty)
+        await computer.setAccess(.never, [AppInfo(bundleID: "com.example.a", name: "A")])
         computer.receive(request("2", app: "com.example.a"))
         computer.receive(request("3", app: Preferences.ownBundleID))
         #expect(await eventually { sent.frames.count == 3 })
@@ -139,7 +138,7 @@ struct ComputerUseTests {
     }
 
     @Test func anAnswerAfterStopCountsAsNo() async {
-        let computer = ComputerUse(preferences: preferences, authenticator: touch)
+        let computer = ComputerUse(preferences: preferences, authenticator: touch, signer: { _ in "team:A" })
         computer.askPerson = { _, _ in
             computer.stop()
             return .init(.always)
@@ -148,7 +147,7 @@ struct ComputerUseTests {
         computer.setOn(true)
         computer.receive(request("1", app: "com.example.a"))
         #expect(await eventually { !preferences.stoppedChats.isEmpty })
-        #expect(preferences.allowedApps.isEmpty)
+        #expect(preferences.apps.isEmpty)
     }
 }
 

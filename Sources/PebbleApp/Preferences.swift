@@ -11,8 +11,11 @@ final class Preferences {
     var address: PebbleAddress? { didSet { store.set(address?.url.absoluteString, forKey: "address") } }
     /// Off until switched on by the person.
     var computerUse: Bool { didSet { store.set(computerUse, forKey: "computerUse") } }
-    var allowedApps: [AppInfo] { didSet { save(allowedApps, "allowedApps") } }
-    var blockedApps: [AppInfo] { didSet { save(blockedApps, "blockedApps") } }
+    /// Stays on this Mac: pebble only learns the answer for an app it asks for.
+    var apps: [AppEntry] { didSet { save(apps, "apps") } }
+    /// Stop also ends "on its own" from the list, until computer use is
+    /// switched on again.
+    var ownIsPaused: Bool { didSet { store.set(ownIsPaused, forKey: "ownIsPaused") } }
     /// Kept over a restart: Stop holds until it is undone here.
     var stoppedChats: [ChatSession] { didSet { save(stoppedChats, "stoppedChats") } }
 
@@ -26,19 +29,25 @@ final class Preferences {
         }
         address = store.string(forKey: "address").flatMap(PebbleAddress.init)
         computerUse = store.bool(forKey: "computerUse")
-        allowedApps = Self.load(store, "allowedApps")
-        blockedApps = Self.load(store, "blockedApps")
+        apps = Self.load(store, "apps")
+        ownIsPaused = store.bool(forKey: "ownIsPaused")
         stoppedChats = Self.load(store, "stoppedChats")
     }
 
     /// Our own window shows the approvals, so no agent may ever use it.
-    static let ownBundleID = "io.github.rinrin32.pebble"
+    nonisolated static let ownBundleID = "io.github.rinrin32.pebble"
+
+    func access(_ bundleID: String) -> AppAccess? { apps.first { $0.id == bundleID }?.access }
 
     var controlSettings: ControlSettings {
-        ControlSettings(
-            enabled: computerUse, allowed: Set(allowedApps.map(\.bundleID)),
-            blocked: Set(blockedApps.map(\.bundleID) + [Self.ownBundleID]),
-            stoppedChats: Set(stoppedChats.map(\.id)), pebbleOrigin: address?.originText)
+        let allowed = apps.filter { $0.access != .never }
+        let own = ownIsPaused ? [] : apps.filter { $0.access == .onItsOwn }
+        return ControlSettings(
+            enabled: computerUse, allowed: Set(allowed.map(\.id)),
+            blocked: Set(apps.filter { $0.access == .never }.map(\.id) + [Self.ownBundleID]),
+            stoppedChats: Set(stoppedChats.map(\.id)), pebbleOrigin: address?.originText,
+            onItsOwnApps: Set(own.map(\.id)),
+            signers: Dictionary(allowed.compactMap { e in e.signer.map { (e.id, $0) } }) { a, _ in a })
     }
 
     private func save<T: Encodable>(_ value: T, _ key: String) {

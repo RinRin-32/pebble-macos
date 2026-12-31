@@ -20,7 +20,7 @@ struct ApprovalTests {
     let chat = ChatSession(id: "c", title: "Plan")
 
     init() {
-        computer = ComputerUse(preferences: preferences, authenticator: touch)
+        computer = ComputerUse(preferences: preferences, authenticator: touch, signer: { _ in "team:A" })
         computer.start { [control, closures] ask, authorize in
             closures.ask = ask
             closures.authorize = authorize
@@ -38,11 +38,11 @@ struct ApprovalTests {
         computer.askPerson = { _, _ in .init(answer, onItsOwn: true) }
         touch.answer = false
         #expect(await closures.ask(app, chat) == .no)
-        #expect(preferences.allowedApps.isEmpty && computer.onItsOwn.isEmpty)
+        #expect(preferences.apps.isEmpty && computer.onItsOwn.isEmpty)
 
         touch.answer = true
         #expect(await closures.ask(app, chat) == answer)
-        #expect(preferences.allowedApps == (answer == .always ? [app] : []))
+        #expect(preferences.access(app.bundleID) == (answer == .always ? .allowed : nil))
         #expect(control.settings?.onItsOwn == [mail])
         #expect(touch.reasons.count == 2 && touch.reasons.allSatisfy { $0.contains("Mail") && $0.contains("own") })
     }
@@ -77,9 +77,9 @@ struct ApprovalTests {
 
     @Test func blockingTheAppDuringTheTouchWins() async {
         computer.askPerson = { _, _ in .init(.always) }
-        touch.meanwhile = { [computer, app] in computer.block(app) }
+        touch.meanwhile = { [computer, app] in await computer.setAccess(.never, [app]) }
         #expect(await closures.ask(app, chat) == .no)
-        #expect(preferences.allowedApps.isEmpty)
+        #expect(preferences.access(app.bundleID) == .never)
         #expect(await !closures.authorize(send, chat))
     }
 
@@ -102,6 +102,7 @@ struct ApprovalTests {
     func onItsOwnEnds(_ ending: Ending) async {
         computer.receive(request("1", app: app.bundleID))
         #expect(await eventually { !computer.active.isEmpty })
+        await computer.setAccess(.allowed, [app])
         await computer.setOnItsOwn(true, app, chat)
         #expect(control.settings?.onItsOwn == [mail])
         switch ending {
@@ -109,8 +110,8 @@ struct ApprovalTests {
         case .stop: computer.stop()
         case .off: computer.setOn(false)
         case .disconnected: computer.disconnected()
-        case .removed: computer.removeAllowed(app)
-        case .blocked: computer.block(app)
+        case .removed: await computer.setAccess(nil, [app])
+        case .blocked: await computer.setAccess(.never, [app])
         }
         #expect(await eventually { control.settings?.onItsOwn == [] })
     }

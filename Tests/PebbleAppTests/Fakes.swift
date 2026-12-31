@@ -46,11 +46,11 @@ final class FakeControl: DeviceControl {
     var answer = true
     var reasons: [String] = []
     /// Happens while macOS waits for the finger.
-    var meanwhile: () -> Void = {}
+    var meanwhile: () async -> Void = {}
 
     func confirm(_ reason: String) async -> Bool {
         reasons.append(reason)
-        meanwhile()
+        await meanwhile()
         return answer
     }
 }

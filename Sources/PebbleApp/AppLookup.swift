@@ -1,4 +1,5 @@
 import AppKit
+import PebbleControl
 import PebbleProtocol
 
 @MainActor
@@ -15,14 +16,7 @@ enum AppLookup {
         return NSWorkspace.shared.icon(forFile: url.path)
     }
 
-    /// Lets the person pick an app from the Applications folder.
-    static func choose() -> AppInfo? {
-        let panel = NSOpenPanel()
-        panel.directoryURL = URL(filePath: "/Applications")
-        panel.allowedContentTypes = [.application]
-        panel.prompt = "Block"
-        guard panel.runModal() == .OK, let url = panel.url, let id = Bundle(url: url)?.bundleIdentifier
-        else { return nil }
-        return AppInfo(bundleID: id, name: name(id))
+    static func signer(_ bundleID: String) -> String? {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID).flatMap(AppSigner.of)
     }
 }

@@ -20,7 +20,7 @@ small servers on localhost.
 | Rule in [SAFETY.md](SAFETY.md) | Tests |
 |---|---|
 | 1 off until switched on | `offByDefault`, `offUntilSwitchedOn`, `switchingOffAnswersEverything` |
-| 2 the Mac asks with Touch ID, blocked is never asked | `ApprovalTests`, `asking`, `noQuestionForWhatCanNeverBe`, `alwaysIsRememberedAndBlockedIsNeverAsked`, `blocked` |
+| 2 the Mac asks with Touch ID, blocked is never asked | `ApprovalTests`, `AppListTests`, `asking`, `noQuestionForWhatCanNeverBe`, `alwaysIsRememberedAndBlockedIsNeverAsked`, `blocked` |
 | 3 only the allowed app's window | `aCaptureWorksOnce`, `findingTheWindow` |
 | 4 Stop | `stopHoldsUntilAllowedAgain`, `stopInTheMiddleOfALongText`, `stopWhileAskingBeatsTheAnswer`, `anAnswerAfterStopCountsAsNo`, `preferencesSurviveARestart` |
 | 5 visible while active | `theMenuBarShowsAnActiveChatWithStop`, `endFinishesTheChat` |
@@ -57,8 +57,10 @@ touching any app.
    does not answer it, and it goes away after 30 seconds. "Once…" and "Always…"
    lead to Touch ID; cancelling that is a no. The same for `click`, which shows a
    made-up sensitive action. Try it once with the lid closed.
-8. Stop the fake pebble: Reload shows the page with Retry. Start it: the app
+8. Settings, "Add Apps…": add two apps with one touch, change one to "Never"
+   without a touch and back with one. Terminal is greyed out.
+9. Stop the fake pebble: Reload shows the page with Retry. Start it: the app
    connects again by itself.
-9. Without `PEBBLE_DEMO_CONTROL`, with both permissions granted, and only on
-   Calculator: `observe` shows its window. `swift run pebble-try` does the same
-   without the app.
+10. Without `PEBBLE_DEMO_CONTROL`, with both permissions granted, and only on
+    Calculator: `observe` shows its window. `swift run pebble-try` does the same
+    without the app.
