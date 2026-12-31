@@ -92,6 +92,7 @@ sensitive**, also a button with a name it does not know, or without one.
 A chat on Auto runs a small part of what is routine without asking, in apps that
 are allowed. `check` calls it `auto`:
 
+- opening an app that is Allowed or On its own in Settings, not one allowed once
 - scrolling, everywhere
 - a click into a text by ref, and in a text the arrow keys, home, end, page up and down
 - tabs, and buttons and menu entries named Back, Search, Find, Zoom or Actual Size
@@ -100,7 +101,7 @@ are allowed. `check` calls it `auto`:
 
 Never in a dialog, or in a window that shows a web page, as Electron apps do. All
 else that is routine is asked in the chat: rows of lists, menus, saving, escape,
-return in a search field, opening an app. So are arrow keys on sliders, radio buttons,
+return in a search field, opening an app that is not on the list. So are arrow keys on sliders, radio buttons,
 pop-ups and steppers.
 
 ## Limits

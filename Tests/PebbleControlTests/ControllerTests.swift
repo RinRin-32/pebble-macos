@@ -782,9 +782,29 @@ private final class Counter: @unchecked Sendable {
     let id = await control.look().id
     #expect(try await auto(id, "sensitive") == .bool(false))
     #expect(try await auto(id) == .bool(false))
-    // Opening an app is routine, but asked.
-    let open: [String: JSONValue] = [
-        "action": .string("open"), "level": .string("routine"), "params": .object(["app": .string(app)]),
-    ]
-    #expect(try await control.handle(request(.check, open)).get()["auto"] == .bool(false))
+}
+
+/// Opening is `auto` only for what the person put on the list.
+@Test func openingInAuto() async throws {
+    let mac = FakeMac()
+    func auto(_ settings: ControlSettings, _ level: String = "routine") async throws -> JSONValue? {
+        // "Once" for this chat, if it is asked.
+        let control = controller(mac, settings, ask: .once)
+        _ = await control.look()
+        let check: [String: JSONValue] = [
+            "action": .string("open"), "level": .string(level), "params": .object(["app": .string(app)]),
+        ]
+        return try await control.handle(request(.check, check)).get()["auto"]
+    }
+    let allowed = settings(enabled: true, allowed: [app])
+    #expect(try await auto(allowed) == .bool(true))
+    #expect(try await auto(settings(enabled: true, allowed: [app], onItsOwnApps: [app])) == .bool(true))
+    #expect(try await auto(allowed, "sensitive") == .bool(false))
+    #expect(try await auto(settings(enabled: true)) == .bool(false))
+    #expect(try await auto(settings(enabled: true, allowed: ["x.y"])) == .bool(false))
+    // Another app under the same id, or one without a signer.
+    for other in ["team:OTHER", nil] {
+        (mac.signedBy, mac.windowOf) = (other, other)
+        #expect(try await auto(allowed) == .bool(false))
+    }
 }

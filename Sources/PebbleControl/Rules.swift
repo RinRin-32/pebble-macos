@@ -59,7 +59,8 @@ struct Rules {
         BlockedApps.contains(app) || Self.lower(settings.blocked).contains(app.lowercased())
     }
 
-    private func isAllowedForGood(_ app: String, signer: String?) -> Bool {
+    /// On the person's list, and still signed by the same. Not "Once".
+    func isAllowedForGood(_ app: String, signer: String?) -> Bool {
         let known = settings.signers.first { $0.key.lowercased() == app.lowercased() }?.value
         return signer != nil && signer == known && Self.lower(settings.allowed).contains(app.lowercased())
     }

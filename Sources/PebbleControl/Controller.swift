@@ -200,6 +200,7 @@ public final class Controller<D: Desktop>: DeviceControl {
             app = id
             signer = await desktop.signer(of: id)
             judgement = Judgement(level: .routine, summary: "Open \(Judge.quoted(info.name))")
+            auto = level == .routine && rules.with { $0.isAllowedForGood(id, signer: signer) }
         case .act(let act, let capture, _):
             guard let last = await looks.peek(capture, chat: turn.chat.id), last.generation == turn.generation else {
                 throw DeviceError(.stale, "This capture_id is not the latest. Look again.")

@@ -85,7 +85,8 @@ does the following:
 
 "Runs" for an app on its own needs a confident judge, as before. `auto` is true
 for a small part of what is routine, listed in [APPROVALS.md](APPROVALS.md), and
-never for something sensitive or for `open`. Missing counts as false. It holds
+never for something sensitive. For `open` it is true if the app is Allowed or On
+its own in Settings, by the same signer. Missing counts as false. It holds
 for the window as it was at `check`: the app judges the level again when the
 action arrives, but does not know the mode of the chat.
 
