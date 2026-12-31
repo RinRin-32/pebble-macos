@@ -44,11 +44,14 @@ public struct AXNode: UINode, @unchecked Sendable {
 
     public func perform(_ action: String) -> AXError { AXUIElementPerformAction(raw, action as CFString) }
 
-    private static func convert(_ value: CFTypeRef) -> Any? {
+    static func convert(_ value: CFTypeRef) -> Any? {
         switch CFGetTypeID(value) {
         case CFNullGetTypeID(): return nil
         case AXUIElementGetTypeID(): return AXNode(value as! AXUIElement)
-        case CFArrayGetTypeID(): return (value as? [CFTypeRef])?.compactMap { convert($0) as? AXNode }
+        case CFArrayGetTypeID():
+            let list = value as? [CFTypeRef] ?? []
+            let nodes = list.compactMap { convert($0) as? AXNode }
+            return nodes.count == list.count ? nodes : Unreadable()
         case AXValueGetTypeID():
             let value = value as! AXValue
             switch AXValueGetType(value) {

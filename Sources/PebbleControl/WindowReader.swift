@@ -23,6 +23,8 @@ struct WindowReader<Node: UINode> {
     private(set) var seen: [String: Seen<Node>] = [:]
     /// Whether something was left out: a limit was reached, or a part did not answer.
     private(set) var more = false
+    /// The web pages met on the way. The search has to know them all.
+    private(set) var pages: [Node] = []
     private var visited = 0
     private let end = ContinuousClock.now + Reading.maxTime
 
@@ -49,6 +51,7 @@ struct WindowReader<Node: UINode> {
         visited += 1
         let role = found[kAXRoleAttribute] as? String ?? ""
         let isPage = role == Reading.pageRole
+        if isPage { pages.append(node) }
         let secure = Reading.isSecure(found)
         let frame = Node.frame(found)
         var clip = clip
@@ -103,10 +106,6 @@ enum Reading {
     static let maxText = 300
 
     static let pageRole = "AXWebArea"
-    /// Elements that never hold a web page.
-    static let leaves: Set<String> = [
-        kAXStaticTextRole, kAXImageRole, kAXTextFieldRole, kAXScrollBarRole, kAXMenuItemRole, kAXSliderRole,
-    ]
     static let attributes = [
         kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
         kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute,

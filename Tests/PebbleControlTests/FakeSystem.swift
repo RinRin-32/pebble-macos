@@ -15,6 +15,7 @@ final class FakeNode: UINode, @unchecked Sendable {
     var pid: pid_t? = 7
     var answers = true
     var onSet: ((String, Any) -> Void)?
+    var onRead: (([String]) -> Void)?
 
     init(
         _ role: String, _ title: String? = nil, _ frame: CGRect = .zero, value: Any? = nil, subrole: String? = nil,
@@ -40,6 +41,10 @@ final class FakeNode: UINode, @unchecked Sendable {
     var done: [String] { lock.withLock { _done } }
 
     func values(_ names: [String]) -> [String: Any]? {
+        onRead?(names)
+        return read(names)
+    }
+    private func read(_ names: [String]) -> [String: Any]? {
         lock.withLock {
             _read.formUnion(names)
             guard answers else { return nil }

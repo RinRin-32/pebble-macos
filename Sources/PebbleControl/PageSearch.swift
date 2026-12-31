@@ -37,7 +37,8 @@ struct PageSearch<Node: UINode> {
                     "This window shows a file dialog or a part of another app. The person has to do this step.")
             }
             if role == Reading.pageRole { pages.append(node) }
-            if !Reading.leaves.contains(role) { open += found[kAXChildrenAttribute] as? [Node] ?? [] }
+            // Below every kind of element: a page can sit in any of them.
+            open += found[kAXChildrenAttribute] as? [Node] ?? []
         }
     }
 }
