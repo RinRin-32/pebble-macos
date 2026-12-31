@@ -20,6 +20,7 @@ public enum Act: Equatable, Sendable {
 
 enum Command: Equatable {
     case listApps
+    case open(app: String, screenshot: Bool)
     case observe(app: String, screenshot: Bool)
     /// `screenshot`: whether to answer with a picture; nil is as in the last look.
     case act(Act, capture: String, screenshot: Bool?)
@@ -35,6 +36,7 @@ enum Command: Equatable {
         switch action {
         case .listApps: self = .listApps
         case .end: self = .end
+        case .open: self = .open(app: try need(params.app, "app"), screenshot: params.screenshot ?? false)
         case .observe:
             self = .observe(app: try need(params.app, "app"), screenshot: params.screenshot ?? false)
         case .click:

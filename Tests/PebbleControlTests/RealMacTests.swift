@@ -69,3 +69,9 @@ import Testing
     #expect((AXNode.convert([node] as CFArray) as? [AXNode])?.count == 1)
     #expect(AXNode.convert([node, "?" as CFString] as CFArray) is Unreadable)
 }
+
+@Test func appsOpenInTheBackground() {
+    #expect(!RealMac.inBackground.activates)
+    #expect(!RealMac.inBackground.addsToRecentItems)
+    #expect(!RealMac.inBackground.createsNewApplicationInstance)
+}

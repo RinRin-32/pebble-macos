@@ -14,7 +14,8 @@ server.
 3. A session sees and touches **only the window of the allowed app**. Never the
    whole screen, never another app's window. Before every action the target
    process and window are checked again. Shortcuts and menu entries that lead to
-   other apps, such as Services and the Apple menu, are refused.
+   other apps, such as Services and the Apple menu, are refused. Opening an app
+   follows the same rules as using it, and never passes it a file or an address.
 4. **Stop** is always one click in the menu bar, and a global shortcut. It takes
    effect before the next event is sent, and holds until undone on the Mac. What
    a chat saw or was allowed once before that does not count afterwards.

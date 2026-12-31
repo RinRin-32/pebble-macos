@@ -7,7 +7,7 @@ import PebbleProtocol
 // as a request from pebble.
 let testApps = ["com.apple.calculator", "io.github.rinrin32.pebble.testapp"]
 let help = """
-    apps | look | shot <file.jpg> | click <ref> | click <x> <y> | right <ref> | double <ref>
+    apps | open | look | shot <file.jpg> | click <ref> | click <x> <y> | right <ref> | double <ref>
     type <text> | into <ref> <text> | key <keys> | scroll <direction> [ref] | stop [after ms] | allow | quit
     """
 
@@ -31,7 +31,7 @@ var number = 0
 
 @MainActor func send(_ action: Action, _ params: [String: JSONValue] = [:]) async -> JSONValue? {
     var params = params
-    if action.acts { params["capture_id"] = .string(capture) }
+    if action.acts, action != .open { params["capture_id"] = .string(capture) }
     number += 1
     let start = ContinuousClock.now
     let request = DeviceRequest(
@@ -67,6 +67,7 @@ while let line = readLine() {
     case "apps":
         guard case .array(let apps)? = await send(.listApps)?["apps"] else { continue }
         for app in apps { print("  \(app["bundle_id"]?.string ?? "") \(app["access"]?.string ?? "")") }
+    case "open": show(await send(.open, ["app": .string(app)]))
     case "look": show(await send(.observe, ["app": .string(app)]))
     case "shot":
         let data = await send(.observe, ["app": .string(app), "screenshot": .bool(true)])

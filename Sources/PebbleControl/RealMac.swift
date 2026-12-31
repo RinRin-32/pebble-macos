@@ -40,6 +40,23 @@ public struct RealMac: MacSystem {
         return found.values.sorted { $0.info.name.localizedStandardCompare($1.info.name) == .orderedAscending }
     }
 
+    public func open(bundleID: String) -> Bool {
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.bundleURL
+        guard let url = running ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID),
+            Bundle(url: url)?.bundleIdentifier?.lowercased() == bundleID.lowercased()
+        else { return false }
+        // Whether it worked shows in its window. macOS may ask the person first.
+        NSWorkspace.shared.openApplication(at: url, configuration: Self.inBackground, completionHandler: nil)
+        return true
+    }
+
+    static var inBackground: NSWorkspace.OpenConfiguration {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        configuration.addsToRecentItems = false
+        return configuration
+    }
+
     public func process(bundleID: String) -> MacProcess? {
         NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
             .first { !$0.isTerminated }.flatMap(Self.process)

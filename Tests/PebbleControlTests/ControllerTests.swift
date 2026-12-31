@@ -17,6 +17,9 @@ private final class FakeMac: Desktop, @unchecked Sendable {
     var stale = false
     var onLook: (@Sendable () -> Void)?
     var pebble: String?
+    /// How many looks fail before the window is there.
+    var windowAfter = 0
+    var beforeOpen: (@Sendable () -> Void)?
 
     var events: [String] { lock.withLock { _events } }
     var isLocked: Bool {
@@ -38,9 +41,18 @@ private final class FakeMac: Desktop, @unchecked Sendable {
         ]
     }
 
+    func open(_ app: String, gate: Gate) async throws {
+        beforeOpen?()
+        try gate { lock.withLock { _events.append("open \(app)") } }
+    }
+
     func look(at app: String, screenshot: Bool, pebble: String?) async throws -> (View, Target) {
         self.pebble = pebble
         onLook?()
+        if windowAfter > 0 {
+            windowAfter -= 1
+            throw DeviceError(.failed, "No window.")
+        }
         let elements = [Element(ref: "e1", role: "button", name: "7", x: 1, y: 2, w: 3, h: 4)]
         let jpeg = screenshot ? Data([1, 2, 3]) : nil
         return (View(window: "W", width: 10, height: 20, elements: elements, jpeg: jpeg), Target())
@@ -59,9 +71,10 @@ private final class FakeMac: Desktop, @unchecked Sendable {
 }
 
 private func controller(
-    _ mac: FakeMac, _ settings: ControlSettings = .init(enabled: true, allowed: [app]), ask: AccessAnswer = .no
+    _ mac: FakeMac, _ settings: ControlSettings = .init(enabled: true, allowed: [app]), ask: AccessAnswer = .no,
+    start: Duration = .seconds(10)
 ) -> Controller<FakeMac> {
-    let control = Controller(desktop: mac, settle: .zero) { _, _ in ask }
+    let control = Controller(desktop: mac, settle: .zero, start: start) { _, _ in ask }
     control.update(settings)
     return control
 }
@@ -319,4 +332,54 @@ func whatChangesDuringAnActionEndsIt(_ reason: ErrorCode) async {
     mac.isLocked = true
     #expect(await controller(mac).look().code == .locked)
     #expect(await controller(mac).handle(request(.listApps)).code == .locked)
+}
+
+private func open(_ id: String = app, screenshot: Bool = false) -> DeviceRequest {
+    request(.open, ["app": .string(id), "screenshot": .bool(screenshot)])
+}
+
+@Test func openingWaitsForTheWindow() async throws {
+    let mac = FakeMac()
+    mac.windowAfter = 3
+    let control = controller(mac)
+    let look = await control.handle(open(screenshot: true))
+    #expect(try look.get()["screenshot"]?.string == "AQID")
+    #expect(await control.type("x", look).code == nil)
+    #expect(mac.events == ["open \(app)", "x"])
+}
+
+@Test func anAppWithoutAWindow() async {
+    let mac = FakeMac()
+    mac.windowAfter = .max
+    #expect(await controller(mac, start: .zero).handle(open()).code == .failed)
+}
+
+@Test func openingFollowsTheRulesOfTheApp() async {
+    let mac = FakeMac()
+    let on = ControlSettings(enabled: true)
+    #expect(await controller(mac, .init(allowed: [app])).handle(open()).code == .off)
+    #expect(await controller(mac, on, ask: .no).handle(open()).code == .denied)
+    #expect(await controller(mac, on, ask: .once).handle(open("com.apple.Terminal")).code == .blocked)
+    #expect(await controller(mac, on, ask: .once).handle(open("org.browser")).code == .blocked)
+    #expect(await controller(mac, on, ask: .once).handle(open("made.up")).code == .failed)
+    mac.permissions = Permissions(screen: false, accessibility: true)
+    #expect(await controller(mac).handle(open(screenshot: true)).code == .permission)
+    #expect(mac.events.isEmpty)
+    #expect(await controller(mac, on, ask: .once).handle(open()).code == nil)
+    #expect(mac.events == ["open \(app)"])
+}
+
+@Test func aStopBeforeOrAfterOpening() async {
+    let stop = ControlSettings(enabled: false, allowed: [app])
+    let mac = FakeMac()
+    var control = controller(mac)
+    mac.beforeOpen = { [control] in control.update(stop) }
+    #expect(await control.handle(open()).code == .off)
+    #expect(mac.events.isEmpty)
+    // While waiting for the window.
+    mac.beforeOpen = nil
+    mac.windowAfter = .max
+    control = controller(mac)
+    mac.onLook = { [control] in control.update(stop) }
+    #expect(await control.handle(open()).code == .off)
 }
