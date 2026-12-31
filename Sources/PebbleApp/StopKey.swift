@@ -7,6 +7,12 @@ final class StopKey {
     static let label = "⌃⌥⌘ and the period key"
     /// False when another app already has the shortcut.
     private(set) var isRegistered = false
+    /// How to stop, for Settings.
+    static func hint(isRegistered: Bool) -> String {
+        isRegistered
+            ? "To stop it at any time, press \(label)."
+            : "To stop it at any time, use the menu bar. Another app has taken the shortcut \(label)."
+    }
     private var hotKey: EventHotKeyRef?
     fileprivate let action: () -> Void
 

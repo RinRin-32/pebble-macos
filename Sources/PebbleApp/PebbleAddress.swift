@@ -79,3 +79,11 @@ private struct Origin: Equatable {
 
     var isLocalhost: Bool { ["localhost", "127.0.0.1", "::1"].contains(host) }
 }
+
+extension PebbleAddress {
+    /// "pebble" only for pebble's own pages, else the site that is shown.
+    func windowTitle(for url: URL?) -> String {
+        guard let url, !contains(url), let host = url.host(), !host.isEmpty else { return "pebble" }
+        return host
+    }
+}

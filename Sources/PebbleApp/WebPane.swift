@@ -27,6 +27,13 @@ final class WebPane: NSObject {
     /// Finished downloads move from a temporary file to the chosen place.
     private var downloads: [ObjectIdentifier: (temporary: URL, final: URL)] = [:]
     fileprivate var closeWindow: () -> Void = {}
+    /// The first pane saves what its windows download: they may close before.
+    private weak var opener: WebPane?
+    /// Shows a dialog of the page. Without a window it counts as cancelled.
+    lazy var showDialog: @MainActor (NSAlert) async -> NSApplication.ModalResponse = { [weak self] alert in
+        guard let window = self?.view.window else { return .cancel }
+        return await alert.beginSheetModal(for: window)
+    }
 
     init(address: PebbleAddress, configuration: WKWebViewConfiguration? = nil) {
         self.address = address
@@ -59,6 +66,15 @@ final class WebPane: NSObject {
         }
     }
 
+    /// Ends the page and every window it opened.
+    func close() {
+        for child in Array(children.values) {
+            child.pane.close()
+            child.window.close()
+        }
+        webView.stopLoading()
+    }
+
     private func retry() {
         // The page that failed, when it was one of pebble's.
         let url = address.contains(webView.url) ? webView.url! : address.url
@@ -79,16 +95,12 @@ final class WebPane: NSObject {
         cover = page
     }
 
-    private func alert(_ text: String) -> NSAlert {
+    /// Named after the site that asks: a sign-in page is not pebble.
+    private func alert(_ text: String, from host: String) -> NSAlert {
         let alert = NSAlert()
-        alert.messageText = address.host
+        alert.messageText = host.isEmpty ? "Unknown site" : host
         alert.informativeText = text
         return alert
-    }
-
-    private func run(_ alert: NSAlert) async -> NSApplication.ModalResponse {
-        guard let window = view.window else { return .cancel }
-        return await alert.beginSheetModal(for: window)
     }
 }
 
@@ -160,7 +172,10 @@ extension WebPane: WKNavigationDelegate {
         return !response.canShowMIMEType || disposition.hasPrefix("attachment") ? .download : .allow
     }
 
-    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { show(problem: nil) }
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        show(problem: nil)
+        view.window?.title = address.windowTitle(for: webView.url)
+    }
 
     func webView(
         _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error
@@ -176,11 +191,11 @@ extension WebPane: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-        download.delegate = self
+        download.delegate = opener ?? self
     }
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-        download.delegate = self
+        download.delegate = opener ?? self
     }
 }
 
@@ -190,8 +205,8 @@ extension WebPane: WKUIDelegate {
         for action: WKNavigationAction, windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
         let url = action.request.url
-        // One window or browser page for one click, and never many.
-        guard clicks.useClick(), children.count < Self.mostChildren else { return nil }
+        // One window or browser page for one click.
+        guard clicks.useClick() else { return nil }
         let blank = url == nil || url?.absoluteString.isEmpty == true
         // A copy: a new window does not change where this one is.
         var policy = policy
@@ -202,14 +217,16 @@ extension WebPane: WKUIDelegate {
             return nil
         case .allow: break
         }
+        guard children.count < Self.mostChildren else { return nil }
         let pane = WebPane(address: address, configuration: configuration)
+        pane.opener = opener ?? self
         pane.openSettings = openSettings
         pane.openInBrowser = openInBrowser
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.title = address.host
+        window.title = address.windowTitle(for: url)
         window.contentView = pane.view
         window.delegate = self
         window.center()
@@ -244,30 +261,30 @@ extension WebPane: WKUIDelegate {
     func webView(
         _ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo
     ) async {
-        _ = await run(alert(message))
+        _ = await showDialog(alert(message, from: frame.securityOrigin.host))
     }
 
     func webView(
         _ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo
     ) async -> Bool {
-        let alert = alert(message)
+        let alert = alert(message, from: frame.securityOrigin.host)
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "Cancel")
-        return await run(alert) == .alertFirstButtonReturn
+        return await showDialog(alert) == .alertFirstButtonReturn
     }
 
     func webView(
         _ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
         initiatedByFrame frame: WKFrameInfo
     ) async -> String? {
-        let alert = alert(prompt)
+        let alert = alert(prompt, from: frame.securityOrigin.host)
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "Cancel")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
         field.stringValue = defaultText ?? ""
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
-        return await run(alert) == .alertFirstButtonReturn ? field.stringValue : nil
+        return await showDialog(alert) == .alertFirstButtonReturn ? field.stringValue : nil
     }
 }
 
@@ -309,7 +326,7 @@ extension WebPane: WKDownloadDelegate {
     }
 
     private func downloadFailed(_ error: any Error) {
-        let alert = alert("The file could not be saved. \(error.localizedDescription)")
-        Task { _ = await run(alert) }
+        let alert = alert("The file could not be saved. \(error.localizedDescription)", from: address.host)
+        Task { _ = await showDialog(alert) }
     }
 }

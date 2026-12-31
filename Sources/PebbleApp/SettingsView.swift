@@ -6,6 +6,7 @@ struct SettingsView: View {
     let computer: ComputerUse
     let connection: DeviceConnection
     let permissions: SystemPermissions
+    let hasStopKey: Bool
     let saveAddress: (PebbleAddress) -> Void
 
     var body: some View {
@@ -23,7 +24,7 @@ struct SettingsView: View {
                 Toggle(isOn: Binding(get: { computer.isOn }, set: { computer.setOn($0) })) {
                     Text("Let pebble use apps on this Mac")
                     Text(
-                        "Pebble asks before it uses an app for the first time. To stop it at any time, press \(StopKey.label)."
+                        "Pebble asks before it uses an app for the first time. \(StopKey.hint(isRegistered: hasStopKey))"
                     )
                 }
                 if preferences.isStopped {
