@@ -17,9 +17,7 @@ struct AppRow: View {
     let computer: ComputerUse
 
     var body: some View {
-        SettingsRow(title: entry.app.name, note: note, warning: warning) {
-            AppLabel(app: entry.app)
-        } control: {
+        LabeledContent {
             Picker("Access for \(entry.app.name)", selection: access) {
                 ForEach(AppAccess.allCases.reversed(), id: \.self) { access in
                     Text(access.title).tag(access).selectionDisabled(isPending && access > entry.access)
@@ -34,6 +32,11 @@ struct AppRow: View {
             .accessibilityLabel("Remove \(entry.app.name)")
             // For a blocked app this is more access.
             .disabled(isPending && entry.access == .never)
+        } label: {
+            HStack {
+                AppLabel(app: entry.app)
+                RowText(title: entry.app.name, note: note, warning: warning)
+            }
         }
     }
 

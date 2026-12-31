@@ -17,12 +17,6 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .entries: "calendar"
         }
     }
-
-    /// The one `steps` further, for the arrow keys. Stays at the ends.
-    func moved(by steps: Int) -> Self {
-        let all = Self.allCases
-        return all[min(max(all.firstIndex(of: self)! + steps, 0), all.count - 1)]
-    }
 }
 
 /// What is typed but not saved. Stays when another section is shown, but not
@@ -47,54 +41,34 @@ struct SettingsView: View {
     let hasStopKey: Bool
     let typedAddress: TypedAddress
     let saveAddress: (PebbleAddress) -> Void
+    /// The window is called like the section.
+    let showTitle: (String) -> Void
     @State var section = SettingsSection.general
 
     var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-            Color.hair.frame(width: 1)
-            page.frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Always both columns: there is no button to bring the sidebar back.
+        NavigationSplitView(columnVisibility: .constant(.all)) {
+            List(SettingsSection.allCases, selection: shown) { item in
+                Label(item.rawValue, systemImage: item.symbol)
+                    .badge(needsAttention(item) ? Text(Image(systemName: "exclamationmark.circle.fill")) : nil)
+                    .accessibilityHint(needsAttention(item) ? "Needs attention" : "")
+                    .listItemTint(.monochrome)
+            }
+            // Before the width, or the width does not count.
+            .toolbar(removing: .sidebarToggle)
+            .navigationSplitViewColumnWidth(250)
+        } detail: {
+            page.formStyle(.grouped)
         }
-        .ignoresSafeArea()
-        .frame(minWidth: 816, minHeight: 480)
+        .tint(.moss)
+        .frame(minWidth: 740, minHeight: 480)
         .task { await entries.refresh() }
+        .onChange(of: section) { showTitle(section.rawValue) }
     }
 
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("Settings").font(.title2.bold()).padding(.leading, 10).padding(.bottom, 10)
-                .accessibilityAddTraits(.isHeader)
-            ForEach(SettingsSection.allCases) { item in
-                Button {
-                    section = item
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: item.symbol).frame(width: 20)
-                            .foregroundStyle(section == item ? Color.moss : .secondary)
-                        Text(item.rawValue).lineLimit(1).fontWeight(section == item ? .semibold : .regular)
-                        Spacer(minLength: 0)
-                        if needsAttention(item) {
-                            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Color.warning)
-                                .accessibilityLabel("Needs attention")
-                        }
-                    }
-                    .padding(.horizontal, 10).frame(height: 34)
-                    .background(section == item ? Color.chosen : .clear, in: .rect(cornerRadius: 8))
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(section == item ? .isSelected : [])
-            }
-            Spacer()
-        }
-        // Room for the window's buttons.
-        .padding(.top, 48).padding(.horizontal, 12)
-        .frame(width: 266)
-        .background(Color.card)
-        .onMoveCommand { direction in
-            if direction == .up { section = section.moved(by: -1) }
-            if direction == .down { section = section.moved(by: 1) }
-        }
+    /// A click beside the entries does not leave the window empty.
+    private var shown: Binding<SettingsSection?> {
+        Binding(get: { section }, set: { if let new = $0 { section = new } })
     }
 
     private func needsAttention(_ section: SettingsSection) -> Bool {
@@ -130,18 +104,23 @@ private struct GeneralSettings: View {
     let saveAddress: (PebbleAddress) -> Void
 
     var body: some View {
-        SettingsPage(title: "General", note: "Which pebble this Mac belongs to.") {
-            SettingsCard(title: "Address", note: "Your login is sent only to this address.") {
-                AddressForm(text: $address, save: saveAddress).padding(16)
+        Form {
+            Section {
+                AddressForm(text: $address, save: saveAddress)
+            } header: {
+                Text("Address")
+            } footer: {
+                Text("Your login is sent only to this address.")
             }
-            SettingsCard {
-                SettingsRow("Connection", note: connection.state.text) {
+            Section {
+                LabeledContent {
                     if connection.state.waitsForPerson {
                         Button("Connect") { connection.reconnect() }
                     } else if connection.state == .connected {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.moss)
-                            .accessibilityHidden(true)
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint).accessibilityHidden(true)
                     }
+                } label: {
+                    RowText(title: "Connection", note: connection.state.text)
                 }
             }
         }
@@ -155,38 +134,49 @@ private struct ComputerSettings: View {
     let hasStopKey: Bool
 
     var body: some View {
-        SettingsPage(title: "Computer use", note: "Pebble works in the Mac apps you allow.") {
-            if preferences.isStopped {
-                SettingsNotice(text: "Stopped. No chat can use this Mac until you switch it on again.")
+        Form {
+            if !warnings.isEmpty {
+                Section { ForEach(warnings, id: \.self) { Warning(text: $0) } }
             }
-            if preferences.listsAreDamaged {
-                SettingsNotice(
-                    text: "Part of the app list could not be read, so computer use was switched off. "
-                        + "Check your apps before you switch it on.")
+            Section {
+                Toggle(isOn: Binding(get: { computer.isOn }, set: { computer.setOn($0) })) {
+                    Text("Let pebble use apps on this Mac")
+                    Text("It asks before it uses an app for the first time.")
+                }
+                Toggle(isOn: Binding(get: { preferences.showsLive }, set: { preferences.showsLive = $0 })) {
+                    Text("Show what the agent sees")
+                    Text("A small window on top while pebble uses an app.")
+                }
+            } footer: {
+                Text(StopKey.hint(isRegistered: hasStopKey))
             }
-            if computer.isOn, let warning = permissions.warning { SettingsNotice(text: "Not ready: \(warning).") }
-            SettingsCard(note: StopKey.hint(isRegistered: hasStopKey)) {
-                SwitchRow(
-                    title: "Let pebble use apps on this Mac",
-                    note: "It asks before it uses an app for the first time.",
-                    isOn: Binding(get: { computer.isOn }, set: { computer.setOn($0) }))
-                SwitchRow(
-                    title: "Show what the agent sees", note: "A small window on top while pebble uses an app.",
-                    isOn: Binding(get: { preferences.showsLive }, set: { preferences.showsLive = $0 }))
-            }
-            SettingsCard(title: "What macOS has to allow") {
+            Section("What macOS has to allow") {
                 ForEach(SystemPermissions.Kind.allCases) { kind in
-                    SettingsRow(kind.rawValue, note: kind.purpose, warning: permissions.help(kind)) {
+                    LabeledContent {
                         if permissions.isGranted(kind) {
-                            Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(Color.moss)
+                            Text("Allowed")
                         } else {
                             Button("Open System Settings…") { permissions.openSettings(kind) }
                                 .accessibilityLabel("Open System Settings for \(kind.rawValue)")
                         }
+                    } label: {
+                        RowText(title: kind.rawValue, note: kind.purpose, warning: permissions.help(kind))
                     }
                 }
             }
         }
+    }
+
+    private var warnings: [String] {
+        var all: [String] = []
+        if preferences.isStopped { all.append("Stopped. No chat can use this Mac until you switch it on again.") }
+        if preferences.listsAreDamaged {
+            all.append(
+                "Part of the app list could not be read, so computer use was switched off. "
+                    + "Check your apps before you switch it on.")
+        }
+        if computer.isOn, let warning = permissions.warning { all.append("Not ready: \(warning).") }
+        return all
     }
 }
 
@@ -196,24 +186,26 @@ private struct AppSettings: View {
     @State private var isAdding = false
 
     var body: some View {
-        SettingsPage(title: "Apps", note: "The Mac asks about every app that is not here.") {
+        Form {
             if computer.isOn, computer.needsConfirmation {
-                SettingsCard {
-                    SettingsRow(
-                        "Not confirmed since the start", warning: "Until then the Mac asks about each app."
-                    ) {
-                        Button("Confirm…") { Task { await computer.confirmSaved() } }
-                    }
+                LabeledContent {
+                    Button("Confirm…") { Task { await computer.confirmSaved() } }
+                } label: {
+                    RowText(title: "Not confirmed since the start", warning: "Until then the Mac asks about each app.")
                 }
             }
-            SettingsCard(
-                note: "More access takes Touch ID. Sending, buying, deleting and the like take it in every app."
-            ) {
-                if preferences.apps.isEmpty { SettingsRow("None yet") { EmptyView() } }
+            Section {
+                if preferences.apps.isEmpty { Text("None yet").foregroundStyle(.secondary) }
                 ForEach(preferences.apps) { AppRow(entry: $0, computer: computer) }
-                SettingsRow("Add apps", note: "Several at once, with one touch.") {
+                LabeledContent {
                     Button("Add Apps…") { isAdding = true }
+                } label: {
+                    RowText(title: "Add apps", note: "Several at once, with one touch.")
                 }
+            } header: {
+                Text("The Mac asks about every app that is not here.")
+            } footer: {
+                Text("More access takes Touch ID. Sending, buying, deleting and the like take it in every app.")
             }
         }
         .sheet(isPresented: $isAdding) { AddAppsView(preferences: preferences, computer: computer) }
