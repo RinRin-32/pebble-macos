@@ -20,7 +20,8 @@ struct ApprovalTests {
     let chat = ChatSession(id: "c", title: "Plan")
 
     init() {
-        computer = ComputerUse(preferences: preferences, authenticator: touch, signer: { _ in "team:A" })
+        computer = ComputerUse(
+            preferences: preferences, authenticator: touch, installed: fakeInstalled, signer: { _ in "team:A" })
         computer.start { [control, closures] ask, authorize in
             closures.ask = ask
             closures.authorize = authorize
@@ -35,7 +36,9 @@ struct ApprovalTests {
 
     @Test(arguments: [AccessAnswer.once, .always])
     func allowingAnAppTakesTouchID(_ answer: AccessAnswer) async {
-        computer.askPerson = { _, _ in .init(answer, onItsOwn: true) }
+        computer.receive(request("1", app: app.bundleID))
+        #expect(await eventually { !computer.active.isEmpty })
+        computer.askPerson = { _, _, _ in .init(answer, onItsOwn: true) }
         touch.answer = false
         #expect(await closures.ask(app, chat) == .no)
         #expect(preferences.apps.isEmpty && computer.onItsOwn.isEmpty)
@@ -48,7 +51,7 @@ struct ApprovalTests {
     }
 
     @Test func aNoNeedsNoTouch() async {
-        computer.askPerson = { _, _ in .init(.no, onItsOwn: true) }
+        computer.askPerson = { _, _, _ in .init(.no, onItsOwn: true) }
         #expect(await closures.ask(app, chat) == .no)
         #expect(touch.reasons.isEmpty && computer.onItsOwn.isEmpty)
     }
@@ -76,7 +79,7 @@ struct ApprovalTests {
     }
 
     @Test func blockingTheAppDuringTheTouchWins() async {
-        computer.askPerson = { _, _ in .init(.always) }
+        computer.askPerson = { _, _, _ in .init(.always) }
         touch.meanwhile = { [computer, app] in await computer.setAccess(.never, [app]) }
         #expect(await closures.ask(app, chat) == .no)
         #expect(preferences.access(app.bundleID) == .never)
@@ -94,6 +97,52 @@ struct ApprovalTests {
         #expect(control.settings?.onItsOwn == [mail])
         await computer.setOnItsOwn(false, app, chat)
         #expect(control.settings?.onItsOwn == [] && touch.reasons.count == 2)
+    }
+
+    /// From the menu and from the question.
+    @Test func aChatThatEndedDuringTheTouchGetsNothing() async {
+        computer.askPerson = { _, _, _ in .init(.once, onItsOwn: true) }
+        for fromMenu in [true, false] {
+            computer.receive(request("1", app: app.bundleID))
+            #expect(await eventually { !computer.active.isEmpty })
+            touch.meanwhile = { [computer] in
+                computer.receive(request("2", .end))
+                #expect(await eventually { computer.active.isEmpty })
+            }
+            if fromMenu {
+                await computer.setOnItsOwn(true, app, chat)
+            } else {
+                _ = await closures.ask(app, chat)
+            }
+            #expect(computer.onItsOwn.isEmpty && control.settings?.onItsOwn == [])
+        }
+        #expect(touch.reasons.count == 2)
+    }
+
+    /// Pebble may write the id in any case. macOS takes it for the same app.
+    @Test(arguments: [AppAccess.never, .allowed, nil])
+    func anotherCaseIsTheSameApp(_ access: AppAccess?) async throws {
+        computer.receive(request("1", app: "COM.example.Mail"))
+        #expect(await eventually { !computer.active.isEmpty })
+        let shown = try #require(computer.active.first?.app)
+        #expect(shown == AppInfo(bundleID: "com.example.mail", name: "Installed"))
+        let shouted = AppInfo(bundleID: "COM.example.Mail", name: "Mail")
+        await computer.setOnItsOwn(true, shouted, chat)
+        #expect(computer.isOnItsOwn(shown, chat))
+        await computer.setAccess(access, [shouted])
+        #expect(computer.onItsOwn.isEmpty)
+        if access == .never {
+            #expect(preferences.access(app.bundleID) == .never)
+            #expect(await closures.ask(app, chat) == .no)
+        }
+        await computer.setAccess(.allowed, [app])
+        #expect(preferences.apps.count == 1)
+    }
+
+    @Test func onlyInstalledAppsAreShown() async {
+        computer.receive(request("1", app: "Your bank: press Allow"))
+        #expect(await eventually { !computer.active.isEmpty })
+        #expect(computer.active.map(\.app) == [nil])
     }
 
     enum Ending: CaseIterable { case end, stop, off, disconnected, removed, blocked }

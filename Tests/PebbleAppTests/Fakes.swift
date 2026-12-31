@@ -55,6 +55,11 @@ final class FakeControl: DeviceControl {
     }
 }
 
+/// Apps of example.com are installed, with small letters in their ids.
+@MainActor func fakeInstalled(_ id: String) -> AppInfo? {
+    id.lowercased().hasPrefix("com.example.") ? AppInfo(bundleID: id.lowercased(), name: "Installed") : nil
+}
+
 @MainActor func freshPreferences() -> Preferences {
     Preferences(store: MemoryDefaults())
 }

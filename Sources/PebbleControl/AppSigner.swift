@@ -16,15 +16,19 @@ public enum AppSigner {
             let information = information as? [String: Any]
         else { return nil }
         if let team = information[kSecCodeInfoTeamIdentifier as String] as? String {
-            // The certificate has to say the same: anyone can write a team into a signature.
-            let isPlain = team.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
-            guard isPlain,
-                holds(code, "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\"")
-            else { return nil }
-            return "team:\(team)"
+            return confirms(team) { holds(code, $0) } ? "team:\(team)" : nil
         }
         guard let hash = information[kSecCodeInfoUnique as String] as? Data else { return nil }
         return "hash:" + hash.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Anyone can write a team into a signature, so the certificate has to
+    /// confirm it: by naming the same team, or by being the one of the App
+    /// Store, where Apple signs the app itself and vouches for the team.
+    static func confirms(_ team: String, holds: (String) -> Bool) -> Bool {
+        guard !team.isEmpty, team.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return false }
+        return holds("anchor apple generic and certificate leaf[subject.OU] = \"\(team)\"")
+            || holds("anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.9]")
     }
 
     private static func holds(_ code: SecStaticCode, _ requirement: String?) -> Bool {

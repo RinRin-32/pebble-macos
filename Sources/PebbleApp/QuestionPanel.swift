@@ -18,12 +18,13 @@ final class QuestionPanel {
     func choose<Answer>(_ answer: Answer) { (chooser as? (Answer) -> Void)?(answer) }
 
     /// Whether a chat may use an app: once, always, or no.
-    func ask(_ app: AppInfo, _ chat: ChatSession) async -> AccessChoice {
+    func ask(_ app: AppInfo, _ chat: ChatSession, canBeAlways: Bool) async -> AccessChoice {
         await ask(
             orElse: AccessChoice(.no), allows: { $0.answer != .no },
             content: { answer in
                 AccessQuestion(
-                    app: app, icon: AppLookup.icon(app.bundleID), chat: chat.shownTitle, wait: wait, answer: answer)
+                    app: app, icon: AppLookup.icon(app.bundleID), chat: chat.shownTitle, wait: wait,
+                    canBeAlways: canBeAlways, answer: answer)
             })
     }
 
@@ -99,6 +100,7 @@ private struct AccessQuestion: View {
     let icon: NSImage
     let chat: String
     let wait: Duration
+    let canBeAlways: Bool
     let answer: (AccessChoice) -> Void
     @State private var onItsOwn = false
 
@@ -108,10 +110,15 @@ private struct AccessQuestion: View {
                 .font(.callout).foregroundStyle(.secondary)
             FromPebble("Chat title:", chat)
             Text(app.bundleID).font(.caption).foregroundStyle(.tertiary)
+            if !canBeAlways {
+                Text("It is not signed, so it can only be allowed once.").font(.caption).foregroundStyle(.secondary)
+            }
             Toggle("Let this chat do routine things there on its own", isOn: $onItsOwn).font(.callout)
         } buttons: { ready in
             Button("Don’t Allow") { answer(.init(.no)) }
-            Button("Always…") { answer(.init(.always, onItsOwn: onItsOwn)) }.disabled(!ready)
+            if canBeAlways {
+                Button("Always…") { answer(.init(.always, onItsOwn: onItsOwn)) }.disabled(!ready)
+            }
             Button("Once…") { answer(.init(.once, onItsOwn: onItsOwn)) }.disabled(!ready)
         }
     }

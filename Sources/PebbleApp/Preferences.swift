@@ -48,7 +48,9 @@ final class Preferences {
     /// Our own window shows the approvals, so no agent may ever use it.
     nonisolated static let ownBundleID = "io.github.rinrin32.pebble"
 
-    func access(_ bundleID: String) -> AppAccess? { apps.first { $0.id == bundleID }?.access }
+    func access(_ bundleID: String) -> AppAccess? {
+        apps.first { $0.id.lowercased() == bundleID.lowercased() }?.access
+    }
 
     var controlSettings: ControlSettings {
         let allowed = apps.filter { $0.access != .never }

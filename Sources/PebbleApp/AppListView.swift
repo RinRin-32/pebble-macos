@@ -21,6 +21,9 @@ struct AppRow: View {
             AppLabel(app: entry.app)
             VStack(alignment: .leading) {
                 Text(entry.app.name)
+                if entry.access != .never, entry.signer == nil {
+                    Text("Not signed, so the Mac asks each time").font(.caption).foregroundStyle(.secondary)
+                }
                 if let date = entry.lastUsed {
                     Text("Last used \(date, format: .relative(presentation: .named))")
                         .font(.caption).foregroundStyle(.secondary)
@@ -100,8 +103,8 @@ struct AddAppsView: View {
         .frame(width: 420, height: 520)
         .task {
             guard installed.isEmpty else { return }
-            let listed = Set(preferences.apps.map(\.id))
-            installed = InstalledApp.all(refusal: computer.refusal).filter { !listed.contains($0.id) }
+            let listed = Set(preferences.apps.map { $0.id.lowercased() })
+            installed = InstalledApp.all(refusal: computer.refusal).filter { !listed.contains($0.id.lowercased()) }
         }
     }
 

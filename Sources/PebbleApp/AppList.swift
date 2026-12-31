@@ -18,6 +18,11 @@ enum AppAccess: String, Codable, CaseIterable, Comparable {
     static func < (a: AppAccess, b: AppAccess) -> Bool { rank(a) < rank(b) }
 }
 
+extension AppInfo {
+    /// macOS compares bundle ids without case.
+    func isSame(as other: AppInfo) -> Bool { bundleID.lowercased() == other.bundleID.lowercased() }
+}
+
 struct AppEntry: Codable, Equatable, Identifiable {
     var app: AppInfo
     var access: AppAccess
@@ -40,6 +45,13 @@ struct InstalledApp: Equatable, Identifiable {
         FileManager.default.homeDirectoryForCurrentUser.appending(path: "Applications"),
     ]
 
+    /// What an app says about itself.
+    static func info(at url: URL) -> AppInfo? {
+        guard let id = Bundle(url: url)?.bundleIdentifier else { return nil }
+        let name = FileManager.default.displayName(atPath: url.path)
+        return AppInfo(bundleID: id, name: name.hasSuffix(".app") ? String(name.dropLast(4)) : name)
+    }
+
     /// Apps in the folders and in folders directly inside them, by name.
     static func all(in folders: [URL] = folders, refusal: (AppInfo) -> String?) -> [InstalledApp] {
         func contents(_ folder: URL) -> [URL] {
@@ -49,10 +61,8 @@ struct InstalledApp: Equatable, Identifiable {
         var found: [String: InstalledApp] = [:]
         for item in folders.flatMap(contents) {
             for url in item.pathExtension == "app" ? [item] : contents(item).filter({ $0.pathExtension == "app" }) {
-                guard let id = Bundle(url: url)?.bundleIdentifier, found[id] == nil else { continue }
-                let name = FileManager.default.displayName(atPath: url.path)
-                let app = AppInfo(bundleID: id, name: name.hasSuffix(".app") ? String(name.dropLast(4)) : name)
-                found[id] = InstalledApp(app: app, url: url, refusal: refusal(app))
+                guard let app = info(at: url), found[app.bundleID.lowercased()] == nil else { continue }
+                found[app.bundleID.lowercased()] = InstalledApp(app: app, url: url, refusal: refusal(app))
             }
         }
         return found.values.sorted { $0.app.name.localizedStandardCompare($1.app.name) == .orderedAscending }

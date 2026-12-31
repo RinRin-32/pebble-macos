@@ -12,7 +12,8 @@ struct DeviceConnectionTests {
 
     func make(pingEvery: Duration = .seconds(30), goodAfter: Duration = .seconds(60)) -> (ComputerUse, DeviceConnection)
     {
-        let computer = ComputerUse(preferences: preferences, authenticator: FakeTouch(), signer: { _ in nil })
+        let computer = ComputerUse(
+            preferences: preferences, authenticator: FakeTouch(), installed: fakeInstalled, signer: { _ in nil })
         computer.start { [control] _, _ in control }
         computer.setOn(true)
         let connection = DeviceConnection(

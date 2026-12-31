@@ -12,7 +12,8 @@ struct ComputerUseTests {
     let touch = FakeTouch()
 
     func make(_ control: FakeControl, on: Bool = true) -> ComputerUse {
-        let computer = ComputerUse(preferences: preferences, authenticator: touch, signer: { _ in "team:A" })
+        let computer = ComputerUse(
+            preferences: preferences, authenticator: touch, installed: fakeInstalled, signer: { _ in "team:A" })
         computer.send = { [sent] in sent.frames.append($0) }
         computer.start { _, _ in control }
         if on { computer.setOn(true) }
@@ -48,7 +49,7 @@ struct ComputerUseTests {
         let computer = make(FakeControl())
         computer.receive(request("1", app: "com.example.a"))
         #expect(await eventually { sent.frames.count == 1 })
-        #expect(computer.active.map(\.app) == ["com.example.a"])
+        #expect(computer.active.map(\.app?.bundleID) == ["com.example.a"])
         computer.receive(request("2", .end))
         #expect(await eventually { sent.frames.count == 2 })
         #expect(computer.active.isEmpty)
@@ -141,10 +142,11 @@ struct ComputerUseTests {
     }
 
     @Test func alwaysIsRememberedAndBlockedIsNeverAsked() async {
-        let computer = ComputerUse(preferences: preferences, authenticator: touch, signer: { _ in "team:A" })
+        let computer = ComputerUse(
+            preferences: preferences, authenticator: touch, installed: fakeInstalled, signer: { _ in "team:A" })
         computer.send = { [sent] in sent.frames.append($0) }
         var asked: [String] = []
-        computer.askPerson = { app, _ in
+        computer.askPerson = { app, _, _ in
             asked.append(app.bundleID)
             return .init(.always)
         }
@@ -163,8 +165,9 @@ struct ComputerUseTests {
     }
 
     @Test func anAnswerAfterStopCountsAsNo() async {
-        let computer = ComputerUse(preferences: preferences, authenticator: touch, signer: { _ in "team:A" })
-        computer.askPerson = { _, _ in
+        let computer = ComputerUse(
+            preferences: preferences, authenticator: touch, installed: fakeInstalled, signer: { _ in "team:A" })
+        computer.askPerson = { _, _, _ in
             computer.stop()
             return .init(.always)
         }

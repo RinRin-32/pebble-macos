@@ -19,7 +19,8 @@ struct AppListTests {
 
     init() {
         computer = ComputerUse(
-            preferences: preferences, authenticator: touch, signer: { [signers] in signers.all[$0] })
+            preferences: preferences, authenticator: touch, installed: fakeInstalled,
+            signer: { [signers] in signers.all[$0] })
         computer.start { [control] _, _ in control }
         computer.setOn(true)
     }
@@ -74,6 +75,42 @@ struct AppListTests {
         #expect(control.settings?.enabled == false)
         computer.setOn(true)
         #expect(control.settings?.enabled == true && control.settings?.onItsOwnApps.count == 2)
+    }
+
+    /// Another app took the place of the one that was allowed.
+    @Test(arguments: [AppAccess.allowed, .onItsOwn])
+    func onlyATouchAcceptsANewSigner(_ access: AppAccess) async {
+        await computer.setAccess(.onItsOwn, [a])
+        signers.all[a.bundleID] = "team:Other"
+        touch.answer = false
+        await computer.setAccess(access, [a])
+        await computer.setAccess(.allowed, [a])
+        #expect(preferences.access(a.bundleID) == .allowed)
+        #expect(control.settings?.signers == ["com.example.a": "team:A"])
+        touch.answer = true
+        // Swapped again while macOS waits: that one was not confirmed.
+        touch.meanwhile = { [signers, a] in signers.all[a.bundleID] = "team:Third" }
+        await computer.setAccess(.onItsOwn, [a])
+        #expect(control.settings?.signers == ["com.example.a": "team:Other"])
+    }
+
+    @Test(arguments: [nil, "team:A"])
+    func alwaysNeedsASigner(_ signer: String?) async {
+        signers.all[a.bundleID] = signer
+        var offered: Bool?
+        var asking: AskAccess = { _, _ in .no }
+        computer.start { [control] ask, _ in
+            asking = ask
+            return control
+        }
+        computer.askPerson = {
+            offered = $2
+            return .init(.always)
+        }
+        #expect(await asking(a, ChatSession(id: "c", title: "T")) == (signer == nil ? .no : .always))
+        #expect(offered == (signer != nil))
+        #expect(preferences.apps.isEmpty == (signer == nil))
+        #expect(touch.reasons.isEmpty == (signer == nil))
     }
 
     @Test func anUnsignedAppHasNoSignerToCompare() async {

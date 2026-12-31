@@ -20,7 +20,7 @@ small servers on localhost.
 | Rule in [SAFETY.md](SAFETY.md) | Tests |
 |---|---|
 | 1 off until switched on | `offByDefault`, `offUntilSwitchedOn`, `switchingOffAnswersEverything` |
-| 2 the Mac asks with Touch ID, blocked is never asked | `ApprovalTests`, `AppListTests`, `asking`, `browsers`, `noQuestionForWhatCanNeverBe`, `alwaysIsRememberedAndBlockedIsNeverAsked`, `damagedListsSwitchComputerUseOff`, `titlesArePlain`, `allowCountsOnlyAfterAMoment` |
+| 2 the Mac asks with Touch ID, blocked is never asked | `ApprovalTests`, `AppListTests`, `TouchIDTests`, `theCertificateHasToConfirmTheTeam`, `asking`, `browsers`, `noQuestionForWhatCanNeverBe`, `alwaysIsRememberedAndBlockedIsNeverAsked`, `damagedListsSwitchComputerUseOff`, `titlesArePlain`, `allowCountsOnlyAfterAMoment` |
 | 2 sensitive actions take a touch | `LevelTests`, `sensitiveActionsTakeATouchEveryTime`, `afterTheTouchEverythingIsCheckedAgain`, `aTouchDoesNotLast`, `checkingDoesNothing`, `theStricterSideWins` |
 | 3 only the allowed app's window | `aCaptureWorksOnce`, `aChangeIsStaleAndNothingIsSent`, `findingTheWindow`, `onlyThePictureOfThisWindow`, `partsOfOtherProcessesAndFilePanels`, `shortcutsUseTheMenuButOnlyTheAppsOwn`, `contextMenusDoNotReachOtherApps`, `whatChangesDuringTheSearchStopsTheClick`, `onlyTheAppsOwnWindowIsPhotographed`, `hiddenWindowsAreListedToo` |
 | 4 Stop | `stopHoldsForEveryChatUntilSwitchedOnAgain`, `stopWorksWithNothingListed`, `stopInTheMiddleOfALongText`, `stopWhileAskingBeatsTheAnswer`, `whatWasSeenBeforeAStopDoesNotCountAfterIt`, `theGateIsAskedBeforeEveryKindOfEvent`, `preferencesSurviveARestart` |

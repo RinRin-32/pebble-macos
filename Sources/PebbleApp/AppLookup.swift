@@ -4,9 +4,12 @@ import PebbleProtocol
 
 @MainActor
 enum AppLookup {
-    static func name(_ bundleID: String) -> String {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return bundleID }
-        return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+    static func installed(_ bundleID: String) -> AppInfo? {
+        let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+        guard let app = url.flatMap(InstalledApp.info), app.bundleID.lowercased() == bundleID.lowercased() else {
+            return nil
+        }
+        return app
     }
 
     static func icon(_ bundleID: String) -> NSImage {

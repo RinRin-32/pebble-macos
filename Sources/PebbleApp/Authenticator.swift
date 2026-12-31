@@ -9,19 +9,30 @@ protocol Authenticator {
     func confirm(_ reason: String) async -> Bool
 }
 
+/// The part of `LAContext` used here, so that tests need no sensor.
+protocol OwnerCheck: Sendable {
+    func evaluatePolicy(_ policy: LAPolicy, localizedReason: String) async throws -> Bool
+    func invalidate()
+}
+
+extension LAContext: OwnerCheck {}
+
 /// Touch ID. macOS itself offers Apple Watch or the login password where there
 /// is no sensor.
 struct TouchID: Authenticator {
+    /// A new one each time: one touch approves one thing.
+    var makeCheck: @MainActor () -> any OwnerCheck = { LAContext() }
+
     var isAvailable: Bool { LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) }
 
     func confirm(_ reason: String) async -> Bool {
-        // A new context each time: one touch approves one thing.
-        let context = LAContext()
+        let check = makeCheck()
         return await withTaskCancellationHandler {
             guard !Task.isCancelled else { return false }
-            return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
+            let isOwner = try? await check.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+            return isOwner == true && !Task.isCancelled
         } onCancel: {
-            context.invalidate()
+            check.invalidate()
         }
     }
 }
