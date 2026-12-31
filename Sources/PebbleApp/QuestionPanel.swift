@@ -28,6 +28,11 @@ final class QuestionPanel {
             })
     }
 
+    /// Whether to go on to Touch ID for the apps saved before.
+    func confirm(_ saved: SavedApps) async -> Bool {
+        await ask(orElse: false, allows: { $0 }, content: { SavedQuestion(saved: saved, wait: wait, answer: $0) })
+    }
+
     /// Whether to go on to Touch ID for a sensitive action.
     func show(_ action: SensitiveAction, _ chat: ChatSession) async -> Bool {
         await ask(
@@ -120,6 +125,46 @@ private struct AccessQuestion: View {
                 Button("Always…") { answer(.init(.always, onItsOwn: onItsOwn)) }.disabled(!ready)
             }
             Button("Once…") { answer(.init(.once, onItsOwn: onItsOwn)) }.disabled(!ready)
+        }
+    }
+}
+
+private struct SavedQuestion: View {
+    let saved: SavedApps
+    let wait: Duration
+    let answer: (Bool) -> Void
+
+    var body: some View {
+        Question(
+            icon: NSWorkspace.shared.icon(for: .application), title: "Let pebble use these apps again?", wait: wait
+        ) {
+            Text(verbatim: saved.address).font(.callout)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(saved.items) { item in
+                        HStack {
+                            Image(nsImage: AppLookup.icon(item.app.bundleID)).resizable().frame(width: 24, height: 24)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading) {
+                                Text(verbatim: item.app.name)
+                                if let other = item.otherAddress {
+                                    Text(verbatim: "Was allowed for \(other)").font(.caption).foregroundStyle(.orange)
+                                }
+                            }
+                            Spacer()
+                            Text(item.isOnItsOwn ? "On its own" : "Allowed").foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding(8)
+            }
+            .frame(height: min(CGFloat(saved.items.count) * 44 + 8, 200))
+            .background(.quaternary, in: .rect(cornerRadius: 6))
+            Text("From your list in Settings. One touch confirms it until pebble quits or is stopped.")
+                .font(.callout).foregroundStyle(.secondary)
+        } buttons: { ready in
+            Button("Ask About Each") { answer(false) }
+            Button("Confirm…") { answer(true) }.disabled(!ready)
         }
     }
 }

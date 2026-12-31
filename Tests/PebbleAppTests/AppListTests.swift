@@ -74,7 +74,8 @@ struct AppListTests {
         await computer.setAccess(.onItsOwn, [b])
         #expect(control.settings?.enabled == false)
         computer.setOn(true)
-        #expect(control.settings?.enabled == true && control.settings?.onItsOwnApps.count == 2)
+        #expect(control.settings?.enabled == true && control.settings?.onItsOwnApps == [])
+        #expect(computer.unconfirmed.count == 2)
     }
 
     /// Another app took the place of the one that was allowed.

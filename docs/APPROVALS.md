@@ -16,8 +16,8 @@ app. **The stricter one wins**, and neither can lower what the other said.
 
 **Allowing an app** also takes Touch ID: once, always, or no. "On its own" is a
 separate choice per app, off by default and confirmed with Touch ID: for one chat
-when the Mac asks, or for good in Settings. Stop ends both until control is
-switched on again.
+when the Mac asks, or for good in Settings. Stop ends both: after
+switching on again the one in Settings takes a touch, the one for a chat is gone.
 
 ## The app list in Settings
 
@@ -40,6 +40,12 @@ Settings has a list of apps, so they can be set up before an agent asks:
   checked, not the file. An app that is signed for this Mac only, for several
   kinds of processor, may be asked about each time.
   Only a touch accepts a new signer. An app without one can only be allowed once.
+- **After a start** of the app, after Stop, after switching computer use on and
+  after a change of the address, the saved "Allowed" and "on its own" do not
+  count yet: another program could have written them into the file. The first
+  request shows them in one window, with the address, and one touch confirms
+  them all. After a no or no answer the Mac asks about each app. "Never", Stop
+  and "off" always count. Who never uses computer use is never asked.
 - Each entry shows when it was last used. The list stays on this Mac: pebble can
   neither read nor change it. It gets the names of the apps that can be used at
   all, without the setting, and learns the answer for the app it asks for.

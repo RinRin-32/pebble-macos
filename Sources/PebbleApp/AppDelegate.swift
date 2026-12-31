@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
         computer.askPerson = { [questions] in await questions.ask($0, $1, canBeAlways: $2) }
+        computer.showSaved = { [questions] in await questions.confirm($0) }
         computer.showAction = { [questions] action, chat in await questions.show(action, chat) }
         computer.start(Control.make)
         let stopKey = StopKey { [computer] in computer.stop() }

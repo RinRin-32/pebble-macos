@@ -52,9 +52,10 @@ final class Preferences {
         apps.first { $0.id.lowercased() == bundleID.lowercased() }?.access
     }
 
-    var controlSettings: ControlSettings {
-        let allowed = apps.filter { $0.access != .never }
-        let own = apps.filter { $0.access == .onItsOwn }
+    /// Of the apps with access only the `confirmed` ones count, all blocked ones.
+    func controlSettings(confirmed: Set<String> = []) -> ControlSettings {
+        let allowed = apps.filter { $0.access != .never && confirmed.contains($0.id.lowercased()) }
+        let own = allowed.filter { $0.access == .onItsOwn }
         return ControlSettings(
             enabled: computerUse && !isStopped, allowed: Set(allowed.map(\.id)),
             blocked: Set(apps.filter { $0.access == .never }.map(\.id) + [Self.ownBundleID]),
