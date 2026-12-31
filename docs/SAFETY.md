@@ -44,7 +44,13 @@ server.
    Developer tools inside apps, and the shortcuts and menu entries that open
    them, are refused.
    File panels and parts of other processes in a window are refused too.
-9. Only `https` pebble addresses, except `localhost`.
+9. Only `https` pebble addresses, except this Mac itself: `localhost`,
+   `127.0.0.1` and `::1`. A login kept by `PebbleKit` is in the login keychain,
+   never in iCloud, and the password is not kept. Known limit: the entry can move
+   to another Mac with a backup or the Migration Assistant, and it can be read as
+   long as the login keychain is open, also behind a locked screen. The data
+   protection keychain would prevent both. It needs an app signed by a team, and
+   is a later step.
 
 Calendar and reminders, the same as in the iPhone app:
 

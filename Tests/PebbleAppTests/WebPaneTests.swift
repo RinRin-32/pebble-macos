@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Network
+import PebbleKit
 import Testing
 import WebKit
 import os

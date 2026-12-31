@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import PebbleKit
 import PebbleProtocol
 
 /// Everything the app remembers. The login itself lives in the web view.

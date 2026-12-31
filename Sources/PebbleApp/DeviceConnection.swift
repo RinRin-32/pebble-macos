@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import PebbleKit
 import PebbleProtocol
 
 /// The WebSocket of docs/PROTOCOL.md. It sends the login cookie of the pebble

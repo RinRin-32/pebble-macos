@@ -1,4 +1,5 @@
 import Foundation
+import PebbleKit
 
 /// Where a navigation of the pebble window goes. Pebble stays in the window,
 /// links to other sites open in the default browser.

@@ -2,7 +2,8 @@
 
 - Read `docs/SAFETY.md` and `docs/PROTOCOL.md` first. They win over convenience.
   A protocol change needs a change on pebble's side too: say so, don't just do it.
-- `PebbleProtocol`: wire types. `PebbleControl`: rules, screen and input, no UI.
+- `PebbleKit`: address, login and requests to pebble, for both apps, no UI.
+  `PebbleProtocol`: wire types. `PebbleControl`: rules, screen and input, no UI.
   `PebbleApp`: window, menu bar, settings, connection, and in `Entries` calendar and
   reminders: `EntryService` holds the rules, `EventKitStore` only does.
 - `swift build && swift test` before each commit. Swift 6 concurrency, no

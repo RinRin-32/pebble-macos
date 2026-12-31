@@ -1,4 +1,5 @@
 import Foundation
+import PebbleKit
 import PebbleProtocol
 import Testing
 import WebKit

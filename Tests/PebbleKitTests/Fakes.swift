@@ -1,0 +1,123 @@
+import Foundation
+import Network
+import os
+
+@testable import PebbleKit
+
+let home = PebbleAddress("https://pebble.example")!
+let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+/// A token like pebble's. Only its times are read here.
+func token(_ name: String, issued: Date = start, lasts: TimeInterval = 86_400) -> String {
+    let body =
+        "{\"iat\":\(issued.timeIntervalSince1970),\"exp\":\(issued.timeIntervalSince1970 + lasts),\"n\":\"\(name)\"}"
+    let text = Data(body.utf8).base64EncodedString().replacing("+", with: "-").replacing("/", with: "_")
+    return "head.\(text.replacing("=", with: "")).\(name)"
+}
+
+func login(_ name: String, issued: Date = start, user: String = "sam") -> Login {
+    Login(token: token(name, issued: issued), userID: user, permissions: "read", received: issued)!
+}
+
+final class Clock: Sendable {
+    private let time = OSAllocatedUnfairLock(initialState: start)
+    var now: Date { time.withLock { $0 } }
+    func pass(_ seconds: TimeInterval) { time.withLock { $0 += seconds } }
+}
+
+final class MemoryLogins: LoginStore {
+    struct Broken: Error {}
+    struct State {
+        var kept: [String: Login] = [:]
+        var isBroken = false
+        var isLocked = false
+    }
+    let state = OSAllocatedUnfairLock(initialState: State())
+    init(_ login: Login? = nil) { state.withLock { $0.kept[home.originText] = login } }
+    var kept: [String: Login] { state.withLock { $0.kept } }
+    func login(for address: PebbleAddress) throws -> Login? {
+        if state.withLock({ $0.isLocked }) { throw LoginLocked() }
+        return kept[address.originText]
+    }
+    func save(_ login: Login, for address: PebbleAddress) throws {
+        try state.withLock {
+            if $0.isLocked { throw LoginLocked() }
+            $0.kept[address.originText] = login
+        }
+    }
+    func update(_ login: Login, for address: PebbleAddress) throws -> Bool {
+        guard kept[address.originText] != nil else { return false }
+        try save(login, for: address)
+        return true
+    }
+    func removeAll(except address: PebbleAddress) throws {
+        state.withLock { $0.kept = $0.kept.filter { $0.key == address.originText } }
+    }
+    func removeAll() throws {
+        try state.withLock {
+            if $0.isBroken { throw Broken() }
+            $0.kept = [:]
+        }
+    }
+}
+
+/// Answers without a network, and remembers what was asked.
+actor FakeWeb: Transport {
+    typealias Answer = @Sendable (URLRequest) async throws -> (Int, String, [String: String])
+    private(set) var asked: [URLRequest] = []
+    private let answer: Answer
+    init(_ answer: @escaping Answer) { self.answer = answer }
+
+    var paths: [String] { asked.map { $0.url!.path() } }
+    var logins: [String?] {
+        asked.map { $0.value(forHTTPHeaderField: "Authorization")?.split(separator: ".").last.map(String.init) }
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        asked.append(request)
+        let (status, body, headers) = try await answer(request)
+        let response = HTTPURLResponse(
+            url: request.url!, statusCode: status, httpVersion: nil, headerFields: headers)!
+        return (Data(body.utf8), response)
+    }
+}
+
+/// Holds an answer back until the test lets it go.
+final class Gate: Sendable {
+    private let reached = AsyncStream.makeStream(of: Void.self)
+    private let opened = AsyncStream.makeStream(of: Void.self)
+    func wait() async {
+        reached.continuation.finish()
+        for await _ in opened.stream {}
+    }
+    func isReached() async { for await _ in reached.stream {} }
+    func open() { opened.continuation.finish() }
+}
+
+/// One answer for every request, on localhost. For what only the real network code does.
+final class LocalServer: Sendable {
+    private let listener: NWListener
+    let requests = OSAllocatedUnfairLock(initialState: [String]())
+
+    init(_ answer: String) async throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredInterfaceType = .loopback
+        listener = try NWListener(using: parameters)
+        let queue = DispatchQueue(label: "server")
+        listener.newConnectionHandler = { [requests] connection in
+            connection.start(queue: queue)
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in
+                requests.withLock { $0.append(String(decoding: data ?? Data(), as: UTF8.self)) }
+                connection.send(
+                    content: Data(answer.utf8), isComplete: true,
+                    completion: .contentProcessed { _ in connection.cancel() })
+            }
+        }
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            listener.stateUpdateHandler = { if case .ready = $0 { done.resume() } }
+            listener.start(queue: queue)
+        }
+    }
+    var address: PebbleAddress { PebbleAddress("http://localhost:\(listener.port!.rawValue)")! }
+    func stop() { listener.cancel() }
+}
