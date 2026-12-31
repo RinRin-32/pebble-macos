@@ -6,8 +6,9 @@ Used by [pebble-macos](https://github.com/RinRin-32/pebble-macos) and
 One WebSocket, opened by the app: `wss://<pebble>/v1/api/devices/connect`.
 The app sends the console login cookie of its own pebble window. A device
 belongs to the user who is logged in, and only that user's chats can see it.
-Text frames, one JSON object each. Unknown fields are ignored; an unknown
-`type` or `action` is answered with `unsupported`, never guessed.
+Text frames, one JSON object each. Unknown fields are ignored, except in the
+params of calendar and reminder actions (see there); an unknown `type` or
+`action` is answered with `unsupported`, never guessed.
 
 ## App to pebble
 
@@ -136,10 +137,10 @@ in the app are visible.
 | Action | Params | Data |
 |---|---|---|
 | `calendar_list` | | `calendars`: `[{id, name, writable}]` |
-| `calendar_events` | `start`, `end` (at most 62 days), `calendar_id?`, `query?` | `events`: `[{id, calendar_id, title, start, end, all_day, location?, notes?, repeats}]`, `more` |
+| `calendar_events` | `start`, `end` (at most 62 days), `calendar_id?`, `query?` | `events`: `[{id, calendar_id, title, start, end, all_day, location?, notes?, repeats, others?}]`, `more` |
 | `calendar_create` | `calendar_id`, `title`, `start`, `end`, `all_day`, `location?`, `notes?`, `alert_minutes?` | `event` |
-| `calendar_update` | `id`, `expect` (`title`, `start`), changed fields | `event` |
-| `calendar_delete` | `id`, `expect` (`title`, `start`) | `{}` |
+| `calendar_update` | `id`, `expect` (`title`, `start`, `notes?`, `location?`), changed fields of `calendar_create` except `calendar_id` | `event` |
+| `calendar_delete` | `id`, `expect` (`title`, `start`, `notes?`, `location?`) | `{}` |
 | `reminder_lists` | | `lists`: `[{id, name, writable}]` |
 | `reminder_items` | `list_id?`, `done` (bool) | `items`: `[{id, list_id, title, due?, done, notes?}]`, `more` |
 | `reminder_create` | `list_id`, `title`, `due?`, `notes?` | `item` |
@@ -153,6 +154,15 @@ Details both sides rely on:
 - `end` of an all-day event is its last day: a one-day event has `start` = `end`.
 - In an update a missing field stays as it is, an empty string clears it, and a
   new `start` without `end` keeps the length.
+- `expect.notes` and `expect.location` are the full text; an empty string means
+  there was none. Missing means not compared, so pebble sends them whenever the
+  person saw them or the change replaces them.
+- `alert_minutes` in an update: missing keeps the alerts, a number replaces them
+  all with one, `null` removes them.
+- `others` is true for an event with other people in it. Changing or deleting it
+  is answered `denied`, so pebble can say no without asking.
+- Params a calendar or reminder action does not have, also inside `expect`, are
+  answered `failed`, never ignored: a dropped one would be reported as done.
 - iOS sends `permissions` with `calendar`, `reminders` and `changes` (bool). With
   `changes` false, a change is answered `denied`.
 
