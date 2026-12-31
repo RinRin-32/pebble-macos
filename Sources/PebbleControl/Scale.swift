@@ -1,7 +1,7 @@
 import CoreGraphics
 
 /// Between the window's points and the pixels pebble sees.
-struct Scale: Equatable, Sendable {
+public struct Scale: Equatable, Sendable {
     static let longestSide = 1440.0
     let factor: Double
     let width: Int
@@ -32,20 +32,28 @@ struct Scale: Equatable, Sendable {
 }
 
 /// One entry of the window server's list.
-struct ScreenWindow: Equatable {
+public struct ScreenWindow: Equatable, Sendable {
     let id: CGWindowID
     let frame: CGRect
+    /// Nil without the Screen Recording permission.
     let title: String?
+    var onScreen = true
+    /// An open menu.
+    var isMenu = false
 
-    /// The one that is the accessibility window with this frame and title.
-    /// Two that cannot be told apart are no match.
+    /// The one that is the accessibility window with this frame and title, out
+    /// of all windows of the app, hidden ones too. If two could be meant, or
+    /// the title says otherwise, there is no match.
     static func match(frame: CGRect, title: String, in windows: [ScreenWindow]) -> ScreenWindow? {
-        let same = windows.filter {
-            abs($0.frame.minX - frame.minX) <= 1 && abs($0.frame.minY - frame.minY) <= 1
-                && abs($0.frame.width - frame.width) <= 1 && abs($0.frame.height - frame.height) <= 1
-        }
-        if same.count <= 1 { return same.first }
+        let same = windows.filter { $0.isAt(frame) }
         let named = same.filter { $0.title == title }
-        return named.count == 1 ? named[0] : nil
+        if named.count == 1 { return named[0].onScreen ? named[0] : nil }
+        guard same.count == 1, same[0].title ?? "" == "" else { return nil }
+        return same[0].onScreen ? same[0] : nil
+    }
+
+    func isAt(_ other: CGRect) -> Bool {
+        abs(frame.minX - other.minX) <= 1 && abs(frame.minY - other.minY) <= 1
+            && abs(frame.width - other.width) <= 1 && abs(frame.height - other.height) <= 1
     }
 }

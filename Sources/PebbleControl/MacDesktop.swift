@@ -1,22 +1,27 @@
-import AppKit
+import ApplicationServices
 import PebbleProtocol
-import ScreenCaptureKit
 
-/// The real Mac. Works on its own queue, since asking another app can block.
-public actor MacDesktop: Desktop {
+public typealias MacDesktop = WindowDesktop<RealMac>
+
+extension WindowDesktop where System == RealMac {
+    public init() { self.init(system: RealMac()) }
+}
+
+/// Sees and uses the window of one app, and checks before every event that it
+/// is still the same. Works on its own queue, since asking another app can block.
+public actor WindowDesktop<System: MacSystem>: Desktop {
+    public typealias Node = System.Node
+
     public struct Target: Sendable {
-        let app: String
-        let pid: pid_t
-        let launched: Date?
-        let window: AXNode
+        let process: MacProcess
+        let window: Node
         let screen: ScreenWindow
         let title: String
         let scale: Scale
-        let seen: [String: Seen]
+        let seen: [String: Seen<Node>]
         /// What had the keyboard focus. Text without a ref goes there.
-        let focus: AXNode?
+        let focus: Node?
         let pebble: String?
-        let isBrowser: Bool
     }
 
     /// Each is safe to stop after.
@@ -30,149 +35,80 @@ public actor MacDesktop: Desktop {
         case insert(String, FieldRef)
         case text(String, FieldRef)
         case key(KeyCombo, FieldRef?)
-        case menu(MenuItem, KeyCombo)
+        case menu(MenuItem, KeyCombo, FieldRef?)
     }
 
     public struct FieldRef: Sendable {
-        let node: AXNode
+        let node: Node
         var inPage = false
     }
-    public struct MenuItem: Sendable { let node: AXNode }
+    public struct MenuItem: Sendable { let node: Node }
 
     private let queue = DispatchSerialQueue(label: "pebble.desktop")
     public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
-    public init() {}
+    private let system: System
 
-    // MARK: State of the Mac
+    /// The web pages found by the latest search, to ask for their address again.
+    private var pages: [Node] = []
 
-    /// Also true while another user is at the screen, or when it cannot be told.
-    public nonisolated var isLocked: Bool {
-        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
-            session[kCGSessionOnConsoleKey as String] as? Bool == true
-        else { return true }
-        return session["CGSSessionScreenIsLocked"] as? Bool ?? false
+    init(system: System) { self.system = system }
+
+    public nonisolated var isLocked: Bool { system.isLocked }
+    public nonisolated var permissions: Permissions { system.permissions }
+    public nonisolated func isBrowser(_ bundleID: String) -> Bool {
+        Browsers.contains(bundleID, handlers: system.webHandlers)
     }
-
-    /// Only looks. Asking for them is up to the app.
-    public nonisolated var permissions: Permissions {
-        Permissions(screen: CGPreflightScreenCaptureAccess(), accessibility: AXIsProcessTrusted())
-    }
-
-    public func apps() -> [InstalledApp] {
-        var found: [String: InstalledApp] = [:]
-        for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
-            guard let id = app.bundleIdentifier else { continue }
-            found[id.lowercased()] = InstalledApp(
-                AppInfo(bundleID: id, name: app.localizedName ?? id), running: true)
-        }
-        let files = FileManager.default
-        let folders = [
-            "/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities",
-            files.homeDirectoryForCurrentUser.path + "/Applications",
-        ]
-        for folder in folders {
-            for name in (try? files.contentsOfDirectory(atPath: folder)) ?? [] where name.hasSuffix(".app") {
-                guard let id = Bundle(path: "\(folder)/\(name)")?.bundleIdentifier, found[id.lowercased()] == nil
-                else { continue }
-                found[id.lowercased()] = InstalledApp(
-                    AppInfo(bundleID: id, name: files.displayName(atPath: "\(folder)/\(name)")), running: false)
-            }
-        }
-        return found.values.sorted { $0.info.name.localizedStandardCompare($1.info.name) == .orderedAscending }
-    }
+    public func apps() -> [InstalledApp] { system.apps() }
 
     // MARK: Seeing
 
     public func look(at app: String, screenshot: Bool, pebble: String?) async throws -> (View, Target) {
-        guard
-            let process = NSRunningApplication.runningApplications(withBundleIdentifier: app)
-                .first(where: { !$0.isTerminated })
-        else { throw DeviceError(.failed, "This app is not open on the Mac.") }
-        let pid = process.processIdentifier
-        let root = AXNode(pid: pid)
+        guard let process = system.process(bundleID: app) else {
+            throw DeviceError(.failed, "This app is not open on the Mac.")
+        }
+        let pid = process.pid
+        let root = system.root(of: pid)
         // Electron apps describe their window only when asked to.
-        _ = root.set("AXManualAccessibility", kCFBooleanTrue)
+        _ = root.set("AXManualAccessibility", true)
         guard let window = Self.frontWindow(of: root), let frame = window.frame else {
             throw DeviceError(.failed, "This app has no open window, or does not answer.")
         }
         let title = window.string(kAXTitleAttribute) ?? ""
-        guard let screen = ScreenWindow.match(frame: frame, title: title, in: Self.windows(of: pid)) else {
-            throw DeviceError(.failed, "The window of this app is not on the screen, or lies exactly on another one.")
+        guard window.bool(kAXMinimizedAttribute) != true,
+            let screen = ScreenWindow.match(frame: frame, title: title, in: system.windows(of: pid))
+        else {
+            throw DeviceError(
+                .failed, "The window of this app is not on the screen, or cannot be told from another one.")
         }
-        let isBrowser = Self.isBrowser(process)
-        var pages = WindowReader.topPages(window)
-        // A browser starts to describe its page only when asked the first time.
-        for _ in 0..<5 where isBrowser && pages.isEmpty {
-            try await Task.sleep(for: .milliseconds(200))
-            pages = WindowReader.topPages(window)
-        }
-        try PageRule.check(pages: pages, isBrowser: isBrowser, pebble: pebble)
+        try searchPages(window, pid: pid, pebble)
         let scale = Scale(window: frame.size)
-        var reader = WindowReader(window: frame, scale: scale)
+        var reader = WindowReader<Node>(window: frame, scale: scale)
         try reader.read(window)
-        try PageRule.check(pages: reader.pages, isBrowser: false, pebble: pebble)
 
-        var view = View(window: title, width: scale.width, height: scale.height, elements: reader.elements)
+        var view = View(
+            window: title, width: scale.width, height: scale.height, elements: reader.elements,
+            more: reader.more)
         let target = Target(
-            app: app, pid: pid, launched: process.launchDate, window: window, screen: screen, title: title,
-            scale: scale, seen: reader.seen, focus: root.node(kAXFocusedUIElementAttribute), pebble: pebble,
-            isBrowser: isBrowser)
+            process: process, window: window, screen: screen, title: title,
+            scale: scale, seen: reader.seen, focus: root.node(kAXFocusedUIElementAttribute), pebble: pebble)
         if screenshot {
-            view.jpeg = try await Self.picture(of: screen.id, pid: pid, scale: scale)
+            view.jpeg = try await system.picture(of: screen.id, pid: pid, scale: scale)
             // The page may have changed between the check and the picture.
             _ = try confirm(target)
+            try searchPages(target)
         }
         return (view, target)
     }
 
     /// The window that has the app's keyboard focus, also while the app is in the background.
-    private static func frontWindow(of app: AXNode) -> AXNode? {
+    private static func frontWindow(of app: Node) -> Node? {
         let window =
             app.node(kAXFocusedWindowAttribute) ?? app.node(kAXMainWindowAttribute)
             ?? app.nodes(kAXWindowsAttribute).first
         // A sheet belongs to the window under it.
         if let window, window.role == kAXSheetRole { return window.node(kAXParentAttribute) ?? window }
         return window
-    }
-
-    private static func windows(of pid: pid_t) -> [ScreenWindow] {
-        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-        return (list as? [[String: Any]] ?? []).compactMap { info in
-            guard info[kCGWindowOwnerPID as String] as? pid_t == pid,
-                let id = info[kCGWindowNumber as String] as? CGWindowID,
-                let bounds = info[kCGWindowBounds as String] as? NSDictionary,
-                let frame = CGRect(dictionaryRepresentation: bounds)
-            else { return nil }
-            return ScreenWindow(id: id, frame: frame, title: info[kCGWindowName as String] as? String)
-        }
-    }
-
-    /// Anything that opens web links, and web pages saved as apps.
-    private static func isBrowser(_ app: NSRunningApplication) -> Bool {
-        guard let id = app.bundleIdentifier?.lowercased() else { return true }
-        if id.hasPrefix("com.apple.safari") || id.contains(".app.") && id.contains("chrom") { return true }
-        return NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https://example.com")!)
-            .contains { Bundle(url: $0)?.bundleIdentifier?.lowercased() == id }
-    }
-
-    private static func picture(of id: CGWindowID, pid: pid_t, scale: Scale) async throws -> Data {
-        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-        guard let window = content.windows.first(where: { $0.windowID == id }),
-            window.owningApplication?.processID == pid
-        else { throw stale }
-        let configuration = SCStreamConfiguration()
-        configuration.width = scale.width
-        configuration.height = scale.height
-        configuration.showsCursor = false
-        configuration.ignoreShadowsSingleWindow = true
-        let image = try await SCScreenshotManager.captureImage(
-            contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: configuration)
-        guard
-            let jpeg = NSBitmapImageRep(cgImage: image)
-                .representation(using: .jpeg, properties: [.compressionFactor: 0.7])
-        else { throw DeviceError(.failed, "The picture could not be made.") }
-        return jpeg
     }
 
     // MARK: Checking
@@ -182,50 +118,94 @@ public actor MacDesktop: Desktop {
     /// The process, its window and its page are still the ones that were looked
     /// at. Returns the window where it is now; it may have been moved.
     private func confirm(_ target: Target) throws -> ScreenWindow {
-        guard let process = NSRunningApplication(processIdentifier: target.pid), !process.isTerminated,
-            process.bundleIdentifier?.lowercased() == target.app.lowercased(), process.launchDate == target.launched,
-            Self.frontWindow(of: AXNode(pid: target.pid)) == target.window,
-            let screen = Self.windows(of: target.pid).first(where: { $0.id == target.screen.id })
+        let pid = target.process.pid
+        guard system.process(pid: pid) == target.process,
+            Self.frontWindow(of: system.root(of: pid)) == target.window,
+            target.window.bool(kAXMinimizedAttribute) != true, let frame = target.window.frame,
+            let screen = system.windows(of: pid).first(where: { $0.id == target.screen.id }),
+            screen.onScreen, screen.isAt(frame)
         else { throw Self.stale }
-        try PageRule.check(
-            pages: WindowReader.topPages(target.window), isBrowser: target.isBrowser, pebble: target.pebble)
+        try checkPages(target.pebble)
         return screen
     }
 
+    /// The pages known from the latest search. Quick enough for every event.
+    private func checkPages(_ pebble: String?) throws {
+        try PageRule.check(pages: pages.map { $0.value(kAXURLAttribute) as? URL }, complete: true, pebble: pebble)
+    }
+
+    /// All pages in the window, new ones too.
+    private func searchPages(_ window: Node, pid: pid_t, _ pebble: String?) throws {
+        let search = try PageSearch.run(window, pid: pid)
+        pages = search.pages
+        try PageRule.check(
+            pages: pages.map { $0.value(kAXURLAttribute) as? URL }, complete: search.complete, pebble: pebble)
+    }
+
+    private func searchPages(_ target: Target) throws {
+        try searchPages(target.window, pid: target.process.pid, target.pebble)
+    }
+
+    /// Keys go to an open menu, whatever has the focus. Only Escape may.
+    private func checkNoMenu(_ target: Target) throws {
+        if system.windows(of: target.process.pid).contains(where: { $0.isMenu && $0.onScreen }) {
+            throw DeviceError(.failed, "A menu is open. Click an entry by ref, or press escape first.")
+        }
+    }
+
+    private func checkFocus(_ field: FieldRef?, _ target: Target) throws {
+        if let field {
+            guard hasFocus(field.node, inPage: field.inPage, target) else { throw Self.stale }
+        } else if focus(of: target) != nil {
+            throw Self.stale
+        }
+    }
+
     /// The element is still what it was. `inPlace`: also where it was.
-    private func confirm(_ seen: Seen, in window: ScreenWindow, inPlace: Bool) throws {
+    private func confirm(_ seen: Seen<Node>, in window: ScreenWindow, inPlace: Bool) throws {
         guard seen.node.role == seen.role, let frame = seen.node.frame else { throw Self.stale }
         guard inPlace else { return }
         let old = seen.frame.offsetBy(dx: window.frame.minX, dy: window.frame.minY)
         guard abs(old.minX - frame.minX) <= 2, abs(old.minY - frame.minY) <= 2,
             abs(old.width - frame.width) <= 2, abs(old.height - frame.height) <= 2,
-            WindowReader.name(seen.node, role: seen.role) == seen.name
+            Reading.name(seen.node, role: seen.role) == seen.name
         else { throw Self.stale }
     }
 
-    private func find(_ ref: String, _ target: Target) throws -> Seen {
+    private func find(_ ref: String, _ target: Target) throws -> Seen<Node> {
         guard let seen = target.seen[ref] else { throw DeviceError(.failed, "There is no element \(ref).") }
         return seen
     }
 
-    private func focus(of target: Target) -> AXNode? {
-        AXNode(pid: target.pid).node(kAXFocusedUIElementAttribute)
+    private func focus(of target: Target) -> Node? {
+        system.root(of: target.process.pid).node(kAXFocusedUIElementAttribute)
     }
 
     /// Whether keys go to this field. In the background an app may not say
     /// which part of a web page has the focus, but the field itself does.
-    private func hasFocus(_ node: AXNode, inPage: Bool, _ target: Target) -> Bool {
+    private func hasFocus(_ node: Node, inPage: Bool, _ target: Target) -> Bool {
         guard let focus = focus(of: target) else { return inPage && node.bool(kAXFocusedAttribute) == true }
         return focus == node
     }
 
     // MARK: Planning
 
-    public func plan(_ act: Act, on target: Target) throws -> [Step] {
+    public func plan(_ act: Act, on target: Target) throws -> (steps: [Step], note: String?) {
+        let steps = try steps(for: act, on: target)
+        guard case .mouse? = steps.first, !system.isInFront(target.process.pid) else { return (steps, nil) }
+        return (
+            steps,
+            "The app is in the background and may ignore this click. If nothing changed, do not repeat it: "
+                + "click a button or link by ref, or ask the person to bring the app to the front."
+        )
+    }
+
+    private func steps(for act: Act, on target: Target) throws -> [Step] {
         let screen = try confirm(target)
         guard screen.frame.size == target.screen.frame.size,
             target.window.string(kAXTitleAttribute) ?? "" == target.title
         else { throw Self.stale }
+        try searchPages(target)
         switch act {
         case .click(let place, let button, let count):
             return try planClick(place, button, count, target, screen)
@@ -233,11 +213,17 @@ public actor MacDesktop: Desktop {
             return try planText(text, ref, target, screen)
         case .key(let combo):
             // Without this a key could land in a field the person moved to meanwhile.
-            guard focus(of: target) == target.focus else { throw Self.stale }
-            if combo.modifiers.contains(.command), let item = menuItem(combo, target.pid) {
-                return [.menu(MenuItem(node: item), combo)]
+            guard combo == .escape || focus(of: target) == target.focus else { throw Self.stale }
+            let field = target.focus.map { FieldRef(node: $0) }
+            if combo.mayBeShortcut {
+                if let item = try menuItem(combo, target.process.pid) {
+                    return [.menu(MenuItem(node: item), combo, field)]
+                }
+                guard combo.isSafeWithoutMenu else {
+                    throw DeviceError(.unsupported, "The app has no menu entry with this shortcut.")
+                }
             }
-            return [.key(combo, target.focus.map { FieldRef(node: $0) })]
+            return [.key(combo, field)]
         case .scroll(let ref, let direction, let amount):
             var x = Double(target.scale.width) / 2
             var y = Double(target.scale.height) / 2
@@ -266,10 +252,11 @@ public actor MacDesktop: Desktop {
             if seen.node.bool(kAXEnabledAttribute) == false {
                 throw DeviceError(.failed, "This element is switched off in the app.")
             }
+            if seen.role == kAXMenuItemRole { try checkEntry(seen.node) }
             let actions = seen.node.actions
             if count == 1 {
                 if button == .left, actions.contains(kAXPressAction) { return [.press(ref)] }
-                if button == .left, WindowReader.textRoles.contains(seen.role), !seen.inPage { return [.focus(ref)] }
+                if button == .left, Reading.textRoles.contains(seen.role), !seen.inPage { return [.focus(ref)] }
                 if button == .right, actions.contains(kAXShowMenuAction) { return [.showMenu(ref)] }
             }
             let (x, y) = middle(seen, target)
@@ -299,9 +286,9 @@ public actor MacDesktop: Desktop {
     }
 
     private func planText(_ text: String, _ ref: String?, _ target: Target, _ screen: ScreenWindow) throws -> [Step] {
-        let field: AXNode
+        let field: Node
         var steps: [Step] = []
-        var known: Seen?
+        var known: Seen<Node>?
         if let ref {
             let seen = try find(ref, target)
             try confirm(seen, in: screen, inPlace: true)
@@ -317,49 +304,78 @@ public actor MacDesktop: Desktop {
         }
         // Web pages often take the text but do not notice it, so they get keys.
         let place = FieldRef(node: field, inPage: known?.inPage ?? false)
-        let role = field.role
-        let secure = known?.secure ?? WindowReader.isSecure(role: role, subrole: field.string(kAXSubroleAttribute))
+        let secure = known?.secure ?? Reading.isSecure(field)
         let direct =
-            WindowReader.textRoles.contains(role) && !secure && !(known?.inPage ?? true)
+            Reading.textRoles.contains(field.role) && !secure && !(known?.inPage ?? true)
             && field.canSet(kAXSelectedTextAttribute)
         if direct { return steps + TextChunks.split(text).map { .insert($0, place) } }
+        // As a key it would leave the field, and the rest would go elsewhere.
+        if text.contains("\t") {
+            throw DeviceError(.failed, "This field takes no tabs. Type each field by its ref.")
+        }
         return steps
             + TextChunks.keystrokes(text).map { piece in
                 switch piece {
                 case .text(let text): .text(text, place)
                 case .returnKey: .key(.returnKey, place)
-                case .tabKey: .key(.tab, place)
                 }
             }
     }
 
-    private func middle(_ seen: Seen, _ target: Target) -> (Double, Double) {
+    private func middle(_ seen: Seen<Node>, _ target: Target) -> (Double, Double) {
         (seen.shown.midX * target.scale.factor, seen.shown.midY * target.scale.factor)
     }
 
-    /// The menu bar entry of a shortcut. Not the Apple menu, and in the app's
-    /// own menu not the entries below Services, which belong to other apps.
-    private func menuItem(_ combo: KeyCombo, _ pid: pid_t) -> AXNode? {
-        guard combo.key.count == 1, let bar = AXNode(pid: pid).node(kAXMenuBarAttribute) else { return nil }
-        let menus = bar.nodes(kAXChildrenAttribute).dropFirst().compactMap { $0.nodes(kAXChildrenAttribute).first }
-        for (index, menu) in menus.enumerated() {
-            for item in menu.nodes(kAXChildrenAttribute) {
-                if Self.matches(item, combo) { return item }
-                guard index > 0, let submenu = item.nodes(kAXChildrenAttribute).first else { continue }
-                if let found = submenu.nodes(kAXChildrenAttribute).first(where: { Self.matches($0, combo) }) {
-                    return found
+    /// The menu bar entry of a shortcut. Entries that act outside the app, in
+    /// the Apple menu and below Services in the app's own menu, are refused.
+    private func menuItem(_ combo: KeyCombo, _ pid: pid_t) throws -> Node? {
+        guard let bar = system.root(of: pid).node(kAXMenuBarAttribute) else { return nil }
+        var found: Node?
+        var open = bar.nodes(kAXChildrenAttribute).enumerated().map { (node: $1, menu: $0, depth: 0) }
+        var visited = 0
+        while let (node, menu, depth) = open.popLast() {
+            visited += 1
+            guard visited <= 3000 else { throw DeviceError(.failed, "The menus of this app are too long to check.") }
+            if Self.matches(node, combo) {
+                // 0 is the Apple menu, 1 the app's. Depth 2 is an entry of a
+                // menu, 4 one of a submenu.
+                if menu == 0 || menu == 1 && depth > 2 {
+                    throw DeviceError(.unsupported, "This shortcut is not one of the app itself.")
                 }
+                try checkEntry(node)
+                found = node
             }
+            open += node.nodes(kAXChildrenAttribute).map { ($0, menu, depth + 1) }
         }
-        return nil
+        return found
     }
 
-    private static func matches(_ item: AXNode, _ combo: KeyCombo) -> Bool {
-        guard let found = item.values([kAXMenuItemCmdCharAttribute, kAXMenuItemCmdModifiersAttribute]),
-            (found[kAXMenuItemCmdCharAttribute] as? String)?.lowercased() == combo.key
-        else { return false }
+    /// Menu entries that hand something to other apps: services, web search,
+    /// sharing, look up, and filling in passwords or cards.
+    private func checkEntry(_ item: Node) throws {
+        let foreign = [
+            "_processRequest:", "_searchWithGoogleFromMenu:", "_performStandardShareMenuItem:", "_rvMenuItemAction",
+        ]
+        guard let found = item.values([kAXIdentifierAttribute]), !(found[kAXIdentifierAttribute] is Unreadable)
+        else { throw Self.stale }
+        let id = found[kAXIdentifierAttribute] as? String ?? ""
+        if foreign.contains(id) || id.hasPrefix("_handleInsertFrom") {
+            throw DeviceError(.unsupported, "This menu entry uses other apps or saved passwords.")
+        }
+    }
+
+    private static func matches(_ item: Node, _ combo: KeyCombo) -> Bool {
+        let names = [kAXMenuItemCmdCharAttribute, kAXMenuItemCmdVirtualKeyAttribute, kAXMenuItemCmdModifiersAttribute]
+        guard let found = item.values(names) else { return false }
+        if let code = KeyCombo.named[combo.key] {
+            guard (found[kAXMenuItemCmdVirtualKeyAttribute] as? Int).map({ $0 == Int(code) }) == true else {
+                return false
+            }
+        } else {
+            guard (found[kAXMenuItemCmdCharAttribute] as? String)?.lowercased() == combo.key else { return false }
+        }
         // Bits: 1 shift, 2 option, 4 control, 8 without command.
-        var bits = 0
+        var bits = combo.modifiers.contains(.command) ? 0 : 8
         if combo.modifiers.contains(.shift) { bits |= 1 }
         if combo.modifiers.contains(.option) { bits |= 2 }
         if combo.modifiers.contains(.control) { bits |= 4 }
@@ -370,48 +386,52 @@ public actor MacDesktop: Desktop {
 
     public func send(_ step: Step, to target: Target, gate: Gate) throws {
         let screen = try confirm(target)
+        let pid = target.process.pid
         switch step {
         case .press(let ref): try perform(kAXPressAction, ref, target, screen, gate)
         case .showMenu(let ref): try perform(kAXShowMenuAction, ref, target, screen, gate)
         case .focus(let ref):
             let seen = try find(ref, target)
             try confirm(seen, in: screen, inPlace: true)
-            try gate { try Self.check(seen.node.set(kAXFocusedAttribute, kCFBooleanTrue)) }
+            try gate { try Self.check(seen.node.set(kAXFocusedAttribute, true)) }
             // Web pages follow a little later.
-            for _ in 0..<10 where !hasFocus(seen.node, inPage: seen.inPage, target) { usleep(50_000) }
+            for _ in 0..<10 where !hasFocus(seen.node, inPage: seen.inPage, target) { system.pause(milliseconds: 50) }
             guard hasFocus(seen.node, inPage: seen.inPage, target) else {
                 throw DeviceError(.failed, "This element does not take the keyboard.")
             }
         case .mouse(let x, let y, let ref, let button, let number):
             if let ref { try confirm(find(ref, target), in: screen, inPlace: true) }
+            // The click goes to whatever is there now, also a new page.
+            try searchPages(target)
             guard screen.frame.size == target.screen.frame.size,
                 let point = target.scale.point(x: x, y: y, in: screen.frame)
             else { throw Self.stale }
-            try gate { try Events.click(point, window: screen, pid: target.pid, button: button, number: number) }
+            try gate { try system.send(.click(point, screen, button, number: number), to: pid) }
         case .scroll(let x, let y, let direction):
             guard let point = target.scale.point(x: x, y: y, in: screen.frame) else { throw Self.stale }
-            try gate { try Events.scroll(point, window: screen, pid: target.pid, direction: direction) }
-            usleep(15_000)
+            try gate { try system.send(.scroll(point, screen, direction), to: pid) }
+            system.pause(milliseconds: 15)
         case .insert(let text, let field):
-            guard hasFocus(field.node, inPage: field.inPage, target) else { throw Self.stale }
-            try gate { try Self.check(field.node.set(kAXSelectedTextAttribute, text as CFString)) }
+            try checkFocus(field, target)
+            try checkNoMenu(target)
+            try gate { try Self.check(field.node.set(kAXSelectedTextAttribute, text)) }
         case .text(let text, let field):
-            guard hasFocus(field.node, inPage: field.inPage, target) else { throw Self.stale }
-            try gate { try Events.text(text, pid: target.pid) }
-            usleep(5_000)
+            try checkFocus(field, target)
+            try checkNoMenu(target)
+            try gate { try system.send(.text(text), to: pid) }
+            system.pause(milliseconds: 5)
         case .key(let combo, let field):
-            if let field {
-                guard hasFocus(field.node, inPage: field.inPage, target) else { throw Self.stale }
-            } else if focus(of: target) != nil {
-                throw Self.stale
+            // An open menu may have taken the focus; Escape closes it.
+            if combo != .escape {
+                try checkFocus(field, target)
+                try checkNoMenu(target)
             }
-            guard let code = Events.code(for: combo.key) else {
-                throw DeviceError(.failed, "This keyboard has no key \(combo.key).")
-            }
-            try gate { try Events.key(code, flags: combo.modifiers.flags, pid: target.pid) }
-            usleep(15_000)
-        case .menu(let item, let combo):
+            try gate { try system.send(.key(combo), to: pid) }
+            system.pause(milliseconds: 15)
+        case .menu(let item, let combo, let field):
             guard Self.matches(item.node, combo) else { throw Self.stale }
+            try checkFocus(field, target)
+            try checkNoMenu(target)
             if item.node.bool(kAXEnabledAttribute) == false {
                 throw DeviceError(.failed, "The app does not offer this shortcut now.")
             }
@@ -424,6 +444,7 @@ public actor MacDesktop: Desktop {
     ) throws {
         let seen = try find(ref, target)
         try confirm(seen, in: screen, inPlace: true)
+        if seen.role == kAXMenuItemRole { try checkEntry(seen.node) }
         try gate { try Self.check(seen.node.perform(action)) }
     }
 
@@ -439,5 +460,5 @@ public actor MacDesktop: Desktop {
 
 extension KeyCombo {
     static let returnKey = KeyCombo(key: "return")
-    static let tab = KeyCombo(key: "tab")
+    static let escape = KeyCombo(key: "escape")
 }

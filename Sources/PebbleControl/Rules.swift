@@ -21,14 +21,23 @@ struct Rules {
     private(set) var settings = ControlSettings()
     private var once: [String: Set<String>] = [:]
     private var refused: [String: [String: ContinuousClock.Instant]] = [:]
+    private var endings: [String: Int] = [:]
+    private var switchedOff = 0
+
+    /// Goes up with every Stop, `end` and switching off. What was seen or
+    /// answered before that does not count any more, also after it is undone.
+    func generation(chat: String) -> Int { switchedOff + endings[chat, default: 0] }
 
     /// Whatever the change takes away is also taken from one-time access.
     mutating func update(_ new: ControlSettings) {
         let removed = Self.lower(settings.allowed).subtracting(Self.lower(new.allowed))
+        if settings.enabled, !new.enabled {
+            switchedOff += 1
+            once = [:]
+        }
+        for chat in new.stoppedChats.subtracting(settings.stoppedChats) { end(chat: chat) }
+        for chat in once.keys { once[chat]?.subtract(removed.union(Self.lower(new.blocked))) }
         settings = new
-        if !new.enabled { once = [:] }
-        for chat in new.stoppedChats { once[chat] = nil }
-        for chat in once.keys { once[chat]?.subtract(removed) }
     }
 
     func access(_ app: String, chat: String) -> Access {
@@ -83,7 +92,10 @@ struct Rules {
     }
 
     /// A recent "no" stays, so a chat cannot end and ask again at once.
-    mutating func end(chat: String) { once[chat] = nil }
+    mutating func end(chat: String) {
+        once[chat] = nil
+        endings[chat, default: 0] += 1
+    }
 
     private static func lower(_ ids: Set<String>) -> Set<String> { Set(ids.map { $0.lowercased() }) }
 }
