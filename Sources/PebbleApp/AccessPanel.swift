@@ -84,7 +84,12 @@ private struct AccessQuestion: View {
             Text("An agent wants to see and use the window of this app.")
                 .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
             // The title is pebble's: on its own line, never part of our sentence.
-            LabeledContent("Chat") { Text(verbatim: chat).lineLimit(1) }.font(.callout).fixedSize()
+            HStack {
+                Text("Chat title:").foregroundStyle(.secondary)
+                Text(verbatim: chat).italic().lineLimit(1).truncationMode(.tail)
+            }
+            .font(.callout).padding(.horizontal, 10).padding(.vertical, 6)
+            .background(.quaternary, in: .rect(cornerRadius: 6))
             Text(app.bundleID).font(.caption).foregroundStyle(.tertiary)
             HStack {
                 Button("Don’t Allow") { answer(.no) }
