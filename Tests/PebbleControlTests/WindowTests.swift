@@ -425,3 +425,113 @@ private func entry(_ title: String, _ key: String = "", id: String? = nil, below
     try await desktop.act(.scroll(ref: nil, .down, amount: 4), target)
     #expect(mac.events.count == 4)
 }
+
+private func webPage(_ address: String, _ children: [FakeNode] = []) -> FakeNode {
+    let page = FakeNode("AXWebArea", "Page", at(0, 0, 400, 300), children)
+    page["AXURL"] = URL(string: address)
+    return page
+}
+
+@Test(arguments: [
+    "AXMenuItem", "AXTextField", "AXImage", "AXStaticText", "AXScrollBar", "AXSlider", "AXButton", "AXGroup",
+])
+func pebbleBelowAnyElement(_ role: String) async {
+    let page = webPage(pebble, [FakeNode("AXButton", "Approve", at(10, 10), actions: press)])
+    let mac = FakeSystem([FakeNode(role, "Holder", at(0, 0, 400, 300), [page])])
+    #expect(await code { _ = try await WindowDesktop(system: mac).look() } == .blocked)
+}
+
+@Test func aPageThatAppearsWhileReading() async {
+    let mac = FakeSystem()
+    let label = FakeNode("AXButton", "Label", at(10, 10))
+    // Values are read after the first search.
+    label.onRead = { names in
+        if names.contains("AXValue") { mac.window["AXChildren"] = [label, webPage(pebble)] }
+    }
+    mac.window["AXChildren"] = [label]
+    #expect(await code { _ = try await WindowDesktop(system: mac).look() } == .blocked)
+}
+
+@Test func aPageOnlyTheReaderMet() async {
+    let mac = FakeSystem()
+    let page = webPage("https://other.example", [FakeNode("AXButton", "Go", at(10, 10))])
+    let label = FakeNode("AXButton", "Label", at(10, 10))
+    label.onRead = { if $0.contains("AXValue") { mac.window["AXChildren"] = [label] } }
+    // There for the reader, gone for the search after it.
+    mac.window["AXChildren"] = [page, label]
+    #expect(await code { _ = try await WindowDesktop(system: mac).look() } == .stale)
+}
+
+@Test func theWindowChangesWhileThePictureIsTaken() async {
+    let mac = FakeSystem()
+    mac.onPicture = { mac.app["AXFocusedWindow"] = FakeNode("AXWindow", "Other") }
+    #expect(await code { _ = try await WindowDesktop(system: mac).look(screenshot: true) } == .stale)
+}
+
+@Test func whatChangesDuringTheSearchStopsTheClick() async throws {
+    for change in 0..<2 {
+        let map = FakeNode("AXImage", "Map", at(100, 100))
+        let slow = FakeNode("AXGroup", nil, at(0, 0))
+        let mac = FakeSystem([map, slow])
+        let desktop = WindowDesktop(system: mac)
+        let (_, target) = try await desktop.look()
+        let steps = try await desktop.plan(click("e1"), on: target).steps
+        // Only the search reads this element.
+        slow.onRead = { _ in
+            if change == 0 { map["AXTitle"] = "Delete" } else { mac.app["AXFocusedWindow"] = FakeNode("AXWindow") }
+        }
+        #expect(await code { try await desktop.send(steps[0], to: target, gate: open) } == .stale)
+        #expect(mac.events.isEmpty)
+    }
+}
+
+@Test func developerToolsStayClosed() async throws {
+    for address in ["devtools://devtools/bundled/inspector.html", "chrome-devtools://devtools/x"] {
+        let mac = FakeSystem([webPage(address)])
+        #expect(await code { _ = try await WindowDesktop(system: mac).look() } == .blocked)
+    }
+    let titles = ["Toggle Developer Tools", "Inspect Element", "開発者ツールを切り替える", "要素の詳細を表示"]
+    var items = titles.map { entry($0) }
+    items.append(entry("Something", id: "WKMenuItemIdentifierInspectElement"))
+    let shortcut = entry("Etwas", "i")
+    shortcut["AXMenuItemCmdModifiers"] = 2
+    items.append(shortcut)
+    items.append(entry("Inspector of schools"))
+    for item in items {
+        item["AXPosition"] = at(10, 10).origin
+        item["AXSize"] = at(10, 10).size
+    }
+    let desktop = WindowDesktop(system: FakeSystem(items))
+    let (_, target) = try await desktop.look()
+    for number in 1..<items.count {
+        #expect(await code { try await desktop.act(click("e\(number)"), target) } == .unsupported, "\(number)")
+    }
+    try await desktop.act(click("e\(items.count)"), target)
+    #expect(items.map(\.done.count) == [0, 0, 0, 0, 0, 0, 1])
+}
+
+@Test func noClicksOrScrollsUnderAnOpenMenu() async throws {
+    let mac = FakeSystem()
+    let desktop = WindowDesktop(system: mac)
+    let (_, target) = try await desktop.look()
+    mac.screenWindows.append(ScreenWindow(id: 5, frame: at(0, 0), title: "", isMenu: true))
+    for act in [click(5, 5), .scroll(ref: nil, .down, amount: 1)] {
+        #expect(await code { try await desktop.act(act, target) } == .failed)
+    }
+    #expect(mac.events.isEmpty)
+}
+
+@Test func anotherLookDoesNotChangeThePagesOfThisOne() async throws {
+    let field = FakeNode("AXTextField", "Search", at(10, 10))
+    let page = webPage("https://other.example", [field])
+    let mac = FakeSystem([page])
+    mac.focus(field)
+    let desktop = WindowDesktop(system: mac)
+    let (_, target) = try await desktop.look()
+    let steps = try await desktop.plan(.type("a", ref: "e2"), on: target).steps
+    mac.window["AXChildren"] = [FakeNode]()
+    _ = try await desktop.look()
+    page["AXURL"] = URL(string: pebble)
+    #expect(await code { try await desktop.send(steps[0], to: target, gate: open) } == .blocked)
+    #expect(mac.events.isEmpty)
+}

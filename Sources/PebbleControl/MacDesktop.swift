@@ -22,6 +22,13 @@ public actor WindowDesktop<System: MacSystem>: Desktop {
         /// What had the keyboard focus. Text without a ref goes there.
         let focus: Node?
         let pebble: String?
+        let pages = Pages()
+    }
+
+    /// The web pages found by the latest search for a look, to ask for their
+    /// address again. Only used on the desktop's own queue.
+    final class Pages: @unchecked Sendable {
+        fileprivate var found: [Node] = []
     }
 
     /// Each is safe to stop after.
@@ -48,9 +55,6 @@ public actor WindowDesktop<System: MacSystem>: Desktop {
     public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
     private let system: System
-
-    /// The web pages found by the latest search, to ask for their address again.
-    private var pages: [Node] = []
 
     init(system: System) { self.system = system }
 
@@ -81,7 +85,7 @@ public actor WindowDesktop<System: MacSystem>: Desktop {
             throw DeviceError(
                 .failed, "The window of this app is not on the screen, or cannot be told from another one.")
         }
-        try searchPages(window, pid: pid, pebble)
+        _ = try searchPages(window, pid: pid, pebble)
         let scale = Scale(window: frame.size)
         var reader = WindowReader<Node>(window: frame, scale: scale)
         try reader.read(window)
@@ -94,10 +98,10 @@ public actor WindowDesktop<System: MacSystem>: Desktop {
             scale: scale, seen: reader.seen, focus: root.node(kAXFocusedUIElementAttribute), pebble: pebble)
         if screenshot {
             view.jpeg = try await system.picture(of: screen.id, pid: pid, scale: scale)
-            // The page may have changed between the check and the picture.
-            _ = try confirm(target)
-            try searchPages(target)
         }
+        // The window may have changed while it was read and photographed.
+        _ = try searchAndConfirm(target)
+        guard reader.pages.allSatisfy(target.pages.found.contains) else { throw Self.stale }
         return (view, target)
     }
 
@@ -125,28 +129,32 @@ public actor WindowDesktop<System: MacSystem>: Desktop {
             let screen = system.windows(of: pid).first(where: { $0.id == target.screen.id }),
             screen.onScreen, screen.isAt(frame)
         else { throw Self.stale }
-        try checkPages(target.pebble)
+        // The pages known from the latest search. Quick enough for every event.
+        try checkPages(target.pages.found, complete: true, target.pebble)
         return screen
     }
 
-    /// The pages known from the latest search. Quick enough for every event.
-    private func checkPages(_ pebble: String?) throws {
-        try PageRule.check(pages: pages.map { $0.value(kAXURLAttribute) as? URL }, complete: true, pebble: pebble)
+    private func checkPages(_ pages: [Node], complete: Bool, _ pebble: String?) throws {
+        try PageRule.check(
+            pages: pages.map { $0.value(kAXURLAttribute) as? URL }, complete: complete, pebble: pebble)
     }
 
     /// All pages in the window, new ones too.
-    private func searchPages(_ window: Node, pid: pid_t, _ pebble: String?) throws {
+    private func searchPages(_ window: Node, pid: pid_t, _ pebble: String?) throws -> [Node] {
         let search = try PageSearch.run(window, pid: pid)
-        pages = search.pages
-        try PageRule.check(
-            pages: pages.map { $0.value(kAXURLAttribute) as? URL }, complete: search.complete, pebble: pebble)
+        try checkPages(search.pages, complete: search.complete, pebble)
+        return search.pages
     }
 
-    private func searchPages(_ target: Target) throws {
-        try searchPages(target.window, pid: target.process.pid, target.pebble)
+    /// The search takes time, so everything else is checked again after it.
+    private func searchAndConfirm(_ target: Target) throws -> ScreenWindow {
+        _ = try confirm(target)
+        target.pages.found = try searchPages(target.window, pid: target.process.pid, target.pebble)
+        return try confirm(target)
     }
 
-    /// Keys go to an open menu, whatever has the focus. Only Escape may.
+    /// Keys go to an open menu, whatever has the focus; only Escape may. A
+    /// click or a turn of the wheel could land in it too.
     private func checkNoMenu(_ target: Target) throws {
         if system.windows(of: target.process.pid).contains(where: { $0.isMenu && $0.onScreen }) {
             throw DeviceError(.failed, "A menu is open. Click an entry by ref, or press escape first.")
@@ -201,11 +209,10 @@ public actor WindowDesktop<System: MacSystem>: Desktop {
     }
 
     private func steps(for act: Act, on target: Target) throws -> [Step] {
-        let screen = try confirm(target)
+        let screen = try searchAndConfirm(target)
         guard screen.frame.size == target.screen.frame.size,
             target.window.string(kAXTitleAttribute) ?? "" == target.title
         else { throw Self.stale }
-        try searchPages(target)
         switch act {
         case .click(let place, let button, let count):
             return try planClick(place, button, count, target, screen)
@@ -351,16 +358,26 @@ public actor WindowDesktop<System: MacSystem>: Desktop {
     }
 
     /// Menu entries that hand something to other apps: services, web search,
-    /// sharing, look up, and filling in passwords or cards.
+    /// sharing, look up, and filling in passwords or cards. And those that open
+    /// developer tools, which can run anything inside the app.
     private func checkEntry(_ item: Node) throws {
         let foreign = [
             "_processRequest:", "_searchWithGoogleFromMenu:", "_performStandardShareMenuItem:", "_rvMenuItemAction",
         ]
-        guard let found = item.values([kAXIdentifierAttribute]), !(found[kAXIdentifierAttribute] is Unreadable)
+        let names = [
+            kAXIdentifierAttribute, kAXTitleAttribute, kAXMenuItemCmdCharAttribute, kAXMenuItemCmdModifiersAttribute,
+        ]
+        guard let found = item.values(names), !found.values.contains(where: { $0 is Unreadable })
         else { throw Self.stale }
         let id = found[kAXIdentifierAttribute] as? String ?? ""
         if foreign.contains(id) || id.hasPrefix("_handleInsertFrom") {
             throw DeviceError(.unsupported, "This menu entry uses other apps or saved passwords.")
+        }
+        // 2: command and option.
+        let shortcut =
+            found[kAXMenuItemCmdModifiersAttribute] as? Int == 2 ? found[kAXMenuItemCmdCharAttribute] as? String : nil
+        if DeveloperTools.opens(title: found[kAXTitleAttribute] as? String ?? "", id: id, commandOption: shortcut) {
+            throw DeveloperTools.refused(.unsupported)
         }
     }
 
@@ -400,14 +417,16 @@ public actor WindowDesktop<System: MacSystem>: Desktop {
                 throw DeviceError(.failed, "This element does not take the keyboard.")
             }
         case .mouse(let x, let y, let ref, let button, let number):
-            if let ref { try confirm(find(ref, target), in: screen, inPlace: true) }
             // The click goes to whatever is there now, also a new page.
-            try searchPages(target)
+            let screen = try searchAndConfirm(target)
+            try checkNoMenu(target)
+            if let ref { try confirm(find(ref, target), in: screen, inPlace: true) }
             guard screen.frame.size == target.screen.frame.size,
                 let point = target.scale.point(x: x, y: y, in: screen.frame)
             else { throw Self.stale }
             try gate { try system.send(.click(point, screen, button, number: number), to: pid) }
         case .scroll(let x, let y, let direction):
+            try checkNoMenu(target)
             guard let point = target.scale.point(x: x, y: y, in: screen.frame) else { throw Self.stale }
             try gate { try system.send(.scroll(point, screen, direction), to: pid) }
             system.pause(milliseconds: 15)
@@ -430,6 +449,7 @@ public actor WindowDesktop<System: MacSystem>: Desktop {
             system.pause(milliseconds: 15)
         case .menu(let item, let combo, let field):
             guard Self.matches(item.node, combo) else { throw Self.stale }
+            try checkEntry(item.node)
             try checkFocus(field, target)
             try checkNoMenu(target)
             if item.node.bool(kAXEnabledAttribute) == false {

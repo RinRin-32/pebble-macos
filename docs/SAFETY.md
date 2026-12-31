@@ -32,6 +32,8 @@ server.
    agents have pebble's own sandboxed browser. In other apps, a window is refused
    when a web page in it has the host of the configured pebble, when the address
    of a page cannot be read, or when the window could not be searched completely.
+   Developer tools inside apps, and the shortcuts and menu entries that open
+   them, are refused.
    File panels and parts of other processes in a window are refused too.
 9. Only `https` pebble addresses, except `localhost`.
 

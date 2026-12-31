@@ -12,6 +12,7 @@ enum PageRule {
         guard complete else {
             throw DeviceError(.blocked, "Pebble could not check this whole window for web pages, so it is not used.")
         }
+        if pages.contains(where: { $0.map(DeveloperTools.isPage) == true }) { throw DeveloperTools.refused(.blocked) }
         if pages.isEmpty { return }
         guard let host = pebble.flatMap(URL.init(string:)).flatMap(host), !pages.contains(nil) else {
             throw DeviceError(.blocked, "The address of a web page in this window cannot be read, so it is not used.")
@@ -47,5 +48,36 @@ enum Browsers {
         let id = bundleID.lowercased()
         return known.contains { id.hasPrefix($0) }
             || handlers.contains { id == $0.lowercased() || id.hasPrefix($0.lowercased() + ".app.") }
+    }
+}
+
+/// The developer tools of apps made with web technology can run anything in
+/// the app, and open any address in it.
+enum DeveloperTools {
+    static func refused(_ code: ErrorCode) -> DeviceError {
+        DeviceError(code, "Developer tools can never be used by an agent.")
+    }
+
+    static func isPage(_ url: URL) -> Bool {
+        let address = url.absoluteString.lowercased()
+        return ["devtools:", "chrome-devtools:"].contains {
+            address.hasPrefix($0) || address.hasPrefix("view-source:" + $0) || address.hasPrefix("blob:" + $0)
+        }
+    }
+
+    /// The keys that open them, with command and option.
+    static let keys: Set<String> = ["i", "j", "c"]
+
+    /// Whether a menu entry opens them. Titles are known in English and
+    /// Japanese; the usual shortcut tells in other languages.
+    /// `commandOption`: the key of its shortcut, if that has these modifiers.
+    static func opens(title: String, id: String, commandOption: String?) -> Bool {
+        let title = title.lowercased()
+        let parts = [
+            "developer tools", "devtools", "dev tools", "inspect element", "web inspector",
+            "開発者ツール", "デベロッパーツール", "デベロッパー ツール", "要素の詳細を表示", "要素を検証",
+        ]
+        return id == "WKMenuItemIdentifierInspectElement" || ["inspect", "検証"].contains(title)
+            || parts.contains(where: title.contains) || commandOption.map { keys.contains($0.lowercased()) } == true
     }
 }

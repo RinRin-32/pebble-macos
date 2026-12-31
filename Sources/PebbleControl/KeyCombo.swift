@@ -55,6 +55,9 @@ public struct KeyCombo: Equatable, Sendable {
         }
         self.key = key
         self.modifiers = modifiers
+        if key == "f12" || modifiers.isSuperset(of: [.command, .option]) && DeveloperTools.keys.contains(key) {
+            throw DeveloperTools.refused(.unsupported)
+        }
         if isForTheMac { throw DeviceError(.unsupported, "\(text) controls the Mac, not the app.") }
     }
 
@@ -84,6 +87,10 @@ public struct KeyCombo: Equatable, Sendable {
             return modifiers == .command && plain.union(edits).contains(key)
                 || modifiers == [.command, .shift] && edits.contains(key)
         }
-        return !modifiers.isSuperset(of: [.control, .option])
+        // Moving and deleting in text, and the next tab.
+        let rest = modifiers.subtracting(.shift)
+        if rest == .control { return ["a", "b", "d", "e", "f", "h", "k", "n", "p", "t", "y", "tab"].contains(key) }
+        if rest == .option { return ["left", "right", "up", "down", "delete", "return"].contains(key) }
+        return rest.isEmpty
     }
 }

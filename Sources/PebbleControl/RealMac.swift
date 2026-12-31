@@ -4,11 +4,12 @@ import ScreenCaptureKit
 
 public struct RealMac: MacSystem {
     /// Also true while another user is at the screen, or when it cannot be told.
-    public var isLocked: Bool {
-        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
-            session[kCGSessionOnConsoleKey as String] as? Bool == true
-        else { return true }
-        return session["CGSSessionScreenIsLocked"] as? Bool ?? false
+    public var isLocked: Bool { Self.isLocked(CGSessionCopyCurrentDictionary() as? [String: Any]) }
+
+    static func isLocked(_ session: [String: Any]?) -> Bool {
+        guard let session, session[kCGSessionOnConsoleKey as String] as? Bool == true else { return true }
+        guard let locked = session["CGSSessionScreenIsLocked"] else { return false }
+        return locked as? Bool ?? true
     }
 
     /// Only looks. Asking for them is up to the app.
@@ -62,9 +63,16 @@ public struct RealMac: MacSystem {
 
     public func root(of pid: pid_t) -> AXNode { AXNode(AXUIElementCreateApplication(pid)) }
 
+    /// Hidden windows too: one of them could be mistaken for the one in front.
+    static let windowOptions: CGWindowListOption = [.optionAll, .excludeDesktopElements]
+
     public func windows(of pid: pid_t) -> [ScreenWindow] {
-        let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
-        return (list as? [[String: Any]] ?? []).compactMap { info in
+        let list = CGWindowListCopyWindowInfo(Self.windowOptions, kCGNullWindowID)
+        return Self.windows(of: pid, in: list as? [[String: Any]] ?? [])
+    }
+
+    static func windows(of pid: pid_t, in list: [[String: Any]]) -> [ScreenWindow] {
+        list.compactMap { info in
             guard info[kCGWindowOwnerPID as String] as? pid_t == pid,
                 let id = info[kCGWindowNumber as String] as? CGWindowID,
                 let bounds = info[kCGWindowBounds as String] as? NSDictionary,
@@ -77,11 +85,20 @@ public struct RealMac: MacSystem {
         }
     }
 
+    /// The window with this id, if it still belongs to this process.
+    static func pick<Window>(
+        _ id: CGWindowID, ownedBy pid: pid_t, from windows: [Window],
+        _ info: (Window) -> (id: CGWindowID, owner: pid_t?)
+    ) -> Window? {
+        windows.first { info($0).id == id && info($0).owner == pid }
+    }
+
     public func picture(of id: CGWindowID, pid: pid_t, scale: Scale) async throws -> Data {
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-        guard let window = content.windows.first(where: { $0.windowID == id }),
-            window.owningApplication?.processID == pid
-        else { throw DeviceError(.stale, "The window changed. Look again.") }
+        let picked = Self.pick(id, ownedBy: pid, from: content.windows) {
+            ($0.windowID, $0.owningApplication?.processID)
+        }
+        guard let window = picked else { throw DeviceError(.stale, "The window changed. Look again.") }
         let configuration = SCStreamConfiguration()
         configuration.width = scale.width
         configuration.height = scale.height

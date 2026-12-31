@@ -17,7 +17,8 @@ import Testing
 func notKeys(_ text: String) { #expect(throws: DeviceError.self) { try KeyCombo(text) } }
 
 @Test(arguments: [
-    "cmd+shift+q", "ctrl+cmd+q", "cmd+alt+shift+q", "cmd+alt+esc", "cmd+alt+h", "ctrl+f1", "ctrl+shift+f8",
+    "cmd+shift+q", "ctrl+cmd+q", "cmd+alt+shift+q", "cmd+alt+esc", "cmd+alt+h", "cmd+alt+i", "cmd+alt+j",
+    "cmd+alt+c", "f12", "ctrl+f1", "ctrl+shift+f8",
 ])
 func keysForTheMac(_ text: String) {
     #expect { try KeyCombo(text) } throws: { ($0 as? DeviceError)?.code == .unsupported }
@@ -104,10 +105,12 @@ func keysForTheMac(_ text: String) {
 }
 
 @Test func shortcutsWithoutAMenu() throws {
-    for safe in ["cmd+c", "cmd+shift+z", "cmd+return", "ctrl+a", "alt+left", "shift+tab"] {
+    for safe in [
+        "cmd+c", "cmd+shift+z", "cmd+return", "ctrl+a", "ctrl+tab", "alt+left", "alt+shift+right", "shift+tab", "f2",
+    ] {
         #expect(try KeyCombo(safe).isSafeWithoutMenu, "\(safe)")
     }
-    for other in ["cmd+shift+m", "cmd+alt+c", "cmd+space", "cmd+ctrl+d", "ctrl+alt+x"] {
+    for other in ["cmd+shift+m", "cmd+alt+x", "cmd+space", "cmd+ctrl+d", "ctrl+alt+x", "ctrl+x", "ctrl+up", "alt+x"] {
         #expect(try !KeyCombo(other).isSafeWithoutMenu, "\(other)")
     }
 }
