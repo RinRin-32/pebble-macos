@@ -386,7 +386,22 @@ private func open(_ id: String = app, screenshot: Bool = false) -> DeviceRequest
     mac.windowAfter = .max
     control = controller(mac)
     mac.onLook = { [control] in control.update(stop) }
-    #expect(await control.handle(open()).code == .off)
+    #expect(await control.handle(open()).code == .failed)
+    #expect(mac.events == ["open \(app)"])
+    #expect(await control.look().code == .off)
+}
+
+/// The window is there, but may not be looked at any more.
+@Test func openedButTheAccessIsGone() async {
+    let mac = FakeMac()
+    let control = controller(mac)
+    mac.onLook = { control.update(settings(enabled: true)) }
+    guard case .failure(let error) = await control.handle(open()) else {
+        Issue.record("No failure")
+        return
+    }
+    #expect(error.code == .failed && error.message.hasPrefix("The app was opened"))
+    #expect(mac.events == ["open \(app)"])
 }
 
 // MARK: Levels, check and authorize

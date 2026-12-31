@@ -155,6 +155,10 @@ final class ComputerUse {
         push()
         guard !on else { return }
         active = []
+        if let running, !running.isOwnEnd, running.request.action.acts {
+            let error = DeviceError(.failed, "Computer use was switched off; the action may have been done.")
+            answer(running, .failure(error))
+        }
         answerAll(DeviceError(.off, "Computer use is switched off on the Mac."))
     }
 
@@ -230,7 +234,8 @@ final class ComputerUse {
             if installed(entry.id) == nil {
                 leftOut[entry.id.lowercased()] = "Not installed"
             } else if signer(entry.id) != entry.signer {
-                leftOut[entry.id.lowercased()] = "Signed by someone else than before, so the Mac asks"
+                leftOut[entry.id.lowercased()] =
+                    "Signed by someone else than before, so the Mac asks. To allow it, remove it and add it again."
             }
         }
         let entries = unconfirmed

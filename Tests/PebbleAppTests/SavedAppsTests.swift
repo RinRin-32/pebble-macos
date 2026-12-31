@@ -174,10 +174,23 @@ struct SavedAppsTests {
         #expect(window.shown.map(\.items) == [[]])
         #expect(control.settings?.allowed == [] && computer.unconfirmed.isEmpty)
         #expect(computer.leftOut["com.example.mail"]?.contains("Signed by someone else") == true)
+        // The same or less access takes no touch, so the note stays and says what helps.
+        await computer.setAccess(.allowed, [mail])
+        #expect(computer.leftOut["com.example.mail"]?.contains("remove it and add it again") == true)
+        #expect(control.settings?.allowed == [])
         // Allowed again with a touch: nothing to say any more.
         await computer.setAccess(nil, [mail])
         await computer.setAccess(.allowed, [mail])
         #expect(computer.leftOut["com.example.mail"] == nil && control.settings?.allowed == ["com.example.mail"])
+    }
+
+    @Test func switchingOffAndOnLooksAgainAtWhatWasLeftOut() async {
+        let (computer, _, control) = start(signer: "team:Other")
+        await run("1", computer, control)
+        #expect(!computer.leftOut.isEmpty)
+        computer.setOn(false)
+        computer.setOn(true)
+        #expect(computer.leftOut.isEmpty && !computer.unconfirmed.isEmpty)
     }
 
     /// "Confirm…" must not stay there and do nothing.
