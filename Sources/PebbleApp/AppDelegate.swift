@@ -141,19 +141,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func openSettings() {
         if settingsWindow == nil {
             let typedAddress = TypedAddress()
-            let window = NSWindow(
-                contentViewController: NSHostingController(
-                    rootView: SettingsView(
-                        preferences: preferences, computer: computer, entries: entries, connection: connection,
-                        permissions: permissions, hasStopKey: stopKey?.isRegistered ?? false,
-                        typedAddress: typedAddress,
-                        saveAddress: { [weak self] in self?.save($0) })))
-            window.title = "Settings"
-            window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-            // The sections reach up to the window's buttons.
-            window.titlebarAppearsTransparent = true
-            window.titleVisibility = .hidden
-            window.setContentSize(NSSize(width: 896, height: 620))
+            let content = NSHostingController(
+                rootView: SettingsView(
+                    preferences: preferences, computer: computer, entries: entries, connection: connection,
+                    permissions: permissions, hasStopKey: stopKey?.isRegistered ?? false,
+                    typedAddress: typedAddress,
+                    saveAddress: { [weak self] in self?.save($0) },
+                    showTitle: { [weak self] in self?.settingsWindow?.title = $0 }))
+            let window = NSWindow(contentViewController: content)
+            window.title = SettingsSection.general.rawValue
+            window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
+            window.setContentSize(NSSize(width: 760, height: 600))
             window.isReleasedWhenClosed = false
             window.center()
             typedAddress.forget(whenCloses: window)
