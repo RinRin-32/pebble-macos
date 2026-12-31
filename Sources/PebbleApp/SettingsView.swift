@@ -51,8 +51,8 @@ struct SettingsView: View {
         NavigationSplitView(columnVisibility: .constant(.all)) {
             List(SettingsSection.allCases, selection: shown) { item in
                 Label(item.rawValue, systemImage: item.symbol)
-                    .badge(needsAttention(item) ? Text(Image(systemName: "exclamationmark.circle.fill")) : nil)
-                    .accessibilityHint(needsAttention(item) ? "Needs attention" : "")
+                    .badge(needsAttention(item) ? attentionMark(item) : nil)
+                    .accessibilityValue(needsAttention(item) ? "Needs attention" : "")
                     .listItemTint(.monochrome)
             }
             // Before the width, or the width does not count.
@@ -65,6 +65,12 @@ struct SettingsView: View {
         .frame(minWidth: 740, minHeight: 480)
         .task { await entries.refresh() }
         .onChange(of: section) { showTitle(section.rawValue) }
+    }
+
+    /// Orange cannot be seen well on the chosen row, whose page says it anyway.
+    private func attentionMark(_ item: SettingsSection) -> Text {
+        let mark = Text(Image(systemName: "exclamationmark.circle.fill"))
+        return item == section ? mark : mark.foregroundStyle(.orange)
     }
 
     /// A click beside the entries does not leave the window empty.
