@@ -35,7 +35,26 @@ chat with `stopped` until the person allows it again on the Mac.
 ```
 
 Requests of one device run one at a time, in order. A request the app has not
-finished within `timeout_ms` is answered with `timeout`.
+finished within `timeout_ms` is answered with `timeout`. A cancelled request
+is not answered. `observe` has a long `timeout_ms`, because the person may be
+asked first.
+
+## Connecting
+
+The app sends the cookie and no `Origin` header; pebble refuses a handshake that
+has one, so no web page can pose as a device. HTTP 403 means not logged in.
+`hello` has to come within 10 seconds, then the app waits for `welcome`. Frames
+are at most 8 MB. Pebble pings every 20 seconds and keeps checking the login.
+The socket takes only `hello`, `status`, `result` and `stopped`: nothing sent on
+it can answer an approval.
+
+| Close code | Meaning | The app |
+|---|---|---|
+| `4000` | a newer connection of the same device took over | does not reconnect |
+| `4001` | the login ended | reads the cookie again, then reconnects |
+| `4003` | disconnected by the person in pebble | waits for the person |
+| `4008` | more than 5 devices | waits for the person |
+| other | | reconnects, waiting longer each time |
 
 ## Actions: computer (macOS)
 
@@ -49,6 +68,7 @@ finished within `timeout_ms` is answered with `timeout`.
 | `scroll` | `capture_id`, `ref?`, `direction`, `amount` | a new observation |
 | `end` | | `{}`; the chat is finished with the Mac |
 
+`click`, `type`, `key` and `scroll` take `screenshot` (bool) as well.
 Coordinates are pixels of the screenshot, from the top left of the window.
 A `capture_id` is valid for one action. If the window, or the element meant,
 changed since then, the app answers `stale` and does nothing. Values of
