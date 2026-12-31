@@ -6,7 +6,7 @@ public let protocolVersion = 1
 
 public enum Action: String, Codable, Sendable, CaseIterable {
     case listApps = "list_apps"
-    case open, observe, click, type, key, scroll, end
+    case check, open, observe, click, type, key, scroll, end
     case calendarList = "calendar_list"
     case calendarEvents = "calendar_events"
     case calendarCreate = "calendar_create"
@@ -22,7 +22,7 @@ public enum Action: String, Codable, Sendable, CaseIterable {
         switch self {
         case .open, .click, .type, .key, .scroll, .calendarCreate, .calendarUpdate, .calendarDelete,
             .reminderCreate, .reminderComplete: true
-        case .listApps, .observe, .end, .calendarList, .calendarEvents, .reminderLists,
+        case .listApps, .check, .observe, .end, .calendarList, .calendarEvents, .reminderLists,
             .reminderItems: false
         }
     }

@@ -59,5 +59,9 @@ Settings has a list of apps, so they can be set up before an agent asks:
 ## Limits
 
 The level is worked out from labels, roles, keys and the kind of window, in the
-languages the app knows. A page or app can label a dangerous button harmlessly.
+languages the app knows: English and Japanese. In other languages only the
+kind of button and window counts. Sensitive as well, since the app cannot tell
+what they do: clicks where it sees no element, buttons without a name, every
+button in a dialog except Cancel and the like, return outside a text area or
+search field, pasting, and opening things in the Finder. A page or app can label a dangerous button harmlessly.
 That is why "on its own" is per app and off by default.

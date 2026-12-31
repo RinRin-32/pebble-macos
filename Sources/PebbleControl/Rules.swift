@@ -46,6 +46,13 @@ struct Rules {
         return Self.lower(settings.allowed).contains(id) || once[chat, default: []].contains(id) ? .allowed : .ask
     }
 
+    /// Whether routine steps may run without being approved in the chat.
+    /// `onItsOwnApps` does not count yet: that needs the check of the signer.
+    func isOnItsOwn(_ app: String, chat: String) -> Bool {
+        access(app, chat: chat) == .allowed
+            && settings.onItsOwn.contains { $0.chat == chat && $0.app.lowercased() == app.lowercased() }
+    }
+
     /// Whether this chat may do anything at all now.
     func check(chat: String, locked: Bool) throws {
         if !settings.enabled { throw DeviceError(.off, "Computer use is switched off on the Mac.") }

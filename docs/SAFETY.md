@@ -7,7 +7,8 @@ server.
 1. Computer use is **off** until switched on in the app.
 2. The first time a chat wants an app, the Mac asks, with Touch ID: once,
    always, or no. Sensitive actions take Touch ID every time, see
-   [APPROVALS.md](APPROVALS.md).
+   [APPROVALS.md](APPROVALS.md). After the touch everything is checked again; if
+   what would be pressed is not the same any more, nothing happens.
    `BlockedApps` can never be allowed: password managers, terminals, System
    Settings, automation tools and launchers, editors that run commands, remote
    desktops and virtual machines. Banking apps are added by the person.

@@ -17,6 +17,7 @@ private final class FakeMac: Desktop, @unchecked Sendable {
     var stale = false
     var onLook: (@Sendable () -> Void)?
     var pebble: String?
+    var facts = Facts(window: "W", parts: [.init(role: "AXTextField", label: "Note")])
     /// How many looks fail before the window is there.
     var windowAfter = 0
     var beforeOpen: (@Sendable () -> Void)?
@@ -58,10 +59,10 @@ private final class FakeMac: Desktop, @unchecked Sendable {
         return (View(window: "W", width: 10, height: 20, elements: elements, jpeg: jpeg), Target())
     }
 
-    func plan(_ act: Act, on target: Target) async throws -> (steps: [String], note: String?) {
+    func plan(_ act: Act, on target: Target) async throws -> Plan<String> {
         if stale { throw DeviceError(.stale, "Changed.") }
-        if case .type(let text, _) = act { return (TextChunks.split(text), nil) }
-        return (["\(act)"], "A note.")
+        if case .type(let text, _) = act { return Plan(steps: TextChunks.split(text), facts: facts) }
+        return Plan(steps: ["\(act)"], note: "A note.", facts: facts)
     }
 
     func send(_ step: String, to target: Target, gate: Gate) async throws {
@@ -382,4 +383,207 @@ private func open(_ id: String = app, screenshot: Bool = false) -> DeviceRequest
     control = controller(mac)
     mac.onLook = { [control] in control.update(stop) }
     #expect(await control.handle(open()).code == .off)
+}
+
+// MARK: Levels, check and authorize
+
+private let send = Facts(window: "W", parts: [.init(role: "AXButton", label: "Send")])
+
+/// Counts the questions, and answers all the same.
+private final class Touch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _asked: [SensitiveAction] = []
+    let answer: Bool
+    var onAsk: (@Sendable () -> Void)?
+    init(_ answer: Bool) { self.answer = answer }
+    var asked: [SensitiveAction] { lock.withLock { _asked } }
+    func ask(_ action: SensitiveAction) -> Bool {
+        lock.withLock { _asked.append(action) }
+        onAsk?()
+        return answer
+    }
+}
+
+private func controller(_ mac: FakeMac, _ touch: Touch, lasts: Duration = .seconds(60)) -> Controller<FakeMac> {
+    let control = Controller(
+        desktop: mac, settle: .zero, touch: lasts, authorize: { action, _ in touch.ask(action) }, ask: { _, _ in .no })
+    control.update(.init(enabled: true, allowed: [app]))
+    return control
+}
+
+private func click(_ look: Result<JSONValue, DeviceError>) -> DeviceRequest {
+    request(.click, ["capture_id": look.id, "ref": .string("e1")])
+}
+
+private func check(
+    _ look: Result<JSONValue, DeviceError>, _ level: String = "routine", reason: String? = nil
+) -> DeviceRequest {
+    var params: [String: JSONValue] = [
+        "action": .string("click"), "level": .string(level),
+        "params": .object(["capture_id": look.id, "ref": .string("e1")]),
+    ]
+    if let reason { params["reason"] = .string(reason) }
+    return request(.check, params)
+}
+
+@Test func sensitiveActionsTakeATouchEveryTime() async {
+    let mac = FakeMac()
+    mac.facts = send
+    let yes = Touch(true)
+    let control = controller(mac, yes)
+    let first = await control.handle(click(await control.look()))
+    #expect(first.code == nil)
+    #expect(await control.handle(click(first)).code == nil)
+    #expect(mac.events.count == 2)
+    let action = SensitiveAction(
+        app: AppInfo(bundleID: app, name: "Calculator"), window: "W", summary: "Click “Send”")
+    #expect(yes.asked == [action, action])
+}
+
+@Test func withoutATouchNothingSensitiveHappens() async {
+    let mac = FakeMac()
+    mac.facts = send
+    let no = controller(mac, Touch(false))
+    #expect(await no.handle(click(await no.look())).code == .denied)
+    // Also when the app does not know how to ask.
+    let old = controller(mac)
+    #expect(await old.handle(click(await old.look())).code == .denied)
+    #expect(mac.events.isEmpty)
+}
+
+@Test func routineActionsAreNotAskedAbout() async {
+    let mac = FakeMac()
+    let touch = Touch(false)
+    let control = controller(mac, touch)
+    #expect(await control.type("x", await control.look()).code == nil)
+    #expect(touch.asked.isEmpty)
+}
+
+@Test func afterTheTouchEverythingIsCheckedAgain() async {
+    let mac = FakeMac()
+    let touch = Touch(true)
+    let control = controller(mac, touch)
+    let changes: [(ErrorCode, @Sendable () -> Void)] = [
+        (.stale, { mac.facts.parts[0].label = "Send to all" }),
+        (.stale, { mac.facts.dialog = true }),
+        (.stale, { mac.stale = true }),
+        (.locked, { mac.isLocked = true }),
+        (.stopped, { control.update(.init(enabled: true, allowed: [app], stoppedChats: ["a"])) }),
+        (.denied, { control.update(.init(enabled: true)) }),
+    ]
+    for (expected, change) in changes {
+        control.update(.init(enabled: true, allowed: [app]))
+        (mac.facts, mac.stale, mac.isLocked) = (send, false, false)
+        touch.onAsk = nil
+        let look = await control.look()
+        touch.onAsk = change
+        #expect(await control.handle(click(look)).code == expected)
+    }
+    #expect(touch.asked.count == changes.count)
+    #expect(mac.events.isEmpty)
+}
+
+@Test func aTouchDoesNotLast() async {
+    let mac = FakeMac()
+    mac.facts = send
+    let control = controller(mac, Touch(true), lasts: .zero)
+    #expect(await control.handle(click(await control.look())).code == .denied)
+    #expect(mac.events.isEmpty)
+}
+
+@Test func checkingDoesNothing() async throws {
+    let mac = FakeMac()
+    mac.facts = send
+    let touch = Touch(true)
+    let control = controller(mac, touch)
+    let look = await control.look()
+    let answer = try await control.handle(check(look)).get()
+    #expect(
+        answer
+            == .object([
+                "level": .string("sensitive"), "label": .string("Click “Send”"), "on_its_own": .bool(false),
+            ]))
+    #expect(mac.events.isEmpty && touch.asked.isEmpty)
+    // The capture still works.
+    #expect(await control.handle(click(look)).code == nil)
+    #expect(await control.handle(check(look)).code == .stale)
+}
+
+@Test func theStricterSideWins() async throws {
+    let mac = FakeMac()
+    let touch = Touch(true)
+    let control = controller(mac, touch)
+    let look = await control.look()
+    #expect(try await control.handle(check(look)).get()["level"]?.string == "routine")
+    #expect(try await control.handle(check(look, "sensitive", reason: "Odd")).get()["level"]?.string == "sensitive")
+    // A later, milder check does not take it back.
+    _ = await control.handle(check(look))
+    let next = await control.handle(click(look))
+    #expect(next.code == nil)
+    #expect(touch.asked.map(\.pebbleReason) == ["Odd"])
+    // It was about that look only.
+    #expect(await control.handle(click(next)).code == nil)
+    #expect(touch.asked.count == 1)
+}
+
+@Test func checkingFollowsTheRules() async throws {
+    let mac = FakeMac()
+    let control = controller(mac)
+    let look = await control.look()
+    func open(_ id: String) -> DeviceRequest {
+        request(
+            .check,
+            ["action": .string("open"), "level": .string("routine"), "params": .object(["app": .string(id)])])
+    }
+    let answer = try await control.handle(open(app)).get()
+    #expect(answer["label"]?.string == "Open “Calculator”" && answer["level"]?.string == "routine")
+    #expect(await control.handle(open("com.apple.Terminal")).code == .blocked)
+    #expect(await control.handle(open("org.browser")).code == .blocked)
+    #expect(await control.handle(open("made.up")).code == .failed)
+    // Only for actions that act, and never for another check.
+    for action in ["observe", "check", "calendar_create", "nonsense"] {
+        let nested = request(
+            .check, ["action": .string(action), "level": .string("routine"), "params": .object(["app": .string(app)])])
+        #expect(await control.handle(nested).code != nil, "\(action)")
+    }
+    #expect(await control.handle(check(look, "harmless")).code == .failed)
+    control.update(.init(enabled: true))
+    #expect(await control.handle(check(look)).code == .denied)
+    control.update(.init(enabled: false))
+    #expect(await control.handle(check(look)).code == .off)
+    #expect(mac.events.isEmpty)
+}
+
+@Test func onItsOwnIsPerChatAndApp() async throws {
+    let mac = FakeMac()
+    let control = controller(mac)
+    let own = OnItsOwn(chat: "a", app: app)
+    for (settings, expected) in [
+        (ControlSettings(enabled: true, allowed: [app], onItsOwn: [own]), true),
+        (ControlSettings(enabled: true, allowed: [app], onItsOwn: [OnItsOwn(chat: "b", app: app)]), false),
+        (ControlSettings(enabled: true, allowed: [app], onItsOwn: [OnItsOwn(chat: "a", app: "x.y")]), false),
+        // Not before the signer is checked.
+        (ControlSettings(enabled: true, allowed: [app], onItsOwnApps: [app]), false),
+    ] {
+        control.update(settings)
+        #expect(try await control.handle(check(await control.look())).get()["on_its_own"] == .bool(expected))
+    }
+}
+
+@Test func aStopWhileAskingForATouchIsAStop() async {
+    let mac = FakeMac()
+    mac.facts = send
+    let touch = Touch(false)
+    let control = controller(mac, touch)
+    let look = await control.look()
+    touch.onAsk = { control.update(.init(enabled: false, allowed: [app])) }
+    #expect(await control.handle(click(look)).code == .off)
+}
+
+@Test func checkingALookFromBeforeAStop() async {
+    let control = controller(FakeMac())
+    let look = await control.look()
+    control.update(.init(enabled: false, allowed: [app]))
+    control.update(.init(enabled: true, allowed: [app]))
+    #expect(await control.handle(check(look)).code == .stale)
 }

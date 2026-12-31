@@ -24,12 +24,24 @@ public protocol Desktop: Sendable {
 
     /// Checks that nothing changed since the look, and splits the act into
     /// steps that are each safe to stop after. Sends nothing. `note` tells
-    /// pebble what may keep the act from working.
-    func plan(_ act: Act, on target: Target) async throws -> (steps: [Step], note: String?)
+    /// pebble what may keep the act from working, `facts` what it would touch.
+    func plan(_ act: Act, on target: Target) async throws -> Plan<Step>
 
     /// Checks process, window and page again, then sends the step inside
     /// `gate`, which refuses when the rules no longer allow it.
     func send(_ step: Step, to target: Target, gate: Gate) async throws
+}
+
+public struct Plan<Step: Sendable>: Sendable {
+    public var steps: [Step]
+    public var note: String?
+    public var facts: Facts
+
+    public init(steps: [Step], note: String? = nil, facts: Facts) {
+        self.steps = steps
+        self.note = note
+        self.facts = facts
+    }
 }
 
 /// Runs what it is given only if the rules allow it at that moment.
