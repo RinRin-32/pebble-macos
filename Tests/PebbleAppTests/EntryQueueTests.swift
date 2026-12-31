@@ -7,23 +7,28 @@ import Testing
 /// Stands in for `EntryService`. Works until it is told to go on, and only then
 /// says whether it had saved. Notices a cancel, but does not end because of it.
 private actor SlowEntries {
-    private var reply: CheckedContinuation<Bool, Never>?
+    private var reply: CheckedContinuation<Result<JSONValue, DeviceError>, Never>?
     private(set) var started: [String] = []
     private(set) var wasCancelled = false
 
     func handle(_ request: DeviceRequest) async -> Result<JSONValue, DeviceError> {
         started.append(request.id)
-        let saved = await withCheckedContinuation { reply = $0 }
+        // One that hangs is let go when the next one comes.
+        finish(saved: false)
+        let result = await withCheckedContinuation { reply = $0 }
         wasCancelled = Task.isCancelled
-        return saved ? .success(["event": [:]]) : .failure(DeviceError(.failed, "Cancelled"))
+        return result
     }
     func finish(saved: Bool) {
-        reply?.resume(returning: saved)
+        finish(with: saved ? .success(["event": [:]]) : .failure(DeviceError(.failed, "Cancelled")))
+    }
+    func finish(with result: Result<JSONValue, DeviceError>) {
+        reply?.resume(returning: result)
         reply = nil
     }
 }
 
-/// Calendar and reminders in the queue they share with computer use.
+/// Calendar and reminders beside computer use.
 @MainActor
 struct EntryQueueTests {
     let control = FakeControl()
@@ -69,28 +74,74 @@ struct EntryQueueTests {
         #expect(computer.active.isEmpty && computer.live == nil && control.handled.isEmpty)
     }
 
-    @Test func oneAtATimeWithComputerUse() async {
+    @Test func aCalendarThatHangsBlocksNothing() async {
         computer.setOn(true)
-        computer.receive(request("1", .calendarList))
+        computer.receive(request("1", .calendarList, within: .milliseconds(20)))
         computer.receive(request("2", .listApps))
-        await started("1")
-        #expect(control.handled.isEmpty)
+        #expect(await eventually { answers.contains("2 ok") && answers.contains("1 timeout") })
+        // The next look does not wait for the one that hangs.
+        computer.receive(request("3", .calendarList))
+        await started("3")
         await entries.finish(saved: true)
-        #expect(await eventually { answers == ["1 ok", "2 ok"] })
+        #expect(await eventually { answers.last == "3 ok" })
+    }
+
+    @Test func neverTwoChangesAtOnce() async {
+        computer.receive(request("1", .calendarCreate, within: .milliseconds(20)))
+        computer.receive(request("2", .calendarCreate))
+        #expect(await eventually { answers == ["1 timeout"] })
+        await started("1")
+        #expect(await entries.started == ["1"])
+        await entries.finish(saved: true)
+        await started("2")
+        await entries.finish(saved: true)
+        #expect(await eventually { answers == ["1 timeout", "2 ok"] })
+    }
+
+    /// After Stop or less access too.
+    @Test func whatMayBeSavedStaysUnclear() async {
+        for (id, end) in [("1", { computer.stop() }), ("2", { computer.endEntry(.reduced) })] {
+            computer.receive(request(id, .calendarCreate))
+            await started(id)
+            end()
+            await entries.finish(with: .failure(.maybeSaved))
+            #expect(await eventually { answers.last == "\(id) timeout" })
+        }
+    }
+
+    /// The switches, the lock and less access reach the queue.
+    @Test func theAppConnectsTheRules() async {
+        final class Lock: @unchecked Sendable { var isLocked = false }
+        let (lock, store) = (Lock(), FakeStore())
+        let entries = Entries(store: store, defaults: MemoryDefaults())
+        entries.connect(to: computer, isLocked: { lock.isLocked })
+        computer.receive(request("1", .calendarList))
+        #expect(await eventually { answers == ["1 off"] })
+        await entries.setOn(true, .event)
+        computer.receive(request("2", .calendarList))
+        #expect(await eventually { answers.last == "2 ok" })
+        lock.isLocked = true
+        computer.receive(request("3", .calendarList))
+        #expect(await eventually { answers.last == "3 locked" })
+
+        computer.handleEntry = { [slow = self.entries] in await slow.handle($0) }
+        computer.receive(request("4", .calendarList))
+        await started("4")
+        entries.access.calendar = false
+        #expect(answers.last == "4 off")
     }
 
     @Test func switchingComputerUseOffLeavesItAlone() async {
         computer.setOn(true)
         computer.receive(request("1", .calendarCreate))
-        computer.receive(request("2", .observe))
         computer.receive(request("3", .calendarList))
         await started("1")
         computer.setOn(false)
-        #expect(answers == ["2 off"])
+        #expect(answers.isEmpty)
         await entries.finish(saved: true)
         await started("3")
         await entries.finish(saved: true)
-        #expect(await eventually { answers == ["2 off", "1 ok", "3 ok"] })
+        #expect(await eventually { answers == ["1 ok", "3 ok"] })
         #expect(await !entries.wasCancelled)
     }
 

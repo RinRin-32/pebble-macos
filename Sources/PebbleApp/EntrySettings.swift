@@ -49,7 +49,9 @@ struct EntryChangeSettings: View {
         Section {
             Toggle(isOn: $entries.access.changes) {
                 Text("Let pebble make changes")
-                Text("Pebble asks in the chat first. Off: it can only read. Events with other people never change.")
+                Text(
+                    "Pebble asks in the chat first. Off: it can only read. Events with other people never change. "
+                        + "In a calendar you share, the others see changes.")
             }
         }
     }

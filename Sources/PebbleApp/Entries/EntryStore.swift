@@ -37,7 +37,8 @@ struct Reminder: Equatable, Sendable {
 
 /// The entries on this Mac. `EntryService` holds the rules; this only does.
 /// An `update` or `delete` finds the entry again, calls `check` with what is
-/// there now, and changes it only if that does not throw.
+/// there now, and changes it only if that does not throw. What saving throws is
+/// a `DeviceError` only when surely nothing was saved.
 protocol EntryStore: Sendable {
     func hasAccess(_ kind: EntryKind) async -> Bool
     /// Shows the question of macOS the first time, later nothing.
@@ -57,5 +58,7 @@ protocol EntryStore: Sendable {
 
 extension DeviceError {
     static let gone = DeviceError(.stale, "This entry is no longer there. Look again.")
+    /// The one code that says "maybe": pebble reads all others as "not done".
+    static let maybeSaved = DeviceError(.timeout, "This may have been saved. Look before you try again.")
     static let changed = DeviceError(.stale, "This entry changed since it was approved. Look again.")
 }

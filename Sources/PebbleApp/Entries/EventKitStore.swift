@@ -45,7 +45,7 @@ actor EventKitStore: EntryStore {
         new.set(event, over: nil)
         if let alertMinutes { new.set(.minutesBefore(alertMinutes)) }
         try Task.checkCancellation()
-        try store.save(new, span: .thisEvent)
+        try orReset { try store.save(new, span: .thisEvent) }
         return Event(new)
     }
 
@@ -59,7 +59,7 @@ actor EventKitStore: EntryStore {
             try store.save(event, span: .thisEvent)
         } catch {
             event.rollback()
-            throw error
+            throw Self.refusal(error)
         }
         return Event(event)
     }
@@ -68,7 +68,29 @@ actor EventKitStore: EntryStore {
         let event = try find(id)
         try check(Event(event))
         try Task.checkCancellation()
-        try store.remove(event, span: .thisEvent)
+        try orReset { try store.remove(event, span: .thisEvent) }
+    }
+
+    /// What could not be saved must not come along with the next change.
+    private func orReset(_ change: () throws -> Void) throws {
+        do { try change() } catch {
+            store.reset()
+            throw Self.refusal(error)
+        }
+    }
+
+    /// Only for what macOS refuses before it saves anything. The rest stays
+    /// as it is, and counts as "may have been saved".
+    private static func refusal(_ error: any Error) -> any Error {
+        let refusals: [EKError.Code] = [
+            .eventNotMutable, .noCalendar, .noStartDate, .noEndDate, .datesInverted, .calendarReadOnly,
+            .calendarIsImmutable, .durationGreaterThanRecurrence, .alarmGreaterThanRecurrence,
+            .startDateTooFarInFuture, .startDateCollidesWithOtherOccurrence, .objectBelongsToDifferentStore,
+            .invalidSpan, .calendarDoesNotAllowEvents, .calendarDoesNotAllowReminders,
+            .recurringReminderRequiresDueDate, .eventStoreNotAuthorized,
+        ]
+        guard let code = (error as? EKError)?.code, refusals.contains(code) else { return error }
+        return DeviceError(.failed, "macOS refused this, nothing was saved.")
     }
 
     /// Every occurrence of a repeating event has the same identifier, so ours
@@ -82,7 +104,8 @@ actor EventKitStore: EntryStore {
         let match = store.events(matching: near).first {
             $0.eventIdentifier == identifier && $0.startDate.timeIntervalSince(start).magnitude < 1
         }
-        guard let match else { throw DeviceError.gone }
+        // Somebody may have been invited a moment ago.
+        guard let match, match.refresh() else { throw DeviceError.gone }
         return match
     }
 
@@ -125,7 +148,7 @@ actor EventKitStore: EntryStore {
         case nil: break
         }
         try Task.checkCancellation()
-        try store.save(new, commit: true)
+        try orReset { try store.save(new, commit: true) }
         return Reminder(new)
     }
 
@@ -137,7 +160,7 @@ actor EventKitStore: EntryStore {
             try store.save(reminder, commit: true)
         } catch {
             reminder.rollback()
-            throw error
+            throw Self.refusal(error)
         }
         return Reminder(reminder)
     }
