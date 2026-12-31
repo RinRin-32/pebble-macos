@@ -71,7 +71,7 @@ while let line = readLine() {
     switch words.first {
     case "apps":
         guard case .array(let apps)? = await send(.listApps)?["apps"] else { continue }
-        for app in apps { print("  \(app["bundle_id"]?.string ?? "") \(app["access"]?.string ?? "")") }
+        for app in apps { print("  \(app["bundle_id"]?.string ?? "") \(app["name"]?.string ?? "")") }
     case "open": show(await send(.open, ["app": .string(app)]))
     case "look": show(await send(.observe, ["app": .string(app)]))
     case "shot":

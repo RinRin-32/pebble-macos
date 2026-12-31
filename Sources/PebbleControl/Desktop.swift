@@ -14,6 +14,11 @@ public protocol Desktop: Sendable {
     func isBrowser(_ bundleID: String) -> Bool
     func apps() async -> [InstalledApp]
 
+    /// Who signed this app: the running one, or the one that would be opened.
+    func signer(of app: String) async -> String?
+    /// Who signed the process that was looked at.
+    func signer(of target: Target) async -> String?
+
     /// Starts the app in the background, without a document, inside `gate`.
     /// Does not wait for its window. If it runs already, it gets the same
     /// message as from a click in the Dock, and shows a window if it has none.

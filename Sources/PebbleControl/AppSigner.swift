@@ -8,15 +8,40 @@ public enum AppSigner {
     public static func of(_ app: URL) -> String? {
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code else { return nil }
-        if holds(code, "anchor apple") { return "apple" }
+        // Not every file of the app: that takes many seconds for a large one,
+        // and macOS checks them itself when the app starts.
+        let flags = SecCSFlags(rawValue: kSecCSDoNotValidateResources | kSecCSDoNotValidateExecutable)
+        return signer(code) { SecStaticCodeCheckValidity(code, flags, $0) == errSecSuccess }
+    }
+
+    /// The same for a running app: what it was started from, not what lies at
+    /// its place on the disk now. An app signed ad hoc for several kinds of
+    /// processor has a hash for each, so this may differ from the file's, and
+    /// the app is asked about again.
+    static func of(process pid: pid_t) -> String? {
+        var code: SecCode?
+        let who = [kSecGuestAttributePid: pid] as CFDictionary
+        guard SecCodeCopyGuestWithAttributes(nil, who, [], &code) == errSecSuccess, let code else { return nil }
+        var file: SecStaticCode?
+        guard SecCodeCopyStaticCode(code, [], &file) == errSecSuccess, let file else { return nil }
+        return signer(file) { SecCodeCheckValidity(code, [], $0) == errSecSuccess }
+    }
+
+    private static func signer(_ code: SecStaticCode, _ isValid: (SecRequirement?) -> Bool) -> String? {
+        func holds(_ requirement: String) -> Bool {
+            var parsed: SecRequirement?
+            return SecRequirementCreateWithString(requirement as CFString, [], &parsed) == errSecSuccess
+                && isValid(parsed)
+        }
+        if holds("anchor apple") { return "apple" }
 
         var information: CFDictionary?
         let flags = SecCSFlags(rawValue: kSecCSSigningInformation)
-        guard holds(code, nil), SecCodeCopySigningInformation(code, flags, &information) == errSecSuccess,
+        guard isValid(nil), SecCodeCopySigningInformation(code, flags, &information) == errSecSuccess,
             let information = information as? [String: Any]
         else { return nil }
         if let team = information[kSecCodeInfoTeamIdentifier as String] as? String {
-            return confirms(team) { holds(code, $0) } ? "team:\(team)" : nil
+            return confirms(team, holds: holds) ? "team:\(team)" : nil
         }
         guard let hash = information[kSecCodeInfoUnique as String] as? Data else { return nil }
         return "hash:" + hash.map { String(format: "%02x", $0) }.joined()
@@ -29,18 +54,5 @@ public enum AppSigner {
         guard !team.isEmpty, team.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return false }
         return holds("anchor apple generic and certificate leaf[subject.OU] = \"\(team)\"")
             || holds("anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.9]")
-    }
-
-    private static func holds(_ code: SecStaticCode, _ requirement: String?) -> Bool {
-        var parsed: SecRequirement?
-        if let requirement {
-            guard SecRequirementCreateWithString(requirement as CFString, [], &parsed) == errSecSuccess else {
-                return false
-            }
-        }
-        // Not every file of the app: that takes many seconds for a large one,
-        // and macOS checks them itself when the app starts.
-        let flags = SecCSFlags(rawValue: kSecCSDoNotValidateResources | kSecCSDoNotValidateExecutable)
-        return SecStaticCodeCheckValidity(code, flags, parsed) == errSecSuccess
     }
 }
