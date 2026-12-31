@@ -37,6 +37,8 @@ public final class Controller<D: Desktop>: DeviceControl {
     private func run(_ request: DeviceRequest) async throws -> JSONValue {
         let command = try Command(request.action, request.params)
         let chat = request.session
+        // What the chat may do is tied to this moment, before any waiting.
+        let turn = Turn(request: request, generation: rules.with { $0.generation(chat: chat.id) })
         if command == .end {
             rules.with { $0.end(chat: chat.id) }
             await looks.forget(chat: chat.id)
@@ -44,7 +46,7 @@ public final class Controller<D: Desktop>: DeviceControl {
         }
         try await looks.begin()
         do {
-            let result = try await run(command, request)
+            let result = try await run(command, turn)
             await looks.finish()
             return result
         } catch {
@@ -53,41 +55,49 @@ public final class Controller<D: Desktop>: DeviceControl {
         }
     }
 
-    private func run(_ command: Command, _ request: DeviceRequest) async throws -> JSONValue {
-        try check(request)
+    private func run(_ command: Command, _ turn: Turn) async throws -> JSONValue {
+        try check(turn)
         switch command {
         case .end: return .object([:])
-        case .listApps: return try await listApps(request)
+        case .listApps: return try await listApps(turn)
         case .observe(let app, let screenshot):
-            try await askIfNeeded(app, request)
-            return try await look(app, screenshot: screenshot, request)
+            try await askIfNeeded(app, turn)
+            return try await look(app, screenshot: screenshot, turn)
         case .act(let act, let capture, let screenshot):
             // Used up from here on, also when the action fails.
-            guard let last = await looks.take(capture, chat: request.session.id) else {
-                throw DeviceError(.stale, "This capture_id was used or is not the latest. Look again.")
+            guard let last = await looks.take(capture, chat: turn.chat.id),
+                last.generation == turn.generation
+            else {
+                throw DeviceError(
+                    .stale, "This capture_id was used, is not the latest, or is from before a Stop. Look again.")
             }
-            return try await perform(act, last, screenshot: screenshot ?? last.screenshot, request)
+            return try await perform(act, last, screenshot: screenshot ?? last.screenshot, turn)
         }
     }
 
-    private func listApps(_ request: DeviceRequest) async throws -> JSONValue {
+    private func listApps(_ turn: Turn) async throws -> JSONValue {
         let apps = await desktop.apps()
-        try check(request)
+        try check(turn)
         let rules = rules.with { $0 }
         return .object([
             "apps": .array(
-                apps.map { app in
-                    .object([
-                        "bundle_id": .string(app.info.bundleID), "name": .string(app.info.name),
+                apps.map { app -> JSONValue in
+                    let id = app.info.bundleID
+                    let access = desktop.isBrowser(id) ? .blocked : rules.access(id, chat: turn.chat.id)
+                    return .object([
+                        "bundle_id": .string(id), "name": .string(app.info.name),
                         "running": .bool(app.running),
-                        "access": .string(rules.access(app.info.bundleID, chat: request.session.id).rawValue),
+                        "access": .string(access.rawValue),
                     ])
                 })
         ])
     }
 
-    private func askIfNeeded(_ app: String, _ request: DeviceRequest) async throws {
-        let chat = request.session
+    private func askIfNeeded(_ app: String, _ turn: Turn) async throws {
+        if desktop.isBrowser(app) {
+            throw DeviceError(.blocked, "Browsers on the Mac are never used. Use pebble's own browser.")
+        }
+        let chat = turn.chat
         guard rules.with({ $0.shouldAsk(chat: chat.id, app: app) }) else { return }
         try rules.with { try $0.check(permissions: desktop.permissions, screenshot: false) }
         // Only apps that exist: the question must not carry a name pebble made up.
@@ -95,31 +105,35 @@ public final class Controller<D: Desktop>: DeviceControl {
         else { throw DeviceError(.failed, "There is no such app on this Mac.") }
         let answer = await ask(info, chat)
         // Stop, a timeout or a locked screen while asking beat the answer.
-        try check(request)
-        rules.with { $0.record(answer, chat: chat.id, app: app) }
+        try rules.with {
+            try check($0, turn)
+            $0.record(answer, chat: chat.id, app: app)
+        }
     }
 
-    private func look(_ app: String, screenshot: Bool, _ request: DeviceRequest) async throws -> JSONValue {
-        try check(request, app: app, screenshot: screenshot)
+    private func look(_ app: String, screenshot: Bool, _ turn: Turn) async throws -> JSONValue {
         let pebble = rules.with { $0.settings.pebbleOrigin }
+        try check(turn, app: app, pebble: pebble, screenshot: screenshot)
         let (view, target) = try await desktop.look(at: app, screenshot: screenshot, pebble: pebble)
         // Nothing seen leaves the Mac if it was stopped meanwhile.
-        try check(request, app: app, screenshot: screenshot)
+        try check(turn, app: app, pebble: pebble, screenshot: screenshot)
         let id = UUID().uuidString.lowercased()
-        await looks.keep(.init(id: id, app: app, screenshot: screenshot, target: target), chat: request.session.id)
+        let look = Look(
+            id: id, app: app, screenshot: screenshot, pebble: pebble, generation: turn.generation, target: target)
+        await looks.keep(look, chat: turn.chat.id)
         return try view.json(captureID: id, app: app)
     }
 
     private func perform(
-        _ act: Act, _ last: Look<D.Target>, screenshot: Bool, _ request: DeviceRequest
+        _ act: Act, _ last: Look<D.Target>, screenshot: Bool, _ turn: Turn
     ) async throws -> JSONValue {
-        try check(request, app: last.app, screenshot: screenshot)
-        let steps = try await desktop.plan(act, on: last.target)
+        try check(turn, app: last.app, pebble: last.pebble, screenshot: screenshot)
+        let (steps, note) = try await desktop.plan(act, on: last.target)
         for (sent, step) in steps.enumerated() {
             do {
                 try await desktop.send(step, to: last.target) { event in
                     try self.rules.with { rules in
-                        try self.check(rules, request, app: last.app, screenshot: false)
+                        try self.check(rules, turn, app: last.app, pebble: last.pebble)
                         try event()
                     }
                 }
@@ -129,33 +143,55 @@ public final class Controller<D: Desktop>: DeviceControl {
         }
         do {
             try await Task.sleep(for: settle)
-            return try await look(last.app, screenshot: screenshot, request)
+            let next = try await look(last.app, screenshot: screenshot, turn)
+            guard let note, case .object(var data) = next else { return next }
+            data["note"] = .string(note)
+            return .object(data)
         } catch let error as DeviceError {
             throw DeviceError(error.code, "The action was done, but looking again failed: \(error.message)")
         }
     }
 
-    private func check(_ request: DeviceRequest, app: String? = nil, screenshot: Bool = false) throws {
-        try rules.with { try check($0, request, app: app, screenshot: screenshot) }
+    private func check(_ turn: Turn, app: String? = nil, pebble: String? = nil, screenshot: Bool = false) throws {
+        try rules.with { try check($0, turn, app: app, pebble: pebble, screenshot: screenshot) }
     }
 
     /// The order of docs/PROTOCOL.md: the person's switches, the Mac, the app.
-    private func check(_ rules: Rules, _ request: DeviceRequest, app: String?, screenshot: Bool) throws {
-        try rules.check(chat: request.session.id, locked: desktop.isLocked)
+    /// `pebble` is the address that the window was checked against.
+    private func check(
+        _ rules: Rules, _ turn: Turn, app: String? = nil, pebble: String? = nil, screenshot: Bool = false
+    ) throws {
+        try rules.check(chat: turn.chat.id, locked: desktop.isLocked)
         if Task.isCancelled { throw Self.cancelled }
-        if ContinuousClock.now >= request.deadline { throw DeviceError(.timeout, "This took too long.") }
+        if ContinuousClock.now >= turn.request.deadline { throw DeviceError(.timeout, "This took too long.") }
+        guard rules.generation(chat: turn.chat.id) == turn.generation else {
+            throw DeviceError(.stale, "This chat was stopped or ended meanwhile. Look again.")
+        }
         guard let app else { return }
         try rules.check(permissions: desktop.permissions, screenshot: screenshot)
-        try rules.check(chat: request.session.id, app: app)
+        try rules.check(chat: turn.chat.id, app: app)
+        guard rules.settings.pebbleOrigin == pebble else {
+            throw DeviceError(.stale, "The address of pebble changed. Look again.")
+        }
     }
 
     private static var cancelled: DeviceError { DeviceError(.failed, "Cancelled.") }
+}
+
+/// A request, and the generation of its chat when it came.
+private struct Turn {
+    let request: DeviceRequest
+    let generation: Int
+    var chat: ChatSession { request.session }
 }
 
 struct Look<Target: Sendable>: Sendable {
     let id: String
     let app: String
     let screenshot: Bool
+    /// The address the window was checked against.
+    let pebble: String?
+    let generation: Int
     let target: Target
 }
 
@@ -195,6 +231,7 @@ extension View {
             "capture_id": .string(captureID), "app": .string(app), "window": .string(window),
             "width": .int(width), "height": .int(height),
             "elements": try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(elements)),
+            "more": .bool(more),
         ]
         if let jpeg { data["screenshot"] = .string(jpeg.base64EncodedString()) }
         return .object(data)

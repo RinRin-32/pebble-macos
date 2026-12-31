@@ -16,7 +16,10 @@ import Testing
 @Test(arguments: ["", "cmd+", "hyper+a", "abc", "a+b"])
 func notKeys(_ text: String) { #expect(throws: DeviceError.self) { try KeyCombo(text) } }
 
-@Test(arguments: ["cmd+shift+q", "ctrl+cmd+q", "cmd+alt+shift+q", "cmd+alt+esc"])
+@Test(arguments: [
+    "cmd+shift+q", "ctrl+cmd+q", "cmd+alt+shift+q", "cmd+alt+esc", "cmd+alt+h", "cmd+alt+i", "cmd+alt+j",
+    "cmd+alt+c", "f12", "ctrl+f1", "ctrl+shift+f8",
+])
 func keysForTheMac(_ text: String) {
     #expect { try KeyCombo(text) } throws: { ($0 as? DeviceError)?.code == .unsupported }
 }
@@ -55,9 +58,7 @@ func keysForTheMac(_ text: String) {
     #expect(chunks.allSatisfy { $0.utf16.count <= TextChunks.limit })
     #expect(TextChunks.split("").isEmpty)
     #expect(
-        TextChunks.keystrokes("ab\n👍🏽\tc\r\n") == [
-            .text("a"), .text("b"), .returnKey, .text("👍🏽"), .tabKey, .text("c"), .returnKey,
-        ])
+        TextChunks.keystrokes("ab\n👍🏽c\r\n") == [.text("a"), .text("b"), .returnKey, .text("👍🏽"), .text("c"), .returnKey])
 }
 
 @Test func pixelsAndPoints() throws {
@@ -74,16 +75,42 @@ func keysForTheMac(_ text: String) {
 
 @Test func findingTheWindow() {
     let frame = CGRect(x: 0, y: 0, width: 100, height: 100)
-    let one = ScreenWindow(id: 1, frame: frame, title: "One")
-    let two = ScreenWindow(id: 2, frame: frame, title: "Two")
-    let unnamed = ScreenWindow(id: 3, frame: frame, title: nil)
-    #expect(ScreenWindow.match(frame: frame, title: "?", in: [one]) == one)
-    #expect(ScreenWindow.match(frame: frame, title: "Two", in: [one, two]) == two)
-    #expect(ScreenWindow.match(frame: frame, title: "Two", in: [unnamed, unnamed]) == nil)
-    #expect(ScreenWindow.match(frame: frame.offsetBy(dx: 5, dy: 0), title: "One", in: [one]) == nil)
+    func window(_ id: CGWindowID, _ title: String?, onScreen: Bool = true) -> ScreenWindow {
+        ScreenWindow(id: id, frame: frame, title: title, onScreen: onScreen)
+    }
+    func match(_ title: String, _ windows: ScreenWindow...) -> CGWindowID? {
+        ScreenWindow.match(frame: frame, title: title, in: windows)?.id
+    }
+    #expect(match("One", window(1, "One")) == 1)
+    #expect(match("Two", window(1, "One"), window(2, "Two"), window(3, "")) == 2)
+    // The only one there, but with another title: it is not the one.
+    #expect(match("Two", window(1, "One")) == nil)
+    // The one that is meant is hidden, also when another lies in its place.
+    #expect(match("Two", window(1, "One"), window(2, "Two", onScreen: false)) == nil)
+    #expect(match("Two", window(1, "Two"), window(2, "Two", onScreen: false)) == nil)
+    // Without Screen Recording there are no titles.
+    #expect(match("One", window(1, nil)) == 1)
+    #expect(match("One", window(1, nil), window(2, nil, onScreen: false)) == nil)
+    #expect(ScreenWindow.match(frame: frame.offsetBy(dx: 5, dy: 0), title: "One", in: [window(1, "One")]) == nil)
 }
 
 @Test func passwordFields() {
-    #expect(WindowReader.isSecure(role: "AXTextField", subrole: "AXSecureTextField"))
-    #expect(!WindowReader.isSecure(role: "AXTextField", subrole: nil))
+    #expect(Reading.isSecure(["AXRole": "AXTextField", "AXSubrole": "AXSecureTextField"]))
+    #expect(!Reading.isSecure(["AXRole": "AXTextField", "AXSubrole": "AXSearchField"]))
+    #expect(!Reading.isSecure(["AXRole": "AXTextField"]))
+    // What cannot be read counts as one.
+    #expect(Reading.isSecure(["AXRole": "AXTextField", "AXSubrole": Unreadable()]))
+    #expect(Reading.isSecure(["AXRole": Unreadable()]))
+    #expect(Reading.isSecure([:]))
+}
+
+@Test func shortcutsWithoutAMenu() throws {
+    for safe in [
+        "cmd+c", "cmd+shift+z", "cmd+return", "ctrl+a", "ctrl+tab", "alt+left", "alt+shift+right", "shift+tab", "f2",
+    ] {
+        #expect(try KeyCombo(safe).isSafeWithoutMenu, "\(safe)")
+    }
+    for other in ["cmd+shift+m", "cmd+alt+x", "cmd+space", "cmd+ctrl+d", "ctrl+alt+x", "ctrl+x", "ctrl+up", "alt+x"] {
+        #expect(try !KeyCombo(other).isSafeWithoutMenu, "\(other)")
+    }
 }

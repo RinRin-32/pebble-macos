@@ -44,10 +44,15 @@ struct PebbleAddress: Equatable, Sendable {
         return parts.url!
     }
 
+    /// Microphone and camera are for pebble's own page, not for a frame in it.
+    func mayCapture(scheme: String, host: String, port: Int, mainFrame: Bool) -> Bool {
+        mainFrame && contains(scheme: scheme, host: host, port: port)
+    }
+
     /// Whether the login cookie of `cookieHost` may be sent here. Pebble sets
     /// it for its own host only, so nothing but the same host counts.
     func ownsCookie(domain: String, secure: Bool) -> Bool {
-        domain.lowercased() == host && (!secure || isSecure || origin.isLocalhost)
+        domain.lowercased() == host && (!secure || isSecure)
     }
 }
 

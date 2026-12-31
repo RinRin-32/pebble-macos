@@ -27,3 +27,22 @@ private let chat = ChatSession(id: "c", title: "T")
     second.cancel()
     #expect(await second.value.answer == .no)
 }
+
+@MainActor @Test func allowCountsOnlyAfterAMoment() async {
+    for (wait, expected) in [(Duration.seconds(60), AccessAnswer.no), (.zero, .always)] {
+        let panel = QuestionPanel(wait: wait)
+        let question = Task { await panel.ask(app, chat) }
+        #expect(await eventually { panel.panel != nil })
+        panel.choose(AccessChoice(.always))
+        #expect((panel.panel == nil) == (expected == .always))
+        panel.choose(AccessChoice(.no))
+        #expect(await question.value.answer == expected)
+    }
+    let panel = QuestionPanel(wait: .seconds(60))
+    let action = Task { await panel.show(SensitiveAction(app: app, window: "W", summary: "Click “Send”"), chat) }
+    #expect(await eventually { panel.panel != nil })
+    panel.choose(true)
+    #expect(panel.panel != nil)
+    panel.choose(false)
+    #expect(await !action.value)
+}

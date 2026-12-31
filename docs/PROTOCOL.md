@@ -23,8 +23,10 @@ tools, and `status` may change the list. `permissions` depends on the platform.
 {"type":"stopped","session":"<chat id>"}
 ```
 
-`stopped` means the person pressed Stop. The app refuses everything from that
-chat with `stopped` until the person allows it again on the Mac.
+`stopped` means the person pressed Stop; it is sent for each chat that was using
+the device. The app then answers every request of every chat with `stopped`, and
+its `status` says `"enabled":false`, until the person switches computer use on
+again on the Mac.
 
 ## Pebble to app
 
@@ -44,7 +46,9 @@ asked first.
 The app sends the cookie and no `Origin` header; pebble refuses a handshake that
 has one, so no web page can pose as a device. HTTP 403 means not logged in.
 `hello` has to come within 10 seconds, then the app waits for `welcome`. Frames
-are at most 8 MB. Pebble pings every 20 seconds and keeps checking the login.
+to pebble are at most 8 MB. Frames to the app are at most 256 KB, 16 levels deep
+and 5000 values: the app closes the connection over a larger one and ignores the
+others. Pebble pings every 20 seconds and keeps checking the login.
 The socket takes only `hello`, `status`, `result` and `stopped`: nothing sent on
 it can answer an approval.
 
@@ -79,14 +83,17 @@ and turns out sensitive is asked, not refused.
 | Action | Params | Data |
 |---|---|---|
 | `list_apps` | | `apps`: `[{bundle_id, name, running, access}]`, access `allowed`, `ask` or `blocked` |
-| `observe` | `app` (bundle id), `screenshot` (bool) | `capture_id`, `app`, `window` (title), `width`, `height`, `elements`: `[{ref, role, name, value?, x, y, w, h}]`, `screenshot?` (base64 JPEG) |
+| `observe` | `app` (bundle id), `screenshot` (bool) | `capture_id`, `app`, `window` (title), `width`, `height`, `elements`: `[{ref, role, name, value?, x, y, w, h}]`, `more`, `screenshot?` (base64 JPEG), `note?` |
 | `click` | `capture_id`, `ref` **or** `x`,`y`; `button`, `count` | a new observation |
 | `type` | `capture_id`, `ref?`, `text` | a new observation |
 | `key` | `capture_id`, `keys` (`cmd+n`, `return`) | a new observation |
 | `scroll` | `capture_id`, `ref?`, `direction`, `amount` | a new observation |
 | `end` | | `{}`; the chat is finished with the Mac |
 
-`click`, `type`, `key` and `scroll` take `screenshot` (bool) as well.
+`click`, `type`, `key` and `scroll` take `screenshot` (bool) as well; without it
+the choice of the last look counts. `more` is true when the window has more
+elements than were sent. `note` says what may have kept an action from working.
+`amount` counts notches of a mouse wheel, 3 lines each: 1 to 50, 3 if left out.
 Coordinates are pixels of the screenshot, from the top left of the window.
 A `capture_id` is valid for one action. If the window, or the element meant,
 changed since then, the app answers `stale` and does nothing. Values of
@@ -112,6 +119,14 @@ in the app are visible.
 
 `expect` is what the person saw when approving; a mismatch is `stale`. Updating
 or deleting a repeating event touches that one occurrence only.
+
+Details both sides rely on:
+
+- `end` of an all-day event is its last day: a one-day event has `start` = `end`.
+- In an update a missing field stays as it is, an empty string clears it, and a
+  new `start` without `end` keeps the length.
+- iOS sends `permissions` with `calendar`, `reminders` and `changes` (bool). With
+  `changes` false, a change is answered `denied`.
 
 ## Actions: location (iOS)
 

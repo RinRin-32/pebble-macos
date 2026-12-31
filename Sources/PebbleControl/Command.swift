@@ -51,17 +51,17 @@ enum Command: Equatable {
             guard (1...3).contains(count) else { throw DeviceError(.failed, "count is 1 to 3.") }
             self = .act(
                 .click(place, button: button, count: count),
-                capture: try need(params.capture_id, "capture_id"),
+                capture: try need(params.captureID, "capture_id"),
                 screenshot: params.screenshot)
         case .type:
             self = .act(
                 .type(try need(params.text, "text"), ref: params.ref),
-                capture: try need(params.capture_id, "capture_id"),
+                capture: try need(params.captureID, "capture_id"),
                 screenshot: params.screenshot)
         case .key:
             self = .act(
                 .key(try KeyCombo(try need(params.keys, "keys"))),
-                capture: try need(params.capture_id, "capture_id"),
+                capture: try need(params.captureID, "capture_id"),
                 screenshot: params.screenshot)
         case .scroll:
             guard let direction = Direction(rawValue: try need(params.direction, "direction")) else {
@@ -71,7 +71,7 @@ enum Command: Equatable {
             guard (1...50).contains(amount) else { throw DeviceError(.failed, "amount is 1 to 50.") }
             self = .act(
                 .scroll(ref: params.ref, direction, amount: amount),
-                capture: try need(params.capture_id, "capture_id"),
+                capture: try need(params.captureID, "capture_id"),
                 screenshot: params.screenshot)
         default: throw DeviceError(.unsupported, "A Mac does not do \(action.rawValue).")
         }
@@ -79,12 +79,15 @@ enum Command: Equatable {
 }
 
 private struct Params: Decodable {
-    // The names of the protocol.
-    // swift-format-ignore: AlwaysUseLowerCamelCase
-    var app, capture_id, ref, button, text, keys, direction: String?
+    var app, captureID, ref, button, text, keys, direction: String?
     var screenshot: Bool?
     var x, y: Double?
     var count, amount: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case app, ref, button, text, keys, direction, screenshot, x, y, count, amount
+        case captureID = "capture_id"
+    }
 }
 
 private func need(_ value: String?, _ name: String) throws -> String {

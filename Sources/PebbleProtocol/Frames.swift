@@ -16,8 +16,10 @@ public struct DeviceStatus: Sendable, Equatable {
     }
 }
 
-/// Largest frame either side accepts.
+/// Largest frame pebble accepts.
 public let maxFrameBytes = 8 * 1024 * 1024
+/// Largest frame an app accepts: requests are small.
+public let maxIncomingFrameBytes = 256 * 1024
 
 /// What pebble says when it closes the connection.
 public enum CloseCode: Int, Sendable {
@@ -83,12 +85,17 @@ public enum PebbleFrame: Sendable, Equatable {
     /// Answered with `unsupported` when it has an id.
     case unknown(id: String?)
 
+    /// Reads a frame away from the main thread, so a bad one cannot hold up Stop.
+    public static func read(_ text: String) async -> PebbleFrame { PebbleFrame(text) }
+
     public init(_ text: String, now: ContinuousClock.Instant = .now) {
-        guard let json = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)) else {
+        guard FrameLimits.allow(text), let json = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+        else {
             self = .unknown(id: nil)
             return
         }
-        let id = json["id"]?.string
+        // An empty id names no request.
+        let id = json["id"]?.string.flatMap { $0.isEmpty ? nil : $0 }
         self = .unknown(id: id)
         switch json["type"]?.string {
         case "welcome":
@@ -102,10 +109,66 @@ public enum PebbleFrame: Sendable, Equatable {
             let ms = min(max(json["timeout_ms"]?.int ?? 30_000, 0), 600_000)
             self = .request(
                 DeviceRequest(
-                    id: id, session: ChatSession(id: chat, title: json["session"]?["title"]?.string ?? ""),
+                    id: id,
+                    session: ChatSession(
+                        id: chat, title: ChatSession.plainTitle(json["session"]?["title"]?.string ?? "")),
                     action: action, params: json["params"] ?? .object([:]),
                     deadline: now + .milliseconds(ms)))
         default: break
         }
+    }
+}
+
+/// A cheap look at a frame before it is decoded.
+enum FrameLimits {
+    static let depth = 16
+    static let values = 5_000
+
+    static func allow(_ text: String) -> Bool {
+        guard text.utf8.count <= maxIncomingFrameBytes else { return false }
+        var depth = 0
+        var values = 0
+        var inString = false
+        var escaped = false
+        for byte in text.utf8 {
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if byte == UInt8(ascii: "\\") {
+                    escaped = true
+                } else if byte == UInt8(ascii: "\"") {
+                    inString = false
+                }
+                continue
+            }
+            switch byte {
+            case UInt8(ascii: "\""): inString = true
+            case UInt8(ascii: "{"), UInt8(ascii: "["):
+                depth += 1
+                values += 1
+            case UInt8(ascii: "}"), UInt8(ascii: "]"): depth -= 1
+            case UInt8(ascii: ","): values += 1
+            default: break
+            }
+            if depth > Self.depth || values > Self.values { return false }
+        }
+        return true
+    }
+}
+
+extension ChatSession {
+    /// One short line without control and direction characters: a title is
+    /// shown in questions, and must not be able to rewrite them.
+    public static func plainTitle(_ title: String) -> String {
+        var scalars = String.UnicodeScalarView()
+        for scalar in title.unicodeScalars.prefix(1_000) {
+            switch scalar.properties.generalCategory {
+            case .control, .lineSeparator, .paragraphSeparator, .spaceSeparator: scalars.append(" ")
+            case .format, .privateUse, .surrogate, .unassigned: break
+            default: scalars.append(scalar)
+            }
+        }
+        let line = String(scalars).split(separator: " ").joined(separator: " ")
+        return String(String.UnicodeScalarView(line.unicodeScalars.prefix(60)))
     }
 }

@@ -54,7 +54,7 @@ struct ComputerUseTests {
         #expect(computer.active.isEmpty)
     }
 
-    @Test func stopHoldsUntilAllowedAgain() async {
+    @Test func stopHoldsForEveryChatUntilSwitchedOnAgain() async {
         let control = FakeControl(slow: true)
         let computer = make(control)
         computer.receive(request("1", chat: "a"))
@@ -63,18 +63,43 @@ struct ComputerUseTests {
 
         computer.stop()
         // The rules changed and every answer went out before stop() returned.
-        #expect(control.settings?.stoppedChats == ["a", "b"])
+        #expect(control.settings?.enabled == false && !computer.isOn)
         #expect(errors() == ["1": .stopped, "2": .stopped])
         #expect(sent.frames.suffix(2) == [.stopped(chat: "a"), .stopped(chat: "b")])
         #expect(computer.active.isEmpty)
         #expect(await eventually { control.cancelled == 1 })
 
+        computer.disconnected()
         computer.receive(request("3", chat: "a"))
-        #expect(errors()["3"] == .stopped)
-        computer.allowAgain(ChatSession(id: "a", title: ""))
-        #expect(control.settings?.stoppedChats == ["b"])
-        computer.receive(request("4", chat: "a"))
-        #expect(await eventually { control.handled == ["a:observe", "a:observe"] })
+        computer.receive(request("4", chat: "new"))
+        #expect(errors()["3"] == .stopped && errors()["4"] == .stopped)
+        computer.setOn(true)
+        computer.receive(request("5", chat: "a"))
+        #expect(await eventually { control.handled.last == "a:observe" && control.handled.count == 2 })
+    }
+
+    @Test func stopWorksWithNothingListed() {
+        let control = FakeControl()
+        let computer = make(control)
+        computer.stop()
+        computer.receive(request("1"))
+        #expect(errors() == ["1": .stopped] && control.handled.isEmpty)
+        #expect(sent.frames.count == 1)
+    }
+
+    /// The end of a chat's access must not get lost behind Stop.
+    @Test func stopKeepsTheEndOfLostChats() async {
+        let control = FakeControl(slow: true)
+        let computer = make(control)
+        for chat in ["a", "b"] {
+            computer.receive(request("1\(chat)", chat: chat))
+            #expect(await eventually { control.handled.last == "\(chat):observe" })
+            computer.cancel("1\(chat)")
+        }
+        computer.disconnected()
+        computer.stop()
+        #expect(await eventually { control.handled.suffix(2) == ["a:end", "b:end"] })
+        #expect(sent.frames.isEmpty)
     }
 
     @Test func switchingOffAnswersEverything() async {
@@ -146,7 +171,7 @@ struct ComputerUseTests {
         computer.start { ask, _ in FakeControl(ask: ask) }
         computer.setOn(true)
         computer.receive(request("1", app: "com.example.a"))
-        #expect(await eventually { !preferences.stoppedChats.isEmpty })
+        #expect(await eventually { preferences.isStopped })
         #expect(preferences.apps.isEmpty)
     }
 }
@@ -159,13 +184,48 @@ struct ComputerUseTests {
 }
 
 @MainActor @Test func preferencesSurviveARestart() {
-    let store = UserDefaults(suiteName: "pebble-tests-\(UUID().uuidString)")!
+    let store = MemoryDefaults()
     let first = Preferences(store: store)
     #expect(!first.computerUse && first.address == nil)
     first.address = PebbleAddress("https://pebble.example")
     first.computerUse = true
-    first.stoppedChats = [ChatSession(id: "c", title: "T")]
+    first.isStopped = true
+    first.apps = [AppEntry(app: AppInfo(bundleID: "com.example.bank", name: "Bank"), access: .never)]
     let second = Preferences(store: store)
-    #expect(second.deviceID == first.deviceID && second.address == first.address && second.computerUse)
-    #expect(second.controlSettings.stoppedChats == ["c"])
+    #expect(second.deviceID == first.deviceID && second.address == first.address)
+    #expect(second.computerUse && second.isStopped && !second.controlSettings.enabled)
+    #expect(second.controlSettings.blocked.contains("com.example.bank"))
+}
+
+private let bank = #"{"bundleID":"com.example.bank","name":"Bank"}"#
+
+/// The list, and the list of blocked apps that came before it.
+@MainActor
+@Test(arguments: [
+    ("apps", #"[{"app":\#(bank),"access":"never"},{"app":\#(bank),"access":"perhaps"}]"#, 1),
+    ("apps", "[", 0), ("apps", "7", 0),
+    ("blockedApps", #"[\#(bank),{"name":"?"}]"#, 1), ("blockedApps", "[", 0),
+])
+func damagedListsSwitchComputerUseOff(_ key: String, _ stored: String, _ good: Int) {
+    let store = MemoryDefaults()
+    store.set(true, forKey: "computerUse")
+    store.set(Data(stored.utf8), forKey: key)
+    let preferences = Preferences(store: store)
+    #expect(preferences.listsAreDamaged && !preferences.computerUse)
+    #expect(preferences.apps.map(\.access) == Array(repeating: .never, count: good))
+    #expect(store.data(forKey: key) == Data(stored.utf8))
+
+    ComputerUse(preferences: preferences, authenticator: FakeTouch()).setOn(true)
+    #expect([key, key + ".damaged"].contains { store.data(forKey: $0) == Data(stored.utf8) })
+    let next = Preferences(store: store)
+    #expect(!next.listsAreDamaged && next.computerUse && next.apps == preferences.apps)
+}
+
+@MainActor @Test func appsBlockedBeforeTheListStayBlocked() {
+    let store = MemoryDefaults()
+    store.set(Data("[\(bank)]".utf8), forKey: "blockedApps")
+    let preferences = Preferences(store: store)
+    #expect(preferences.controlSettings.blocked.contains("com.example.bank"))
+    preferences.apps = []
+    #expect(Preferences(store: store).apps.isEmpty)
 }

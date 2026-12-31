@@ -1,6 +1,6 @@
 /// Seconds to wait before connecting again: 1, 2, 4 … 60, with some spread.
 struct Backoff {
-    private var next = 1.0
+    private(set) var next = 1.0
 
     mutating func delay(spread: Double = .random(in: 0.8...1.2)) -> Duration {
         defer { next = min(next * 2, 60) }

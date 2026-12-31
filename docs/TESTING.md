@@ -3,7 +3,7 @@
 ```bash
 swift build --build-tests && swift test
 swift format lint --strict --parallel --recursive Package.swift Sources Tests scripts
-scripts/check_secrets.sh
+scripts/check_secrets.py
 ```
 
 `swift format format --in-place --parallel --recursive …` fixes most of what the
@@ -20,14 +20,14 @@ small servers on localhost.
 | Rule in [SAFETY.md](SAFETY.md) | Tests |
 |---|---|
 | 1 off until switched on | `offByDefault`, `offUntilSwitchedOn`, `switchingOffAnswersEverything` |
-| 2 the Mac asks with Touch ID, blocked is never asked | `ApprovalTests`, `AppListTests`, `asking`, `noQuestionForWhatCanNeverBe`, `alwaysIsRememberedAndBlockedIsNeverAsked`, `blocked` |
-| 3 only the allowed app's window | `aCaptureWorksOnce`, `findingTheWindow` |
-| 4 Stop | `stopHoldsUntilAllowedAgain`, `stopInTheMiddleOfALongText`, `stopWhileAskingBeatsTheAnswer`, `anAnswerAfterStopCountsAsNo`, `preferencesSurviveARestart` |
-| 5 visible while active | `theMenuBarShowsAnActiveChatWithStop`, `endFinishesTheChat` |
-| 6 locked screen | the error code test in `ControllerTests` |
-| 7 passwords | `passwordFields` |
-| 8 never pebble itself | `alwaysIsRememberedAndBlockedIsNeverAsked`, the page tests in `RulesTests` |
-| 9 https only | `accepts`, `refuses`, `neverFollowsARedirectWithTheCookie` |
+| 2 the Mac asks with Touch ID, blocked is never asked | `ApprovalTests`, `AppListTests`, `asking`, `browsers`, `noQuestionForWhatCanNeverBe`, `alwaysIsRememberedAndBlockedIsNeverAsked`, `damagedListsSwitchComputerUseOff`, `titlesArePlain`, `allowCountsOnlyAfterAMoment` |
+| 3 only the allowed app's window | `aCaptureWorksOnce`, `aChangeIsStaleAndNothingIsSent`, `findingTheWindow`, `onlyThePictureOfThisWindow`, `partsOfOtherProcessesAndFilePanels`, `shortcutsUseTheMenuButOnlyTheAppsOwn`, `contextMenusDoNotReachOtherApps`, `whatChangesDuringTheSearchStopsTheClick`, `onlyTheAppsOwnWindowIsPhotographed`, `hiddenWindowsAreListedToo` |
+| 4 Stop | `stopHoldsForEveryChatUntilSwitchedOnAgain`, `stopWorksWithNothingListed`, `stopInTheMiddleOfALongText`, `stopWhileAskingBeatsTheAnswer`, `whatWasSeenBeforeAStopDoesNotCountAfterIt`, `theGateIsAskedBeforeEveryKindOfEvent`, `preferencesSurviveARestart` |
+| 5 visible while active | `theMenuBarShowsAnActiveChatWithStop`, `anEmptyIDIsNoRequest`, `aLostConnectionEndsTheChats` |
+| 6 locked screen | `aLockedScreen`, `whenTheScreenCountsAsLocked` |
+| 7 passwords | `passwordsAreNeverRead`, `fieldsThatDoNotSayWhatTheyAreHideTheirValue`, `whatCannotBeReadIsNotMissing` |
+| 8 never pebble itself | `alwaysIsRememberedAndBlockedIsNeverAsked`, `pebblesPageIsBlocked`, `aPageThatAppearsBeforeTheClick`, `aWindowThatCannotBeSearchedIsNotUsed`, `pebbleBelowAnyElement`, `aPageThatAppearsWhileReading`, `developerToolsStayClosed`, `anotherAddressStartsClean` |
+| 9 https only | `accepts`, `refuses`, `neverFollowsARedirectWithTheCookie`, `cookieOfThisHostOnly` |
 
 ## By hand
 
@@ -50,8 +50,8 @@ touching any app.
    download, confirm and prompt work.
 4. Microphone and camera: macOS asks the first time, then the page's name shows.
 5. Switch computer use on, press `list_apps`: the menu bar icon changes and a red
-   Stop appears. Click it: the page shows `stopped`, and more requests get
-   `stopped` until "Allow Again".
+   Stop appears. Click it: the page shows `stopped`, and every chat gets `stopped`
+   until computer use is switched on again.
 6. The same with ⌃⌥⌘ and the period key while another app is in front.
 7. Press `observe`: the question appears. Its Allow buttons wait a second, Return
    does not answer it, and it goes away after 30 seconds. "Once…" and "Always…"

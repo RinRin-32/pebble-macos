@@ -81,32 +81,69 @@ private func code(_ body: () throws -> Void) -> ErrorCode? {
     #expect(code { try rules().check(permissions: noScreen, screenshot: false) } == nil)
 }
 
+private let pebble = "https://pebble.example"
+
+private func page(_ pages: [String?], complete: Bool = true, pebble: String? = pebble) -> ErrorCode? {
+    code { try PageRule.check(pages: pages.map { $0.flatMap(URL.init) }, complete: complete, pebble: pebble) }
+}
+
 @Test(arguments: [
     "https://pebble.example/chat", "https://PEBBLE.example:8443/", "http://pebble.example.",
     "blob:https://pebble.example/1", "view-source:https://pebble.example/",
 ])
-func pebblesPageIsBlocked(_ page: String) {
-    #expect(
-        code {
-            try PageRule.check(pages: [URL(string: page)], isBrowser: false, pebble: "https://pebble.example")
-        } == .blocked)
+func pebblesPageIsBlocked(_ address: String) {
+    #expect(page([address]) == .blocked)
+    #expect(page(["https://other.example", address]) == .blocked)
 }
 
 @Test func otherPages() {
-    let other = URL(string: "https://other.example/?next=https://pebble.example")
-    let pebble = "https://pebble.example"
-    #expect(code { try PageRule.check(pages: [other], isBrowser: true, pebble: pebble) } == nil)
-    #expect(code { try PageRule.check(pages: [], isBrowser: false, pebble: pebble) } == nil)
-    // A browser that does not say what it shows is not used.
-    #expect(code { try PageRule.check(pages: [], isBrowser: true, pebble: pebble) } == .blocked)
-    #expect(code { try PageRule.check(pages: [other, nil], isBrowser: true, pebble: pebble) } == .blocked)
-    #expect(code { try PageRule.check(pages: [other], isBrowser: true, pebble: nil) } == .blocked)
+    let other = "https://other.example/?next=https://pebble.example"
+    #expect(page([]) == nil)
+    #expect(page([other, "about:blank"]) == nil)
+    #expect(page([other, nil]) == .blocked)
+    #expect(page([other], pebble: nil) == .blocked)
+    #expect(page([], complete: false) == .blocked)
 }
 
 @Test func localhostHasThreeNames() {
-    #expect(
-        code {
-            try PageRule.check(
-                pages: [URL(string: "http://[::1]:8000/")], isBrowser: true, pebble: "http://127.0.0.1:8000")
-        } == .blocked)
+    #expect(page(["http://[::1]:8000/"], pebble: "http://127.0.0.1:8000") == .blocked)
+}
+
+@Test(arguments: [
+    "com.apple.Safari", "com.apple.Safari.WebApp.1234", "com.google.Chrome.app.abc", "org.mozilla.firefox",
+    "com.example.browser", "COM.example.Browser.app.xyz",
+])
+func browsers(_ id: String) { #expect(Browsers.contains(id, handlers: ["com.example.Browser"])) }
+
+@Test func notBrowsers() {
+    #expect(!Browsers.contains("com.example.browserish", handlers: ["com.example.Browser"]))
+    #expect(!Browsers.contains(notes, handlers: []))
+}
+
+@Test func onceIsLostWhenThePersonBlocks() {
+    var rules = rules()
+    rules.record(.once, chat: "a", app: notes)
+    rules.update(.init(enabled: true, blocked: [notes]))
+    rules.update(.init(enabled: true))
+    #expect(rules.access(notes, chat: "a") == .ask)
+}
+
+@Test func everyEndingStartsANewGeneration() {
+    var rules = rules()
+    var last = rules.generation(chat: "a")
+    let other = rules.generation(chat: "b")
+    func isNew() -> Bool {
+        defer { last = rules.generation(chat: "a") }
+        return rules.generation(chat: "a") > last
+    }
+    rules.end(chat: "a")
+    #expect(isNew())
+    rules.update(.init(enabled: true, stoppedChats: ["a"]))
+    #expect(isNew())
+    rules.update(.init(enabled: true))
+    #expect(!isNew())
+    #expect(rules.generation(chat: "b") == other)
+    rules.update(.init(enabled: false))
+    #expect(isNew())
+    #expect(rules.generation(chat: "b") > other)
 }

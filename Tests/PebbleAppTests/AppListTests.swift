@@ -66,14 +66,14 @@ struct AppListTests {
         #expect(preferences.apps.isEmpty && touch.reasons.isEmpty)
     }
 
-    @Test func stopPausesOnItsOwnUntilSwitchedOnAgain() async {
+    @Test func stopHoldsOnItsOwnUntilSwitchedOnAgain() async {
         await computer.setAccess(.onItsOwn, [a])
         computer.stop()
-        #expect(control.settings?.onItsOwnApps == [] && control.settings?.allowed == ["com.example.a"])
-        computer.setOn(false)
-        #expect(control.settings?.onItsOwnApps == [])
+        #expect(control.settings?.enabled == false)
+        await computer.setAccess(.onItsOwn, [b])
+        #expect(control.settings?.enabled == false)
         computer.setOn(true)
-        #expect(control.settings?.onItsOwnApps == ["com.example.a"])
+        #expect(control.settings?.enabled == true && control.settings?.onItsOwnApps.count == 2)
     }
 
     @Test func anUnsignedAppHasNoSignerToCompare() async {
@@ -95,7 +95,7 @@ struct AppListTests {
     }
 
     @Test func theListIsKept() async {
-        let store = UserDefaults(suiteName: "pebble-tests-\(UUID().uuidString)")!
+        let store = MemoryDefaults()
         let entry = AppEntry(app: a, access: .onItsOwn, signer: "team:A", lastUsed: .now)
         Preferences(store: store).apps = [entry]
         #expect(Preferences(store: store).apps == [entry])

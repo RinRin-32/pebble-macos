@@ -2,7 +2,7 @@
 enum TextChunks {
     enum Piece: Equatable {
         case text(String)
-        case returnKey, tabKey
+        case returnKey
     }
 
     /// The most UTF-16 units one keyboard event can carry.
@@ -27,12 +27,11 @@ enum TextChunks {
     }
 
     /// As keystrokes: one character each, since some apps read only the first
-    /// one of an event. Line breaks and tabs are keys of their own.
+    /// one of an event. A line break is a key of its own.
     static func keystrokes(_ text: String) -> [Piece] {
         text.flatMap { character -> [Piece] in
             switch character {
             case "\n", "\r", "\r\n": [.returnKey]
-            case "\t": [.tabKey]
             default: split(String(character)).map(Piece.text)
             }
         }

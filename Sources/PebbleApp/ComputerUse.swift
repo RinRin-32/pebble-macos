@@ -46,10 +46,15 @@ final class ComputerUse {
 
     private final class Job {
         let request: DeviceRequest
+        /// Made here when the connection is gone, to end a chat's access.
+        let isOwnEnd: Bool
         var answered = false
         var task: Task<Void, Never>?
         var timer: Task<Void, Never>?
-        init(_ request: DeviceRequest) { self.request = request }
+        init(_ request: DeviceRequest, isOwnEnd: Bool = false) {
+            self.request = request
+            self.isOwnEnd = isOwnEnd
+        }
     }
 
     init(
@@ -78,37 +83,32 @@ final class ComputerUse {
         push()
     }
 
-    var isOn: Bool { preferences.computerUse }
+    var isOn: Bool { preferences.computerUse && !preferences.isStopped }
 
+    /// Switching on is also what undoes Stop.
     func setOn(_ on: Bool) {
         preferences.computerUse = on
-        if on { preferences.ownIsPaused = false } else { onItsOwn = [] }
+        preferences.isStopped = false
+        if on { preferences.acceptLists() } else { onItsOwn = [] }
         push()
         guard !on else { return }
         active = []
         answerAll(DeviceError(.off, "Computer use is switched off on the Mac."))
     }
 
-    /// Stops every chat that is using the Mac or waiting to.
+    /// Ends what is running and refuses every chat, also new ones, until the
+    /// person switches computer use on again. Works with nothing listed too.
     func stop() {
-        var chats = active.map(\.session)
-        for job in [running].compactMap({ $0 }) + waiting
-        where !job.answered && !chats.contains(where: { $0.id == job.request.session.id }) {
-            chats.append(job.request.session)
-        }
-        let known = Set(preferences.stoppedChats.map(\.id))
-        preferences.stoppedChats += chats.filter { !known.contains($0.id) }
+        guard isOn else { return }
+        preferences.isStopped = true
         onItsOwn = []
-        preferences.ownIsPaused = true
         push()
+        let jobs = [running].compactMap { $0 } + waiting
+        let waitingChats = jobs.filter { !$0.answered && !$0.isOwnEnd }.map(\.request.session.id)
+        let chats = Set(active.map(\.id) + waitingChats).sorted()
         active = []
         answerAll(Self.stopped)
-        for chat in chats { send(.stopped(chat: chat.id)) }
-    }
-
-    func allowAgain(_ chat: ChatSession) {
-        preferences.stoppedChats.removeAll { $0.id == chat.id }
-        push()
+        for chat in chats { send(.stopped(chat: chat)) }
     }
 
     /// Why no one can allow this app.
@@ -162,7 +162,7 @@ final class ComputerUse {
             push()
             return
         }
-        let reason = "let “\(chat.shownTitle)” do routine things in \(app.name) on its own"
+        let reason = "let one chat do routine things in \(app.name) on its own"
         guard await authenticator.confirm(reason), mayUse(app, chat),
             active.contains(where: { $0.id == chat.id })
         else { return }
@@ -174,9 +174,9 @@ final class ComputerUse {
         guard mayUse(app, chat) else { return .no }
         let choice = await askPerson(app, chat)
         guard choice.answer != .no, mayUse(app, chat) else { return .no }
-        let often = choice.answer == .always ? "every chat always use" : "“\(chat.shownTitle)” use"
+        let often = choice.answer == .always ? "every chat always use" : "one chat use"
         let own = choice.onItsOwn ? ", and do routine things there on its own" : ""
-        // Stop, the switch or the block list may have changed meanwhile.
+        // Stop, the switch or the list may have changed meanwhile.
         guard await authenticator.confirm("let \(often) \(app.name)\(own)"), mayUse(app, chat) else { return .no }
         if choice.answer == .always {
             // Asked although it is in the list: another app under the same id.
@@ -190,12 +190,12 @@ final class ComputerUse {
 
     private func authorize(_ action: SensitiveAction, _ chat: ChatSession) async -> Bool {
         guard mayUse(action.app, chat), await showAction(action, chat), mayUse(action.app, chat) else { return false }
-        let what = String(action.summary.prefix(100))
+        let what = ChatSession.plainTitle(action.summary)
         return await authenticator.confirm("do this in \(action.app.name): \(what)") && mayUse(action.app, chat)
     }
 
     private func mayUse(_ app: AppInfo, _ chat: ChatSession) -> Bool {
-        !Task.isCancelled && mayRun(chat) == nil && refusal(app) == nil && preferences.access(app.bundleID) != .never
+        !Task.isCancelled && mayRun() == nil && refusal(app) == nil && preferences.access(app.bundleID) != .never
     }
 
     // MARK: Pebble
@@ -217,20 +217,20 @@ final class ComputerUse {
 
     /// A cancelled request gets no answer.
     func cancel(_ id: String) {
-        for job in [running].compactMap({ $0 }) + waiting where job.request.id == id {
+        for job in [running].compactMap({ $0 }) + waiting where job.request.id == id && !job.isOwnEnd {
             close(job)
         }
     }
 
     /// Nobody is listening any more: drop everything and end the chats.
     func disconnected() {
-        for job in [running].compactMap({ $0 }) + waiting { close(job) }
-        waiting = active.map { chat in
-            let job = Job(
-                DeviceRequest(id: "", session: chat.session, action: .end, deadline: .now + .seconds(10)))
-            job.answered = true
-            return job
-        }
+        for job in [running].compactMap({ $0 }) + waiting where !job.isOwnEnd { close(job) }
+        waiting =
+            active.map { chat in
+                Job(
+                    DeviceRequest(id: "own end", session: chat.session, action: .end, deadline: .now + .seconds(10)),
+                    isOwnEnd: true)
+            } + waiting.filter(\.isOwnEnd)
         active = []
         onItsOwn = []
         push()
@@ -243,10 +243,9 @@ final class ComputerUse {
         guard running == nil, let control else { return }
         while !waiting.isEmpty {
             let job = waiting.removeFirst()
-            let isOwnEnd = job.request.id.isEmpty
-            if job.answered && !isOwnEnd { continue }
+            if job.answered { continue }
             running = job
-            if !isOwnEnd { note(job.request) }
+            if !job.isOwnEnd { note(job.request) }
             job.task = Task { [weak self] in
                 let result = await control.handle(job.request)
                 self?.finished(job, result)
@@ -292,7 +291,7 @@ final class ComputerUse {
 
     private func refusal(_ request: DeviceRequest) -> DeviceError? {
         switch request.action {
-        case .listApps, .observe, .click, .type, .key, .scroll, .end: mayRun(request.session)
+        case .listApps, .observe, .click, .type, .key, .scroll, .end: mayRun()
         // No `default`: a new action has to be sorted in here.
         case .calendarList, .calendarEvents, .calendarCreate, .calendarUpdate, .calendarDelete, .reminderLists,
             .reminderItems, .reminderCreate, .reminderComplete, .locationGet, .placesSearch, .homeList, .homeSet,
@@ -301,9 +300,9 @@ final class ComputerUse {
         }
     }
 
-    private func mayRun(_ chat: ChatSession) -> DeviceError? {
+    private func mayRun() -> DeviceError? {
+        if preferences.isStopped { return Self.stopped }
         if !preferences.computerUse { return DeviceError(.off, "Computer use is switched off on the Mac.") }
-        if preferences.stoppedChats.contains(where: { $0.id == chat.id }) { return Self.stopped }
         return nil
     }
 
@@ -314,14 +313,15 @@ final class ComputerUse {
     }
 
     private func answerAll(_ error: DeviceError) {
-        for job in [running].compactMap({ $0 }) + waiting { answer(job, .failure(error)) }
-        waiting = []
+        for job in [running].compactMap({ $0 }) + waiting where !job.isOwnEnd { answer(job, .failure(error)) }
+        waiting = waiting.filter(\.isOwnEnd)
     }
 
     /// Sends one answer per request, the first one.
     private func answer(_ job: Job, _ result: Result<JSONValue, DeviceError>) {
         guard !job.answered else { return }
         close(job)
+        guard !job.isOwnEnd else { return }
         send(.result(id: job.request.id, result))
     }
 

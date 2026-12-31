@@ -56,7 +56,21 @@ final class FakeControl: DeviceControl {
 }
 
 @MainActor func freshPreferences() -> Preferences {
-    Preferences(store: UserDefaults(suiteName: "pebble-tests-\(UUID().uuidString)")!)
+    Preferences(store: MemoryDefaults())
+}
+
+/// Settings that leave no file behind.
+final class MemoryDefaults: UserDefaults {
+    private var values: [String: Any] = [:]
+    init() { super.init(suiteName: nil)! }
+    required init?(coder: NSCoder) { nil }
+    override func object(forKey key: String) -> Any? { values[key] }
+    override func set(_ value: Any?, forKey key: String) { values[key] = value }
+    override func set(_ value: Bool, forKey key: String) { values[key] = value }
+    override func removeObject(forKey key: String) { values[key] = nil }
+    override func data(forKey key: String) -> Data? { values[key] as? Data }
+    override func string(forKey key: String) -> String? { values[key] as? String }
+    override func bool(forKey key: String) -> Bool { values[key] as? Bool ?? false }
 }
 
 func request(
@@ -87,10 +101,10 @@ final class FakePebble: Sendable {
     let state = OSAllocatedUnfairLock(initialState: State())
     private let listener: NWListener
     private let queue = DispatchQueue(label: "fake-pebble")
-    private let welcome: String
+    private let welcome: String?
     private let answersPings: Bool
 
-    init(welcome: String = #"{"type":"welcome","protocol":1}"#, answersPings: Bool = true) async throws {
+    init(welcome: String? = #"{"type":"welcome","protocol":1}"#, answersPings: Bool = true) async throws {
         self.welcome = welcome
         self.answersPings = answersPings
         let options = NWProtocolWebSocket.Options()
@@ -138,7 +152,7 @@ final class FakePebble: Sendable {
                 if answersPings { send(data ?? Data(), .init(opcode: .pong)) }
             } else if let data, let frame = try? JSONDecoder().decode(JSONValue.self, from: data) {
                 state.withLock { $0.received.append(frame) }
-                if frame["type"]?.string == "hello" { send(welcome) }
+                if frame["type"]?.string == "hello", let welcome { send(welcome) }
             } else {
                 return
             }

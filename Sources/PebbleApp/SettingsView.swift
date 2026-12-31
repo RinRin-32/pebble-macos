@@ -27,6 +27,15 @@ struct SettingsView: View {
                         "Pebble asks before it uses an app for the first time. To stop it at any time, press \(StopKey.label)."
                     )
                 }
+                if preferences.isStopped {
+                    Text("Stopped. No chat can use this Mac until you switch it on again.").foregroundStyle(.orange)
+                }
+                if preferences.listsAreDamaged {
+                    Text(
+                        "Part of the app list could not be read, so computer use was switched off. Check the apps below before you switch it on."
+                    )
+                    .foregroundStyle(.orange)
+                }
                 ForEach(SystemPermissions.Kind.allCases) { kind in
                     LabeledContent {
                         if permissions.isGranted(kind) {
@@ -42,15 +51,6 @@ struct SettingsView: View {
                 Text("After allowing Screen Recording, quit and open this app again.")
                     .font(.callout).foregroundStyle(.secondary)
             }
-            if !preferences.stoppedChats.isEmpty {
-                Section("Stopped chats") {
-                    ForEach(preferences.stoppedChats, id: \.id) { chat in
-                        LabeledContent(chat.shownTitle) {
-                            Button("Allow Again") { computer.allowAgain(chat) }
-                        }
-                    }
-                }
-            }
             Section {
                 if preferences.apps.isEmpty { Text("None yet").foregroundStyle(.secondary) }
                 ForEach(preferences.apps) { AppRow(entry: $0, computer: computer) }
@@ -61,10 +61,6 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("The Mac asks about every app that is not here. More access takes Touch ID.")
                     Text("Sending, buying, deleting and the like take Touch ID in every app.")
-                    if preferences.ownIsPaused, preferences.apps.contains(where: { $0.access == .onItsOwn }) {
-                        Text("“On its own” is paused by Stop. Switch computer use off and on to go on.")
-                            .foregroundStyle(.orange)
-                    }
                 }
                 .font(.callout).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -77,11 +73,7 @@ struct SettingsView: View {
 }
 
 extension ChatSession {
-    var shownTitle: String {
-        // From pebble: one short line, whatever it holds.
-        let line = title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        return line.isEmpty ? "Untitled chat" : String(line.prefix(60))
-    }
+    var shownTitle: String { title.isEmpty ? "Untitled chat" : title }
 }
 
 extension DeviceConnection.State {

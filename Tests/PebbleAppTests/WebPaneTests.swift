@@ -70,14 +70,14 @@ struct WebPaneTests {
     func pane(_ address: PebbleAddress) -> WebPane {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
-        // Lets the test open windows without a real click.
-        configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
         let pane = WebPane(address: address, configuration: configuration)
         pane.openInBrowser = { [opened] in opened.urls.append($0.absoluteString) }
         return pane
     }
 
-    func click(_ id: String, in pane: WebPane) {
+    /// `real`: a person clicked. Otherwise a script did.
+    func click(_ id: String, in pane: WebPane, real: Bool = true) {
+        if real { (pane.webView as? ClickNotingWebView)?.noteClick() }
         pane.webView.evaluateJavaScript("document.getElementById('\(id)').click()", completionHandler: nil)
     }
 
@@ -100,6 +100,41 @@ struct WebPaneTests {
         #expect(await eventually { pane.children.values.first?.pane.webView.title == "second" })
         pane.children.values.first?.window.close()
         #expect(pane.children.isEmpty)
+        await server.stop()
+    }
+
+    @Test func scriptsOpenTheBrowserOnlyAfterAClick() async throws {
+        let server = try await PageServer()
+        let pane = pane(server.address)
+        pane.load()
+        #expect(await eventually { pane.webView.title == "home" })
+        click("out", in: pane, real: false)
+        // Answered after the click above was decided.
+        pane.webView.load(URLRequest(url: server.address.url.appending(path: "second")))
+        #expect(await eventually { pane.webView.title == "second" })
+        #expect(opened.urls.isEmpty)
+        await server.stop()
+    }
+
+    @Test func windowsTakeOneClickEachAndStayFew() async throws {
+        let server = try await PageServer()
+        let pane = pane(server.address)
+        pane.load()
+        #expect(await eventually { pane.webView.title == "home" })
+        #expect(!pane.webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically)
+        // `window.open` says at once whether it was refused.
+        func opens(afterClick: Bool) async throws -> Bool {
+            if afterClick { (pane.webView as? ClickNotingWebView)?.noteClick() }
+            return try await pane.webView.evaluateJavaScript("window.open('/second') !== null") as? Bool ?? false
+        }
+        #expect(try await !opens(afterClick: false))
+        for _ in 1...WebPane.mostChildren {
+            #expect(try await opens(afterClick: true))
+            #expect(try await !opens(afterClick: false))
+        }
+        #expect(try await !opens(afterClick: true))
+        #expect(pane.children.count == WebPane.mostChildren)
+        for child in pane.children.values { child.window.close() }
         await server.stop()
     }
 

@@ -8,24 +8,38 @@ import SwiftUI
 final class QuestionPanel {
     private(set) var panel: NSPanel?
     private var close: (() -> Void)?
+    private var chooser: Any?
+    /// A click meant for something else must not land on Allow.
+    private let wait: Duration
+
+    init(wait: Duration = .seconds(1)) { self.wait = wait }
+
+    /// As if a button was pressed.
+    func choose<Answer>(_ answer: Answer) { (chooser as? (Answer) -> Void)?(answer) }
 
     /// Whether a chat may use an app: once, always, or no.
     func ask(_ app: AppInfo, _ chat: ChatSession) async -> AccessChoice {
-        await ask(orElse: AccessChoice(.no)) { answer in
-            AccessQuestion(app: app, icon: AppLookup.icon(app.bundleID), chat: chat.shownTitle, answer: answer)
-        }
+        await ask(
+            orElse: AccessChoice(.no), allows: { $0.answer != .no },
+            content: { answer in
+                AccessQuestion(
+                    app: app, icon: AppLookup.icon(app.bundleID), chat: chat.shownTitle, wait: wait, answer: answer)
+            })
     }
 
     /// Whether to go on to Touch ID for a sensitive action.
     func show(_ action: SensitiveAction, _ chat: ChatSession) async -> Bool {
-        await ask(orElse: false) { answer in
-            ActionQuestion(
-                action: action, icon: AppLookup.icon(action.app.bundleID), chat: chat.shownTitle, answer: answer)
-        }
+        await ask(
+            orElse: false, allows: { $0 },
+            content: { answer in
+                ActionQuestion(
+                    action: action, icon: AppLookup.icon(action.app.bundleID), chat: chat.shownTitle, wait: wait,
+                    answer: answer)
+            })
     }
 
     private func ask<Answer: Sendable, Content: View>(
-        orElse no: Answer, _ content: (@escaping (Answer) -> Void) -> Content
+        orElse no: Answer, allows: @escaping (Answer) -> Bool, content: (@escaping (Answer) -> Void) -> Content
     ) async -> Answer {
         close?()
         return await withTaskCancellationHandler {
@@ -38,10 +52,16 @@ final class QuestionPanel {
                     self?.panel?.orderOut(nil)
                     self?.panel = nil
                     self?.close = nil
+                    self?.chooser = nil
                     reply.resume(returning: answer)
                 }
                 close = { answer(no) }
-                present(content(answer))
+                let readyAt = ContinuousClock.now + wait
+                let press: (Answer) -> Void = { choice in
+                    if !allows(choice) || .now >= readyAt { answer(choice) }
+                }
+                chooser = press
+                present(content(press))
             }
         } onCancel: {
             Task { @MainActor in self.close?() }
@@ -78,13 +98,15 @@ private struct AccessQuestion: View {
     let app: AppInfo
     let icon: NSImage
     let chat: String
+    let wait: Duration
     let answer: (AccessChoice) -> Void
     @State private var onItsOwn = false
 
     var body: some View {
-        Question(icon: icon, title: "Allow pebble to use \(app.name)?") {
-            Text("The chat “\(chat)” wants to see and use its window.")
+        Question(icon: icon, title: "Allow pebble to use \(app.name)?", wait: wait) {
+            Text("An agent wants to see and use the window of this app.")
                 .font(.callout).foregroundStyle(.secondary)
+            FromPebble("Chat title:", chat)
             Text(app.bundleID).font(.caption).foregroundStyle(.tertiary)
             Toggle("Let this chat do routine things there on its own", isOn: $onItsOwn).font(.callout)
         } buttons: { ready in
@@ -99,10 +121,11 @@ private struct ActionQuestion: View {
     let action: SensitiveAction
     let icon: NSImage
     let chat: String
+    let wait: Duration
     let answer: (Bool) -> Void
 
     var body: some View {
-        Question(icon: icon, title: "Approve this in \(action.app.name)?") {
+        Question(icon: icon, title: "Approve this in \(action.app.name)?", wait: wait) {
             Text(action.summary).font(.title3).lineLimit(4)
             if let text = action.text, !text.isEmpty {
                 ScrollView {
@@ -111,11 +134,9 @@ private struct ActionQuestion: View {
                 }
                 .frame(height: 90).background(.quaternary, in: .rect(cornerRadius: 6))
             }
-            Text("Window “\(action.window)”, for the chat “\(chat)”")
-                .font(.callout).foregroundStyle(.secondary).lineLimit(3)
-            if let reason = action.pebbleReason, !reason.isEmpty {
-                Text("Pebble says: “\(reason)”").font(.callout).foregroundStyle(.secondary).lineLimit(4)
-            }
+            Text("Window: \(action.window)").font(.callout).foregroundStyle(.secondary).lineLimit(2)
+            FromPebble("Chat title:", chat)
+            if let reason = action.pebbleReason, !reason.isEmpty { FromPebble("Pebble says:", reason) }
         } buttons: { ready in
             Button("Don’t Approve") { answer(false) }
             Button("Approve…") { answer(true) }.disabled(!ready)
@@ -123,12 +144,31 @@ private struct ActionQuestion: View {
     }
 }
 
+/// Words that are not ours: labelled, on their own line, never in a sentence.
+private struct FromPebble: View {
+    let label: String
+    let text: String
+    init(_ label: String, _ text: String) {
+        self.label = label
+        self.text = ChatSession.plainTitle(text)
+    }
+
+    var body: some View {
+        HStack {
+            Text(verbatim: label).foregroundStyle(.secondary)
+            Text(verbatim: text).italic().lineLimit(1).truncationMode(.tail)
+        }
+        .font(.callout).padding(.horizontal, 10).padding(.vertical, 6)
+        .background(.quaternary, in: .rect(cornerRadius: 6))
+    }
+}
+
 private struct Question<Details: View, Buttons: View>: View {
     let icon: NSImage
     let title: String
+    let wait: Duration
     @ViewBuilder let details: Details
     @ViewBuilder let buttons: (_ ready: Bool) -> Buttons
-    /// A click meant for something else must not land on Allow.
     @State private var ready = false
 
     var body: some View {
@@ -141,7 +181,7 @@ private struct Question<Details: View, Buttons: View>: View {
         .padding(20)
         .frame(width: 380)
         .task {
-            try? await Task.sleep(for: .seconds(1))
+            try? await Task.sleep(for: wait)
             ready = true
         }
     }
