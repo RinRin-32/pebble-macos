@@ -6,7 +6,7 @@ import Testing
 
 private let pebble = "https://pebble.example"
 private let press = [kAXPressAction as String]
-private let open: Gate = { try $0() }
+private let pass: Gate = { try $0() }
 
 private func at(_ x: Double, _ y: Double, _ w: Double = 40, _ h: Double = 20) -> CGRect {
     CGRect(x: FakeSystem.frame.minX + x, y: FakeSystem.frame.minY + y, width: w, height: h)
@@ -23,7 +23,7 @@ extension WindowDesktop {
     }
 
     /// Plans and sends all steps.
-    fileprivate func act(_ act: Act, _ target: Target, gate: Gate = open) async throws {
+    fileprivate func act(_ act: Act, _ target: Target, gate: Gate = pass) async throws {
         for step in try plan(act, on: target).steps { try send(step, to: target, gate: gate) }
     }
 }
@@ -131,7 +131,7 @@ private func click(_ x: Double, _ y: Double) -> Act { .click(.point(x: x, y: y),
     let page = FakeNode("AXWebArea", "Page", at(0, 0))
     page["AXURL"] = URL(string: pebble)
     mac.window["AXChildren"] = [page]
-    #expect(await code { try await desktop.send(steps[0], to: target, gate: open) } == .blocked)
+    #expect(await code { try await desktop.send(steps[0], to: target, gate: pass) } == .blocked)
     #expect(mac.events.isEmpty)
 }
 
@@ -250,7 +250,7 @@ func aChangeIsStaleAndNothingIsSent(_ index: Int) async throws {
         let result = await code {
             let steps = try await desktop.plan(click("e1"), on: target).steps
             changes[index].1(mac, button)
-            for step in steps { try await desktop.send(step, to: target, gate: open) }
+            for step in steps { try await desktop.send(step, to: target, gate: pass) }
         }
         #expect(result == .stale, "\(changes[index].0)")
         #expect(button.done.isEmpty && mac.events.isEmpty, "\(changes[index].0)")
@@ -353,7 +353,7 @@ private func entry(_ title: String, _ key: String = "", id: String? = nil, below
     let (_, target) = try await desktop.look()
     let steps = try await desktop.plan(.key(KeyCombo("cmd+d")), on: target).steps
     mac.focus(FakeNode("AXTextField"))
-    #expect(await code { try await desktop.send(steps[0], to: target, gate: open) } == .stale)
+    #expect(await code { try await desktop.send(steps[0], to: target, gate: pass) } == .stale)
     #expect(delete.done.isEmpty)
 }
 
@@ -480,7 +480,7 @@ func pebbleBelowAnyElement(_ role: String) async {
         slow.onRead = { _ in
             if change == 0 { map["AXTitle"] = "Delete" } else { mac.app["AXFocusedWindow"] = FakeNode("AXWindow") }
         }
-        #expect(await code { try await desktop.send(steps[0], to: target, gate: open) } == .stale)
+        #expect(await code { try await desktop.send(steps[0], to: target, gate: pass) } == .stale)
         #expect(mac.events.isEmpty)
     }
 }
@@ -532,6 +532,105 @@ func pebbleBelowAnyElement(_ role: String) async {
     mac.window["AXChildren"] = [FakeNode]()
     _ = try await desktop.look()
     page["AXURL"] = URL(string: pebble)
-    #expect(await code { try await desktop.send(steps[0], to: target, gate: open) } == .blocked)
+    #expect(await code { try await desktop.send(steps[0], to: target, gate: pass) } == .blocked)
     #expect(mac.events.isEmpty)
+}
+
+@Test func openingAnApp() async {
+    let mac = FakeSystem()
+    let desktop = WindowDesktop(system: mac)
+    #expect(await code { try await desktop.open(calculator) { _ in throw DeviceError(.stopped, "") } } == .stopped)
+    #expect(mac.opened.isEmpty)
+    #expect(await code { try await desktop.open(calculator, gate: pass) } == nil)
+    #expect(mac.opened == [calculator])
+    mac.installed = false
+    #expect(await code { try await desktop.open(calculator, gate: pass) } == .failed)
+}
+
+@Test func aMenuEntryThatChangesBeforeItIsUsed() async throws {
+    let new = entry("New", "N")
+    let mac = FakeSystem()
+    mac.app["AXMenuBar"] = menuBar([], [], [new])
+    let desktop = WindowDesktop(system: mac)
+    let (_, target) = try await desktop.look()
+    let steps = try await desktop.plan(.key(KeyCombo("cmd+n")), on: target).steps
+    new["AXTitle"] = "Toggle Developer Tools"
+    #expect(await code { try await desktop.send(steps[0], to: target, gate: pass) } == .unsupported)
+    #expect(new.done.isEmpty)
+}
+
+// MARK: What an act would touch
+
+private func facts(_ act: Act, _ mac: FakeSystem, change: () -> Void = {}) async throws -> Facts {
+    let desktop = WindowDesktop(system: mac)
+    let (_, target) = try await desktop.look()
+    change()
+    return try await desktop.plan(act, on: target).facts
+}
+
+@Test func factsOfAClick() async throws {
+    let text = FakeNode("AXStaticText", nil, at(12, 12, 10, 8), value: "Send")
+    let button = FakeNode("AXButton", "Go", at(10, 10), actions: press)
+    let mac = FakeSystem([button, text])
+    var found = try await facts(click("e1"), mac)
+    #expect(found == Facts(window: "Window", parts: [.init(role: "AXButton", label: "Go")]))
+    // The plain text on the button is what is hit first, the button counts too.
+    found = try await facts(click("e2"), mac)
+    #expect(
+        found.parts == [.init(role: "AXStaticText", label: "Send"), .init(role: "AXButton", label: "Go")])
+    #expect(try await facts(click(200, 200), mac).parts.isEmpty)
+}
+
+@Test func whatAppearedSinceTheLookCounts() async throws {
+    let picture = FakeNode("AXImage", "Map", at(100, 100))
+    let mac = FakeSystem([picture])
+    let buy = FakeNode("AXButton", "Buy", at(100, 100, 30, 10), subrole: "AXToggle")
+    let found = try await facts(click(105, 103), mac) { mac.window["AXChildren"] = [picture, buy] }
+    #expect(found.parts.first?.label == "Buy")
+}
+
+@Test func dialogsAreNoticed() async throws {
+    let button = FakeNode("AXButton", "Go", at(10, 10), actions: press)
+    for box in [
+        FakeNode("AXSheet", nil, at(0, 0, 200, 100), [button]),
+        FakeNode("AXGroup", nil, at(0, 0, 200, 100), subrole: "AXApplicationDialog", [button]),
+    ] {
+        let found = try await facts(click("e1"), FakeSystem([box]))
+        #expect(found.dialog && found.parts.first?.inDialog == true)
+    }
+    let mac = FakeSystem([button])
+    mac.window["AXSubrole"] = "AXDialog"
+    mac.window["AXDefaultButton"] = button
+    let found = try await facts(.key(KeyCombo("return")), mac)
+    #expect(found.dialog && found.defaultButton == "Go")
+    mac.window["AXSubrole"] = nil
+    #expect(try await !facts(click("e1"), mac).dialog)
+    mac.window["AXModal"] = true
+    #expect(try await facts(click("e1"), mac).dialog)
+}
+
+@Test func factsOfKeysAndText() async throws {
+    let field = FakeNode("AXTextField", "To", at(10, 10), value: "typed")
+    let secret = FakeNode("AXTextField", "Password", at(10, 60), value: "x", subrole: "AXSecureTextField")
+    let mac = FakeSystem([field, secret])
+    mac.focus(field)
+    #expect(try await facts(.key(KeyCombo("return")), mac).parts == [.init(role: "AXTextField", label: "To")])
+    #expect(try await facts(.type("a", ref: "e2"), mac).parts.first?.secure == true)
+    // What is typed is not a label.
+    field["AXTitle"] = nil
+    #expect(try await facts(.type("a", ref: nil), mac).parts == [.init(role: "AXTextField", label: "")])
+    mac.app["AXMenuBar"] = menuBar([], [], [entry("Send", "N")])
+    #expect(try await facts(.key(KeyCombo("cmd+n")), mac).menu == "Send")
+    mac.window["AXChildren"] = [webPage("https://other.example", [field]), secret]
+    let found = try await facts(.key(KeyCombo("return")), mac)
+    #expect(found.pages && found.parts.first?.inPage == true)
+}
+
+@Test func aPointInAWindowThatWasNotReadCompletely() async throws {
+    let image = FakeNode("AXImage", "Map", at(100, 100))
+    let many = (0..<Reading.maxElements).map { FakeNode("AXStaticText", "\($0)", at(0, 0)) }
+    // Something that was left out could lie there.
+    #expect(try await facts(click(105, 105), FakeSystem([image] + many)).parts.isEmpty)
+    #expect(try await facts(click(105, 105), FakeSystem([image])).parts.first?.label == "Map")
+    #expect(try await facts(click("e1"), FakeSystem([image] + many)).parts.first?.label == "Map")
 }

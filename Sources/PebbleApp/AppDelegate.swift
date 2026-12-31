@@ -68,7 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return DeviceStatus(
             enabled: computer.isOn, capabilities: ready ? ["computer"] : [],
             permissions: ["screen": permissions.screen, "accessibility": permissions.accessibility],
-            approves: Control.asksBeforeSensitive && touchID.isAvailable)
+            approves: touchID.isAvailable)
     }
 
     // MARK: Pebble

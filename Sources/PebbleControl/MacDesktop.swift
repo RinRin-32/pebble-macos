@@ -65,11 +65,19 @@ public actor WindowDesktop<System: MacSystem>: Desktop {
     }
     public func apps() -> [InstalledApp] { system.apps() }
 
+    public func open(_ app: String, gate: Gate) throws {
+        try gate {
+            guard system.open(bundleID: app) else {
+                throw DeviceError(.failed, "There is no such app on this Mac.")
+            }
+        }
+    }
+
     // MARK: Seeing
 
     public func look(at app: String, screenshot: Bool, pebble: String?) async throws -> (View, Target) {
         guard let process = system.process(bundleID: app) else {
-            throw DeviceError(.failed, "This app is not open on the Mac.")
+            throw DeviceError(.failed, "This app is not open on the Mac. Use open first.")
         }
         let pid = process.pid
         let root = system.root(of: pid)
@@ -198,14 +206,79 @@ public actor WindowDesktop<System: MacSystem>: Desktop {
 
     // MARK: Planning
 
-    public func plan(_ act: Act, on target: Target) throws -> (steps: [Step], note: String?) {
+    public func plan(_ act: Act, on target: Target) throws -> Plan<Step> {
         let steps = try steps(for: act, on: target)
-        guard case .mouse? = steps.first, !system.isInFront(target.process.pid) else { return (steps, nil) }
-        return (
-            steps,
-            "The app is in the background and may ignore this click. If nothing changed, do not repeat it: "
+        var plan = Plan(steps: steps, facts: try facts(act, steps, target))
+        if case .mouse? = steps.first, !system.isInFront(target.process.pid) {
+            plan.note =
+                "The app is in the background and may ignore this click. If nothing changed, do not repeat it: "
                 + "click a button or link by ref, or ask the person to bring the app to the front."
-        )
+        }
+        return plan
+    }
+
+    /// What the act would touch. Read again, not taken from the look: a dialog
+    /// or another button may be there by now.
+    private func facts(_ act: Act, _ steps: [Step], _ target: Target) throws -> Facts {
+        guard let frame = target.window.frame else { throw Self.stale }
+        var reader = WindowReader<Node>(window: frame, scale: target.scale)
+        try reader.read(target.window)
+        let now = Array(reader.seen.values)
+        var facts = Facts(window: target.title)
+        facts.dialog =
+            now.contains(where: \.inDialog) || target.window.bool(kAXModalAttribute) == true
+        facts.pages = !target.pages.found.isEmpty
+        facts.defaultButton = target.window.node(kAXDefaultButtonAttribute).map {
+            Reading.label($0, role: kAXButtonRole)
+        }
+        func part(_ node: Node) throws -> Facts.Part {
+            let role = node.role
+            guard !role.isEmpty else { throw Self.stale }
+            let known = now.first { $0.node == node }
+            return Facts.Part(
+                role: role, label: Reading.label(node, role: role), secure: Reading.isSecure(node),
+                inPage: known?.inPage ?? facts.pages, inDialog: known?.inDialog ?? facts.dialog)
+        }
+
+        switch act {
+        case .click(let place, _, _):
+            var nodes: [Node] = []
+            var point: (x: Double, y: Double)?
+            switch place {
+            case .ref(let ref):
+                let seen = try find(ref, target)
+                nodes = [seen.node]
+                // Pressed as an element, nothing else is touched.
+                if case .mouse(let x, let y, _, _, _)? = steps.first { point = (x, y) }
+            case .point(let x, let y): point = (x, y)
+            }
+            if case .press(let ref)? = steps.first {
+                nodes = [try find(ref, target).node]
+            } else if let point {
+                // Something that was not read could lie there.
+                if nodes.isEmpty, reader.more { return facts }
+                let spot = CGPoint(
+                    x: (point.x + 0.5) / target.scale.factor, y: (point.y + 0.5) / target.scale.factor)
+                let here = now.filter { $0.shown.contains(spot) }.sorted {
+                    $0.shown.width * $0.shown.height < $1.shown.width * $1.shown.height
+                }
+                if nodes.isEmpty { nodes = here.prefix(1).map(\.node) }
+                let first = nodes.first
+                nodes += here.filter { $0.node != first && Reading.pressRoles.contains($0.role) }.map(\.node)
+            }
+            facts.parts = try nodes.map(part)
+        case .type(_, let ref):
+            if let ref {
+                facts.parts = [try part(find(ref, target).node)]
+            } else if let focus = focus(of: target) {
+                facts.parts = [try part(focus)]
+            }
+        case .key:
+            if let focus = focus(of: target) { facts.parts = [try part(focus)] }
+            if case .menu(let item, _, _)? = steps.first { facts.menu = item.node.string(kAXTitleAttribute) ?? "" }
+        case .scroll: break
+        }
+        return facts
     }
 
     private func steps(for act: Act, on target: Target) throws -> [Step] {

@@ -3,23 +3,11 @@ import PebbleProtocol
 
 /// The one place that picks the `DeviceControl`.
 enum Control {
-    /// Whether the control asks through `authorize` before a sensitive action.
-    /// Pebble leaves those to the Mac when it hears `approves`, so it must not
-    /// hear it earlier. `true` together with `authorize:` below.
-    static var asksBeforeSensitive: Bool {
-        #if DEBUG
-            DemoControl.isWanted
-        #else
-            false
-        #endif
-    }
-
     static func make(_ ask: @escaping AskAccess, _ authorize: @escaping Authorize) -> any DeviceControl {
         #if DEBUG
             if DemoControl.isWanted { return DemoControl(ask: ask, authorize: authorize) }
         #endif
-        // `authorize` goes in here once `Controller` takes it.
-        return Controller(desktop: MacDesktop(), ask: ask)
+        return Controller(desktop: MacDesktop(), authorize: authorize, ask: ask)
     }
 }
 

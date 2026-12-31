@@ -7,14 +7,16 @@ server.
 1. Computer use is **off** until switched on in the app.
 2. The first time a chat wants an app, the Mac asks, with Touch ID: once,
    always, or no. Sensitive actions take Touch ID every time, see
-   [APPROVALS.md](APPROVALS.md).
+   [APPROVALS.md](APPROVALS.md). After the touch everything is checked again; if
+   what would be pressed is not the same any more, nothing happens.
    `BlockedApps` can never be allowed: password managers, terminals, System
    Settings, automation tools and launchers, editors that run commands, remote
    desktops and virtual machines. Banking apps are added by the person.
 3. A session sees and touches **only the window of the allowed app**. Never the
    whole screen, never another app's window. Before every action the target
    process and window are checked again. Shortcuts and menu entries that lead to
-   other apps, such as Services and the Apple menu, are refused.
+   other apps, such as Services and the Apple menu, are refused. Opening an app
+   follows the same rules as using it, and never passes it a file or an address.
 4. **Stop** is always one click in the menu bar, and a global shortcut. It takes
    effect before the next event is sent, and stops everything: every chat, also
    new ones, until computer use is switched on again on the Mac. It survives a

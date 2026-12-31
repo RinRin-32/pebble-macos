@@ -147,3 +147,11 @@ func browsers(_ id: String) { #expect(Browsers.contains(id, handlers: ["com.exam
     #expect(isNew())
     #expect(rules.generation(chat: "b") > other)
 }
+
+@Test func onItsOwnNeedsAnAllowedApp() {
+    let own: Set<OnItsOwn> = [OnItsOwn(chat: "a", app: notes)]
+    #expect(rules(.init(enabled: true, allowed: [notes], onItsOwn: own)).isOnItsOwn("com.apple.notes", chat: "a"))
+    #expect(!rules(.init(enabled: true, onItsOwn: own)).isOnItsOwn(notes, chat: "a"))
+    #expect(
+        !rules(.init(enabled: true, allowed: [notes], blocked: [notes], onItsOwn: own)).isOnItsOwn(notes, chat: "a"))
+}

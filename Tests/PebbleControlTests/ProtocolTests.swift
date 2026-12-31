@@ -15,12 +15,14 @@ import Testing
         guard cells.count == 5, let action = names(cells[1]).first else { continue }
         rows[action] = (names(cells[2]), names(cells[3]))
     }
-    #expect(Set(rows.keys) == ["list_apps", "observe", "click", "type", "key", "scroll", "end"])
+    #expect(Set(rows.keys) == ["list_apps", "check", "open", "observe", "click", "type", "key", "scroll", "end"])
 
     let samples: [String: JSONValue] = [
         "app": .string("a"), "capture_id": .string("c"), "ref": .string("e1"), "x": .int(1), "y": .int(1),
         "button": .string("left"), "count": .int(1), "text": .string("t"), "keys": .string("tab"),
         "direction": .string("up"), "amount": .int(1), "screenshot": .bool(true),
+        "action": .string("open"), "params": .object(["app": .string("a")]), "level": .string("routine"),
+        "reason": .string("r"),
     ]
     for (name, row) in rows {
         let action = try #require(Action(rawValue: name))

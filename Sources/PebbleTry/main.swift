@@ -7,8 +7,9 @@ import PebbleProtocol
 // as a request from pebble.
 let testApps = ["com.apple.calculator", "io.github.rinrin32.pebble.testapp"]
 let help = """
-    apps | look | shot <file.jpg> | click <ref> | click <x> <y> | right <ref> | double <ref>
-    type <text> | into <ref> <text> | key <keys> | scroll <direction> [ref] | stop [after ms] | allow | quit
+    apps | open | look | shot <file.jpg> | click <ref> | click <x> <y> | right <ref> | double <ref>
+    type <text> | into <ref> <text> | key <keys> | scroll <direction> [ref] | stop [after ms] | allow
+    check <ref> | check key <keys> | quit
     """
 
 let app = CommandLine.arguments.dropFirst().first ?? testApps[0]
@@ -17,7 +18,11 @@ guard testApps.contains(app) else {
     exit(2)
 }
 let chat = ChatSession(id: "try", title: "Trying it out")
-let control = Controller(desktop: MacDesktop()) { app, chat in
+let authorize: Authorize = { action, _ in
+    print("TOUCH: \(action.summary) in \(action.app.name), \"\(action.window)\"", action.text ?? "", "[y/N] ")
+    return readLine()?.lowercased() == "y"
+}
+let control = Controller(desktop: MacDesktop(), authorize: authorize) { app, chat in
     print("Allow \"\(chat.title)\" to use \(app.name)? [y/N] ", terminator: "")
     return readLine()?.lowercased() == "y" ? .once : .no
 }
@@ -31,7 +36,7 @@ var number = 0
 
 @MainActor func send(_ action: Action, _ params: [String: JSONValue] = [:]) async -> JSONValue? {
     var params = params
-    if action.acts { params["capture_id"] = .string(capture) }
+    if action.acts, action != .open { params["capture_id"] = .string(capture) }
     number += 1
     let start = ContinuousClock.now
     let request = DeviceRequest(
@@ -67,6 +72,7 @@ while let line = readLine() {
     case "apps":
         guard case .array(let apps)? = await send(.listApps)?["apps"] else { continue }
         for app in apps { print("  \(app["bundle_id"]?.string ?? "") \(app["access"]?.string ?? "")") }
+    case "open": show(await send(.open, ["app": .string(app)]))
     case "look": show(await send(.observe, ["app": .string(app)]))
     case "shot":
         let data = await send(.observe, ["app": .string(app), "screenshot": .bool(true)])
@@ -92,6 +98,15 @@ while let line = readLine() {
         let settings = ControlSettings(enabled: true, stoppedChats: [chat.id], pebbleOrigin: origin)
         DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(Int(rest) ?? 0)) { control.update(settings) }
     case "allow": control.update(ControlSettings(enabled: true, pebbleOrigin: origin))
+    case "check":
+        // The same words as for acting, for clicks and keys.
+        let isKey = words.count > 2 && words[1] == "key"
+        let params: JSONValue = .object([
+            "capture_id": .string(capture), isKey ? "keys" : "ref": .string(words.last ?? ""),
+        ])
+        let data = await send(
+            .check, ["action": .string(isKey ? "key" : "click"), "level": .string("routine"), "params": params])
+        print(data?["level"]?.string ?? "", data?["label"]?.string ?? "")
     case "quit": exit(0)
     default: print(help)
     }

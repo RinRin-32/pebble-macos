@@ -18,11 +18,15 @@ public enum Act: Equatable, Sendable {
     case scroll(ref: String?, Direction, amount: Int)
 }
 
-enum Command: Equatable {
+indirect enum Command: Equatable {
     case listApps
+    case open(app: String, screenshot: Bool)
     case observe(app: String, screenshot: Bool)
     /// `screenshot`: whether to answer with a picture; nil is as in the last look.
     case act(Act, capture: String, screenshot: Bool?)
+    /// Asks how an action would be judged, and does nothing. `level` and
+    /// `reason` are what pebble thinks of it.
+    case check(Command, level: Level, reason: String?)
     case end
 
     init(_ action: Action, _ json: JSONValue) throws {
@@ -35,6 +39,13 @@ enum Command: Equatable {
         switch action {
         case .listApps: self = .listApps
         case .end: self = .end
+        case .check:
+            guard let action = json["action"]?.string.flatMap(Action.init(rawValue:)), action.acts,
+                let level = json["level"]?.string.flatMap(Level.init(rawValue:))
+            else { throw DeviceError(.failed, "check needs an action that acts, and a level.") }
+            self = .check(
+                try Command(action, json["params"] ?? .object([:])), level: level, reason: json["reason"]?.string)
+        case .open: self = .open(app: try need(params.app, "app"), screenshot: params.screenshot ?? false)
         case .observe:
             self = .observe(app: try need(params.app, "app"), screenshot: params.screenshot ?? false)
         case .click:
