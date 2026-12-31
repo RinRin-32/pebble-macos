@@ -9,7 +9,8 @@ let package = Package(
         .target(name: "PebbleProtocol"),
         .target(name: "PebbleControl", dependencies: ["PebbleProtocol"]),
         .executableTarget(name: "PebbleApp", dependencies: ["PebbleProtocol", "PebbleControl"]),
+        .executableTarget(name: "pebble-try", dependencies: ["PebbleProtocol", "PebbleControl"], path: "Sources/PebbleTry"),
         .testTarget(name: "PebbleProtocolTests", dependencies: ["PebbleProtocol"]),
-        .testTarget(name: "PebbleControlTests", dependencies: ["PebbleControl"]),
+        .testTarget(name: "PebbleControlTests", dependencies: ["PebbleControl", "PebbleProtocol"]),
     ]
 )

@@ -37,15 +37,20 @@ public struct ControlSettings: Sendable, Equatable {
     public var blocked: Set<String>
     /// Ids of chats stopped until the person allows them again.
     public var stoppedChats: Set<String>
+    /// Origin of the configured pebble (`https://host[:port]`, lowercase, no
+    /// default port). A browser window showing it is `blocked`: an agent could
+    /// approve its own requests there.
+    public var pebbleOrigin: String?
 
     public init(
         enabled: Bool = false, allowed: Set<String> = [], blocked: Set<String> = [],
-        stoppedChats: Set<String> = []
+        stoppedChats: Set<String> = [], pebbleOrigin: String? = nil
     ) {
         self.enabled = enabled
         self.allowed = allowed
         self.blocked = blocked
         self.stoppedChats = stoppedChats
+        self.pebbleOrigin = pebbleOrigin
     }
 }
 

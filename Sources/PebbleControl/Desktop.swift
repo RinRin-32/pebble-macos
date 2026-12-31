@@ -1,0 +1,71 @@
+import Foundation
+import PebbleProtocol
+
+/// The Mac as the controller sees it. `MacDesktop` is the real one; tests use a fake.
+public protocol Desktop: Sendable {
+    /// The window that was looked at, with its process and elements.
+    associatedtype Target: Sendable
+    associatedtype Step: Sendable
+
+    var isLocked: Bool { get }
+    var permissions: Permissions { get }
+
+    func apps() async -> [InstalledApp]
+
+    /// `pebble` is the address whose page must never be used.
+    func look(at app: String, screenshot: Bool, pebble: String?) async throws -> (View, Target)
+
+    /// Checks that nothing changed since the look, and splits the act into
+    /// steps that are each safe to stop after. Sends nothing.
+    func plan(_ act: Act, on target: Target) async throws -> [Step]
+
+    /// Checks process, window and page again, then sends the step inside
+    /// `gate`, which refuses when the rules no longer allow it.
+    func send(_ step: Step, to target: Target, gate: Gate) async throws
+}
+
+/// Runs what it is given only if the rules allow it at that moment.
+public typealias Gate = @Sendable (() throws -> Void) throws -> Void
+
+public struct InstalledApp: Equatable, Sendable {
+    public let info: AppInfo
+    public let running: Bool
+
+    public init(_ info: AppInfo, running: Bool) {
+        self.info = info
+        self.running = running
+    }
+}
+
+/// What a look shows. Sizes and places are pixels of the screenshot.
+public struct View: Equatable, Sendable {
+    public var window: String
+    public var width: Int
+    public var height: Int
+    public var elements: [Element]
+    public var jpeg: Data?
+
+    public init(window: String, width: Int, height: Int, elements: [Element], jpeg: Data? = nil) {
+        self.window = window
+        self.width = width
+        self.height = height
+        self.elements = elements
+        self.jpeg = jpeg
+    }
+}
+
+public struct Element: Codable, Equatable, Sendable {
+    public var ref: String
+    public var role: String
+    public var name: String
+    public var value: String?
+    public var x, y, w, h: Int
+
+    public init(ref: String, role: String, name: String, value: String? = nil, x: Int, y: Int, w: Int, h: Int) {
+        self.ref = ref
+        self.role = role
+        self.name = name
+        self.value = value
+        (self.x, self.y, self.w, self.h) = (x, y, w, h)
+    }
+}
