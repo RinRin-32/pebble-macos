@@ -12,7 +12,7 @@ Text frames, one JSON object each. Unknown fields are ignored; an unknown
 ## App to pebble
 
 `platform` is `macos` or `ios`. `capabilities` says what the device can do now:
-`computer`, `calendar`, `reminders`. Pebble offers a chat only the matching
+`computer`, `calendar`, `reminders`, `location`, `home`. Pebble offers a chat only the matching
 tools, and `status` may change the list. `permissions` depends on the platform.
 
 ```json
@@ -74,6 +74,28 @@ in the app are visible.
 
 `expect` is what the person saw when approving; a mismatch is `stale`. Updating
 or deleting a repeating event touches that one occurrence only.
+
+## Actions: location (iOS)
+
+| Action | Params | Data |
+|---|---|---|
+| `location_get` | | `lat`, `lon`, `accuracy_m`, `approximate`, `place?` (town or district), `time` |
+| `places_search` | `query`, `radius_m?`, `near?` (`{lat, lon}`; default: here) | `places`: `[{name, category?, address?, lat, lon, distance_m, phone?, url?}]` |
+
+The app knows its position only while it is in use; otherwise `off`. With
+approximate location `approximate` is true and distances are rough.
+
+## Actions: home (iOS)
+
+| Action | Params | Data |
+|---|---|---|
+| `home_list` | `home_id?` | `homes`, `rooms`, `accessories`: `[{id, room_id, name, kind, reachable, state, controllable}]`, `scenes`: `[{id, name, controllable}]` |
+| `home_set` | `id`, `expect` (`name`), `state` (`on`, `brightness`, `target_temperature`, …) | `accessory` |
+| `home_scene` | `id`, `expect` (`name`) | `{}` |
+
+Locks, doors, garage doors, alarms and cameras always have `controllable`
+false, and so has every scene that contains one. The app refuses them with
+`blocked`, whatever was approved.
 
 ## Error codes
 
