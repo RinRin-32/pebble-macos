@@ -1,4 +1,5 @@
 import Testing
+
 @testable import PebbleControl
 
 @Test(arguments: ["com.apple.Terminal", "COM.APPLE.TERMINAL", "com.1password.1password", "me.proton.pass.electron"])

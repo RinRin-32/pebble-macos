@@ -22,7 +22,9 @@ struct SettingsView: View {
             Section("Computer use") {
                 Toggle(isOn: Binding(get: { computer.isOn }, set: { computer.setOn($0) })) {
                     Text("Let pebble use apps on this Mac")
-                    Text("Pebble asks before it uses an app for the first time. To stop it at any time, press \(StopKey.label).")
+                    Text(
+                        "Pebble asks before it uses an app for the first time. To stop it at any time, press \(StopKey.label)."
+                    )
                 }
                 ForEach(SystemPermissions.Kind.allCases) { kind in
                     LabeledContent {

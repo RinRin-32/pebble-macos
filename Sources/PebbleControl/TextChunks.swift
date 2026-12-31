@@ -1,6 +1,9 @@
 /// Long text goes out in small pieces, so Stop works in the middle of it.
 enum TextChunks {
-    enum Piece: Equatable { case text(String), returnKey, tabKey }
+    enum Piece: Equatable {
+        case text(String)
+        case returnKey, tabKey
+    }
 
     /// The most UTF-16 units one keyboard event can carry.
     static let limit = 20

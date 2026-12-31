@@ -85,7 +85,8 @@ struct WindowReader {
     }
 
     private mutating func add(
-        _ node: AXNode, role: String, _ found: [String: CFTypeRef], secure: Bool, inPage: Bool, _ frame: CGRect, _ shown: CGRect,
+        _ node: AXNode, role: String, _ found: [String: CFTypeRef], secure: Bool, inPage: Bool, _ frame: CGRect,
+        _ shown: CGRect,
         _ place: (x: Int, y: Int, w: Int, h: Int)
     ) {
         let name = Self.name(node, role: role, found)
@@ -116,7 +117,7 @@ struct WindowReader {
         {
             return text
         }
-        return text(node.value(kAXPlaceholderValueAttribute)) 
+        return text(node.value(kAXPlaceholderValueAttribute))
             ?? (role == kAXButtonRole ? text(node.value(kAXRoleDescriptionAttribute)) : nil)
             ?? text(node.value(kAXHelpAttribute)) ?? ""
     }

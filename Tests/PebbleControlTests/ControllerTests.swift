@@ -1,6 +1,7 @@
 import Foundation
 import PebbleProtocol
 import Testing
+
 @testable import PebbleControl
 
 private let app = "com.apple.calculator"

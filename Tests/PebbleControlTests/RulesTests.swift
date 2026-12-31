@@ -1,6 +1,7 @@
 import Foundation
 import PebbleProtocol
 import Testing
+
 @testable import PebbleControl
 
 private let notes = "com.apple.Notes"
@@ -29,7 +30,8 @@ private func code(_ body: () throws -> Void) -> ErrorCode? {
 }
 
 @Test func accessPerApp() {
-    var rules = rules(.init(enabled: true, allowed: ["com.apple.calculator", "com.apple.Terminal"], blocked: ["org.Bank"]))
+    var rules = rules(
+        .init(enabled: true, allowed: ["com.apple.calculator", "com.apple.Terminal"], blocked: ["org.Bank"]))
     #expect(rules.access("com.apple.Calculator", chat: "a") == .allowed)
     #expect(rules.access(notes, chat: "a") == .ask)
     #expect(rules.access("org.bank", chat: "a") == .blocked)
@@ -84,9 +86,10 @@ private func code(_ body: () throws -> Void) -> ErrorCode? {
     "blob:https://pebble.example/1", "view-source:https://pebble.example/",
 ])
 func pebblesPageIsBlocked(_ page: String) {
-    #expect(code {
-        try PageRule.check(pages: [URL(string: page)], isBrowser: false, pebble: "https://pebble.example")
-    } == .blocked)
+    #expect(
+        code {
+            try PageRule.check(pages: [URL(string: page)], isBrowser: false, pebble: "https://pebble.example")
+        } == .blocked)
 }
 
 @Test func otherPages() {
@@ -101,8 +104,9 @@ func pebblesPageIsBlocked(_ page: String) {
 }
 
 @Test func localhostHasThreeNames() {
-    #expect(code {
-        try PageRule.check(
-            pages: [URL(string: "http://[::1]:8000/")], isBrowser: true, pebble: "http://127.0.0.1:8000")
-    } == .blocked)
+    #expect(
+        code {
+            try PageRule.check(
+                pages: [URL(string: "http://[::1]:8000/")], isBrowser: true, pebble: "http://127.0.0.1:8000")
+        } == .blocked)
 }

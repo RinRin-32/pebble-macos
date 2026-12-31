@@ -9,7 +9,7 @@ struct AddressForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                TextField("Address", text: $text, prompt: Text("https://pebble.example"))
+                TextField("Address", text: $text, prompt: Text(verbatim: "https://pebble.example"))
                     .labelsHidden().textFieldStyle(.roundedBorder).autocorrectionDisabled()
                     .onSubmit(submit)
                 Button("Save", action: submit).disabled(text.isEmpty)

@@ -4,6 +4,7 @@ import Network
 import Testing
 import WebKit
 import os
+
 @testable import PebbleApp
 
 /// A few pages on localhost.
@@ -24,7 +25,8 @@ final class PageServer: Sendable {
         listener.newConnectionHandler = { connection in
             connection.start(queue: queue)
             connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in
-                let path = String(decoding: data ?? Data(), as: UTF8.self).split(separator: " ").dropFirst().first ?? "/"
+                let path =
+                    String(decoding: data ?? Data(), as: UTF8.self).split(separator: " ").dropFirst().first ?? "/"
                 var status = "200 OK"
                 var headers = "Content-Type: text/html\r\n"
                 var body = Self.home
@@ -36,9 +38,11 @@ final class PageServer: Sendable {
                 case "/down": status = "502 Bad Gateway"
                 default: headers += "Set-Cookie: turnstone_auth_console=t; Path=/; HttpOnly\r\n"
                 }
-                let text = "HTTP/1.1 \(status)\r\n\(headers)Content-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+                let text =
+                    "HTTP/1.1 \(status)\r\n\(headers)Content-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
                 connection.send(
-                    content: Data(text.utf8), isComplete: true, completion: .contentProcessed { _ in connection.cancel() })
+                    content: Data(text.utf8), isComplete: true,
+                    completion: .contentProcessed { _ in connection.cancel() })
             }
         }
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in

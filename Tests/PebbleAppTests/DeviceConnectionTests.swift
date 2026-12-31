@@ -1,6 +1,7 @@
 import Foundation
 import PebbleProtocol
 import Testing
+
 @testable import PebbleApp
 
 @MainActor
@@ -83,8 +84,10 @@ struct DeviceConnectionTests {
         #expect(await eventually { connection.state.waitsForPerson })
     }
 
-    @Test(arguments: [("403 Forbidden", "Pebble did not accept the login."),
-        ("404 Not Found", "This pebble does not support devices yet.")])
+    @Test(arguments: [
+        ("403 Forbidden", "Pebble did not accept the login."),
+        ("404 Not Found", "This pebble does not support devices yet."),
+    ])
     func saysWhyPebbleRefused(_ status: String, _ reason: String) async throws {
         let server = try await FixedAnswer(status)
         let (_, connection) = make()

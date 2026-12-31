@@ -1,6 +1,7 @@
 import CoreGraphics
 import PebbleProtocol
 import Testing
+
 @testable import PebbleControl
 
 @Test func keys() throws {
@@ -29,7 +30,9 @@ func keysForTheMac(_ text: String) {
         try parse(.click, ["capture_id": .string("c"), "x": .int(3), "y": .double(4.5)])
             == .act(.click(.point(x: 3, y: 4.5), button: .left, count: 1), capture: "c", screenshot: nil))
     #expect(
-        try parse(.scroll, ["capture_id": .string("c"), "direction": .string("down"), "new": .bool(true), "screenshot": .bool(false)])
+        try parse(
+            .scroll,
+            ["capture_id": .string("c"), "direction": .string("down"), "new": .bool(true), "screenshot": .bool(false)])
             == .act(.scroll(ref: nil, .down, amount: 3), capture: "c", screenshot: false))
     let wrong: [(Action, [String: JSONValue])] = [
         (.observe, [:]), (.click, ["capture_id": .string("c")]), (.click, ["ref": .string("e1")]),
@@ -51,9 +54,10 @@ func keysForTheMac(_ text: String) {
     #expect(chunks.joined() == text)
     #expect(chunks.allSatisfy { $0.utf16.count <= TextChunks.limit })
     #expect(TextChunks.split("").isEmpty)
-    #expect(TextChunks.keystrokes("ab\n👍🏽\tc\r\n") == [
-        .text("a"), .text("b"), .returnKey, .text("👍🏽"), .tabKey, .text("c"), .returnKey,
-    ])
+    #expect(
+        TextChunks.keystrokes("ab\n👍🏽\tc\r\n") == [
+            .text("a"), .text("b"), .returnKey, .text("👍🏽"), .tabKey, .text("c"), .returnKey,
+        ])
 }
 
 @Test func pixelsAndPoints() throws {

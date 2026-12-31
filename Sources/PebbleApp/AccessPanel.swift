@@ -5,7 +5,7 @@ import SwiftUI
 /// Asks whether a chat may use an app: once, always, or no.
 @MainActor
 final class AccessPanel {
-    private var panel: NSPanel?
+    private(set) var panel: NSPanel?
     private var reply: CheckedContinuation<AccessAnswer, Never>?
 
     func ask(_ app: AppInfo, _ chat: ChatSession) async -> AccessAnswer {
@@ -57,7 +57,7 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-struct AccessQuestion: View {
+private struct AccessQuestion: View {
     let app: AppInfo
     let icon: NSImage
     let chat: String

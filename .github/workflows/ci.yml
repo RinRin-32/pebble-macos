@@ -5,11 +5,38 @@ on:
     branches: [main]
 permissions:
   contents: read
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
 jobs:
+  check:
+    runs-on: xcode-27
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: swift format lint --strict --parallel --recursive Package.swift Sources Tests scripts
+      - run: scripts/check_secrets.sh
   test:
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-      - run: swift build
-      - run: swift test
+        with:
+          persist-credentials: false
+      - run: swift build --build-tests --enable-code-coverage -Xswiftc -warnings-as-errors
+      - run: swift test --skip-build --enable-code-coverage
+      - name: Report coverage
+        run: scripts/coverage.sh >> "$GITHUB_STEP_SUMMARY"
+  bundle:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+      - run: scripts/bundle.sh

@@ -19,7 +19,9 @@ struct Scale: Equatable, Sendable {
         let part = rect.intersection(window)
         guard !part.isNull, part.width >= 1, part.height >= 1 else { return nil }
         func px(_ value: Double) -> Int { Int((value * factor).rounded()) }
-        return (px(part.minX - window.minX), px(part.minY - window.minY), max(1, px(part.width)), max(1, px(part.height)))
+        return (
+            px(part.minX - window.minX), px(part.minY - window.minY), max(1, px(part.width)), max(1, px(part.height))
+        )
     }
 
     /// The screen point of a pixel, nil outside the window.

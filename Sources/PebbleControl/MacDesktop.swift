@@ -85,8 +85,9 @@ public actor MacDesktop: Desktop {
     // MARK: Seeing
 
     public func look(at app: String, screenshot: Bool, pebble: String?) async throws -> (View, Target) {
-        guard let process = NSRunningApplication.runningApplications(withBundleIdentifier: app)
-            .first(where: { !$0.isTerminated })
+        guard
+            let process = NSRunningApplication.runningApplications(withBundleIdentifier: app)
+                .first(where: { !$0.isTerminated })
         else { throw DeviceError(.failed, "This app is not open on the Mac.") }
         let pid = process.processIdentifier
         let root = AXNode(pid: pid)
@@ -127,7 +128,8 @@ public actor MacDesktop: Desktop {
 
     /// The window that has the app's keyboard focus, also while the app is in the background.
     private static func frontWindow(of app: AXNode) -> AXNode? {
-        let window = app.node(kAXFocusedWindowAttribute) ?? app.node(kAXMainWindowAttribute)
+        let window =
+            app.node(kAXFocusedWindowAttribute) ?? app.node(kAXMainWindowAttribute)
             ?? app.nodes(kAXWindowsAttribute).first
         // A sheet belongs to the window under it.
         if let window, window.role == kAXSheetRole { return window.node(kAXParentAttribute) ?? window }
@@ -166,8 +168,9 @@ public actor MacDesktop: Desktop {
         configuration.ignoreShadowsSingleWindow = true
         let image = try await SCScreenshotManager.captureImage(
             contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: configuration)
-        guard let jpeg = NSBitmapImageRep(cgImage: image)
-            .representation(using: .jpeg, properties: [.compressionFactor: 0.7])
+        guard
+            let jpeg = NSBitmapImageRep(cgImage: image)
+                .representation(using: .jpeg, properties: [.compressionFactor: 0.7])
         else { throw DeviceError(.failed, "The picture could not be made.") }
         return jpeg
     }
@@ -236,7 +239,8 @@ public actor MacDesktop: Desktop {
             }
             return [.key(combo, target.focus.map { FieldRef(node: $0) })]
         case .scroll(let ref, let direction, let amount):
-            var x = Double(target.scale.width) / 2, y = Double(target.scale.height) / 2
+            var x = Double(target.scale.width) / 2
+            var y = Double(target.scale.height) / 2
             if let ref {
                 let seen = try find(ref, target)
                 try confirm(seen, in: screen, inPlace: true)
@@ -315,16 +319,18 @@ public actor MacDesktop: Desktop {
         let place = FieldRef(node: field, inPage: known?.inPage ?? false)
         let role = field.role
         let secure = known?.secure ?? WindowReader.isSecure(role: role, subrole: field.string(kAXSubroleAttribute))
-        let direct = WindowReader.textRoles.contains(role) && !secure && !(known?.inPage ?? true)
+        let direct =
+            WindowReader.textRoles.contains(role) && !secure && !(known?.inPage ?? true)
             && field.canSet(kAXSelectedTextAttribute)
         if direct { return steps + TextChunks.split(text).map { .insert($0, place) } }
-        return steps + TextChunks.keystrokes(text).map { piece in
-            switch piece {
-            case .text(let text): .text(text, place)
-            case .returnKey: .key(.returnKey, place)
-            case .tabKey: .key(.tab, place)
+        return steps
+            + TextChunks.keystrokes(text).map { piece in
+                switch piece {
+                case .text(let text): .text(text, place)
+                case .returnKey: .key(.returnKey, place)
+                case .tabKey: .key(.tab, place)
+                }
             }
-        }
     }
 
     private func middle(_ seen: Seen, _ target: Target) -> (Double, Double) {

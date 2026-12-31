@@ -2,6 +2,7 @@ import Foundation
 import Network
 import PebbleProtocol
 import os
+
 @testable import PebbleApp
 
 /// Stands in for `PebbleControl`: answers when told to.
@@ -163,7 +164,8 @@ final class FixedAnswer: Sendable {
             connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { _, _, _, _ in
                 let answer = "HTTP/1.1 \(status)\r\n\(headers)Content-Length: 0\r\nConnection: close\r\n\r\n"
                 connection.send(
-                    content: Data(answer.utf8), isComplete: true, completion: .contentProcessed { _ in connection.cancel() })
+                    content: Data(answer.utf8), isComplete: true,
+                    completion: .contentProcessed { _ in connection.cancel() })
             }
         }
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in

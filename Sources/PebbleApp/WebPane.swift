@@ -47,7 +47,11 @@ final class WebPane: NSObject {
     }
 
     func reload() {
-        cover == nil && webView.url != nil ? _ = webView.reload() : retry()
+        if cover == nil && webView.url != nil {
+            webView.reload()
+        } else {
+            retry()
+        }
     }
 
     private func retry() {
@@ -118,7 +122,9 @@ extension WebPane: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { show(problem: nil) }
 
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+    func webView(
+        _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error
+    ) {
         let error = error as NSError
         // Replaced by another navigation, or turned into a download.
         if error.code == NSURLErrorCancelled || (error.domain == "WebKitErrorDomain" && error.code == 102) { return }

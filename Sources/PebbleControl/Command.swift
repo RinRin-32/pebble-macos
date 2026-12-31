@@ -79,6 +79,8 @@ enum Command: Equatable {
 }
 
 private struct Params: Decodable {
+    // The names of the protocol.
+    // swift-format-ignore: AlwaysUseLowerCamelCase
     var app, capture_id, ref, button, text, keys, direction: String?
     var screenshot: Bool?
     var x, y: Double?

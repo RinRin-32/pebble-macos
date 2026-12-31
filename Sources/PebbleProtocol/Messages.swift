@@ -26,9 +26,11 @@ public enum Action: String, Codable, Sendable, CaseIterable {
     public var acts: Bool {
         switch self {
         case .click, .type, .key, .scroll, .calendarCreate, .calendarUpdate, .calendarDelete,
-            .reminderCreate, .reminderComplete, .homeSet, .homeScene: true
+            .reminderCreate, .reminderComplete, .homeSet, .homeScene:
+            true
         case .listApps, .observe, .end, .calendarList, .calendarEvents, .reminderLists,
-            .reminderItems, .locationGet, .placesSearch, .homeList: false
+            .reminderItems, .locationGet, .placesSearch, .homeList:
+            false
         }
     }
 }

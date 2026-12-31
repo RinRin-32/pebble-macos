@@ -121,7 +121,9 @@ final class DeviceConnection {
             computer.disconnected()
         }
         socket.resume()
-        write(.hello(platform: .macos, deviceID: deviceID, name: name, appVersion: appVersion, status: status), to: socket)
+        write(
+            .hello(platform: .macos, deviceID: deviceID, name: name, appVersion: appVersion, status: status), to: socket
+        )
         let sentStatus = status
 
         let welcomeTimer = Task { [weak self] in

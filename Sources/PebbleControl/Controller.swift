@@ -74,13 +74,16 @@ public final class Controller<D: Desktop>: DeviceControl {
         let apps = await desktop.apps()
         try check(request)
         let rules = rules.with { $0 }
-        return .object(["apps": .array(apps.map { app in
-            .object([
-                "bundle_id": .string(app.info.bundleID), "name": .string(app.info.name),
-                "running": .bool(app.running),
-                "access": .string(rules.access(app.info.bundleID, chat: request.session.id).rawValue),
-            ])
-        })])
+        return .object([
+            "apps": .array(
+                apps.map { app in
+                    .object([
+                        "bundle_id": .string(app.info.bundleID), "name": .string(app.info.name),
+                        "running": .bool(app.running),
+                        "access": .string(rules.access(app.info.bundleID, chat: request.session.id).rawValue),
+                    ])
+                })
+        ])
     }
 
     private func askIfNeeded(_ app: String, _ request: DeviceRequest) async throws {
