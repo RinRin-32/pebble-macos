@@ -72,6 +72,11 @@ does the following:
    Routine otherwise: approval in the chat first. Sensitive: pebble sends the
    action at once, and the app asks with Touch ID before it acts.
 
+The action carries `level` and `reason?` in its params as well, also for `open`.
+The app takes the strictest of that, of `check` and of its own; an unknown
+`level` is `failed`. After a "no", or no answer, sensitive actions of this chat
+in this app are `denied` without asking for 2 minutes.
+
 The app does not rely on step 1: it works out the level again when the action
 arrives, and asks if it is sensitive. An action that was only allowed as routine
 and turns out sensitive is asked, not refused.
@@ -94,6 +99,7 @@ and turns out sensitive is asked, not refused.
 counts as acting, but takes no `capture_id`. If the app runs already, it is asked
 for a window if it has none. The app waits up to 10 seconds for the window, then
 answers `failed`; a later `observe` may still work.
+All acting requests take `level` and `reason` (see above).
 `click`, `type`, `key` and `scroll` take `screenshot` (bool) as well; without it
 the choice of the last look counts. `more` is true when the window has more
 elements than were sent. `note` says what may have kept an action from working.

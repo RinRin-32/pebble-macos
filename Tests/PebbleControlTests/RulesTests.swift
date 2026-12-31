@@ -155,3 +155,14 @@ func browsers(_ id: String) { #expect(Browsers.contains(id, handlers: ["com.exam
     #expect(
         !rules(.init(enabled: true, allowed: [notes], blocked: [notes], onItsOwn: own)).isOnItsOwn(notes, chat: "a"))
 }
+
+@Test func aRefusedTouchIsQuietForAWhile() {
+    var rules = rules()
+    let now = ContinuousClock.now
+    #expect(rules.mayAskForTouch(chat: "a", app: notes, now: now))
+    rules.touchRefused(chat: "a", app: notes, now: now)
+    #expect(!rules.mayAskForTouch(chat: "a", app: notes.lowercased(), now: now + .seconds(119)))
+    #expect(rules.mayAskForTouch(chat: "b", app: notes, now: now))
+    #expect(rules.mayAskForTouch(chat: "a", app: "x.y", now: now))
+    #expect(rules.mayAskForTouch(chat: "a", app: notes, now: now + .seconds(120)))
+}
