@@ -69,12 +69,24 @@ does the following:
 1. It sends `check` with the action and its params, plus `level` (`routine` or
    `sensitive`) and `reason` from its own rules and judge. Nothing runs.
 2. The app answers with its own `level`, never below pebble's, and `label`, what
-   it sees there, plus `on_its_own` (bool). `check` does not use up the `capture_id`.
+   it sees there, plus `on_its_own` and `auto` (bool). `check` does not use up the `capture_id`.
    Once pebble has called an action sensitive, the next one with that
    `capture_id` is, too.
-3. Routine and `on_its_own`, with a confident judge: pebble sends the action.
-   Routine otherwise: approval in the chat first. Sensitive: pebble sends the
-   action at once, and the app asks with Touch ID before it acts.
+3. Routine: the table says whether pebble sends the action or asks in the chat
+   first. Sensitive: pebble sends the action at once, and the app asks with
+   Touch ID before it acts, in every mode.
+
+| Chat | `on_its_own` false | `on_its_own` true |
+|---|---|---|
+| Ask | asks | runs |
+| Auto | runs if `auto`, otherwise asks | runs |
+| Full access | runs | runs |
+
+"Runs" for an app on its own needs a confident judge, as before. `auto` is true
+for a small part of what is routine, listed in [APPROVALS.md](APPROVALS.md), and
+never for something sensitive or for `open`. Missing counts as false. It holds
+for the window as it was at `check`: the app judges the level again when the
+action arrives, but does not know the mode of the chat.
 
 The action carries `level` and `reason?` in its params as well, also for `open`.
 The app takes the strictest of that, of `check` and of its own; an unknown
@@ -91,7 +103,7 @@ and turns out sensitive is asked, not refused.
 |---|---|---|
 | `list_apps` | | `apps`: `[{bundle_id, name}]`: the installed apps that can be used at all. Blocked ones are left out; what the person chose for the others is not told |
 | `observe` | `app` (bundle id), `screenshot` (bool) | `capture_id`, `app`, `window` (title), `width`, `height`, `elements`: `[{ref, role, name, value?, x, y, w, h}]`, `more`, `screenshot?` (base64 JPEG), `note?` |
-| `check` | `action`, `params` (as for that action), `level` (`routine` or `sensitive`), `reason?` | `level`, `label`, `on_its_own`; nothing runs, see above |
+| `check` | `action`, `params` (as for that action), `level` (`routine` or `sensitive`), `reason?` | `level`, `label`, `on_its_own`, `auto`; nothing runs, see above |
 | `open` | `app` (bundle id), `screenshot` (bool) | a new observation |
 | `click` | `capture_id`, `ref` **or** `x`,`y`; `button`, `count` | a new observation |
 | `type` | `capture_id`, `ref?`, `text` | a new observation |

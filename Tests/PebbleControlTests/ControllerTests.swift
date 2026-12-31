@@ -507,6 +507,7 @@ private func check(
         answer
             == .object([
                 "level": .string("sensitive"), "label": .string("Click “Send”"), "on_its_own": .bool(false),
+                "auto": .bool(false),
             ]))
     #expect(mac.events.isEmpty && touch.asked.isEmpty)
     // The capture still works.
@@ -760,4 +761,30 @@ private final class Counter: @unchecked Sendable {
     let act = request(.open, ["app": .string(app), "level": .string("sensitive")])
     #expect(await control.handle(act).code == .denied)
     #expect(touch.asked.count == 1 && mac.events.isEmpty)
+}
+
+@Test func whatMayRunInAuto() async throws {
+    let mac = FakeMac()
+    let control = controller(mac, Touch(true))
+    func auto(_ capture: JSONValue?, _ level: String = "routine") async throws -> JSONValue? {
+        let params: [String: JSONValue] = ["capture_id": capture ?? .null, "ref": .string("e1")]
+        let check: [String: JSONValue] = [
+            "action": .string("click"), "level": .string(level), "params": .object(params),
+        ]
+        return try await control.handle(request(.check, check)).get()["auto"]
+    }
+    mac.facts = Facts(parts: [.init(role: "AXButton", label: "Search")])
+    #expect(try await auto(control.look().id) == .bool(true))
+    mac.facts.parts[0].role = "AXPopUpButton"
+    #expect(try await auto(control.look().id) == .bool(false))
+    // Never what pebble calls sensitive, and not once it has said so.
+    mac.facts.parts[0].role = "AXButton"
+    let id = await control.look().id
+    #expect(try await auto(id, "sensitive") == .bool(false))
+    #expect(try await auto(id) == .bool(false))
+    // Opening an app is routine, but asked.
+    let open: [String: JSONValue] = [
+        "action": .string("open"), "level": .string("routine"), "params": .object(["app": .string(app)]),
+    ]
+    #expect(try await control.handle(request(.check, open)).get()["auto"] == .bool(false))
 }
