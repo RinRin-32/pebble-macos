@@ -26,8 +26,8 @@ the chat or with Stop.
   the login password. No answer means no.
 - A touch on the Mac replaces the approval in the chat, so nobody is asked twice.
 - Away from the Mac nothing sensitive can be approved. It waits, then ends as
-  `denied`. Approving with Face ID in the iPhone app is planned; it needs keys
-  that belong to the phone, not just a login.
+  `denied`. The iPhone app has pebble's ordinary approve button and no Face ID:
+  it answers what is approved in the chat, not what takes Touch ID on the Mac.
 
 ## Limits
 
