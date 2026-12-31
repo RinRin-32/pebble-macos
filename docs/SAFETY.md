@@ -17,8 +17,10 @@ server.
    other apps, such as Services and the Apple menu, are refused. Opening an app
    follows the same rules as using it, and never passes it a file or an address.
 4. **Stop** is always one click in the menu bar, and a global shortcut. It takes
-   effect before the next event is sent, and holds until undone on the Mac. What
-   a chat saw or was allowed once before that does not count afterwards.
+   effect before the next event is sent, and stops everything: every chat, also
+   new ones, until computer use is switched on again on the Mac. It survives a
+   reconnect and a restart. What a chat saw or was allowed once before that does
+   not count afterwards.
 5. While a session is active the menu bar icon shows it.
 6. Nothing runs while the screen is locked. The app never unlocks it.
 7. Values of password fields are never read, sent or logged. A field that does

@@ -23,8 +23,10 @@ tools, and `status` may change the list. `permissions` depends on the platform.
 {"type":"stopped","session":"<chat id>"}
 ```
 
-`stopped` means the person pressed Stop. The app refuses everything from that
-chat with `stopped` until the person allows it again on the Mac.
+`stopped` means the person pressed Stop; it is sent for each chat that was using
+the device. The app then answers every request of every chat with `stopped`, and
+its `status` says `"enabled":false`, until the person switches computer use on
+again on the Mac.
 
 ## Pebble to app
 
@@ -44,7 +46,9 @@ asked first.
 The app sends the cookie and no `Origin` header; pebble refuses a handshake that
 has one, so no web page can pose as a device. HTTP 403 means not logged in.
 `hello` has to come within 10 seconds, then the app waits for `welcome`. Frames
-are at most 8 MB. Pebble pings every 20 seconds and keeps checking the login.
+to pebble are at most 8 MB. Frames to the app are at most 256 KB, 16 levels deep
+and 5000 values: the app closes the connection over a larger one and ignores the
+others. Pebble pings every 20 seconds and keeps checking the login.
 The socket takes only `hello`, `status`, `result` and `stopped`: nothing sent on
 it can answer an approval.
 

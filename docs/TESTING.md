@@ -1,0 +1,64 @@
+# Testing
+
+```bash
+swift build --build-tests && swift test
+swift format lint --strict --parallel --recursive Package.swift Sources Tests scripts
+scripts/check_secrets.py
+```
+
+`swift format format --in-place --parallel --recursive …` fixes most of what the
+second one finds. CI runs all three, with warnings as errors, and
+`scripts/bundle.sh`. It uses the Xcode version named in `ci.yml`.
+
+Tests need no network, no real pebble and no macOS permission. They run against
+fakes: `FakeMac` is a Mac that writes down the events it would send,
+`FakeControl` stands in for `PebbleControl`, `FakePebble` and `PageServer` are
+small servers on localhost.
+
+## Which test holds which safety rule
+
+| Rule in [SAFETY.md](SAFETY.md) | Tests |
+|---|---|
+| 1 off until switched on | `offByDefault`, `offUntilSwitchedOn`, `switchingOffAnswersEverything` |
+| 2 the Mac asks, blocked is never asked | `asking`, `browsers`, `noQuestionForWhatCanNeverBe`, `alwaysIsRememberedAndBlockedIsNeverAsked`, `damagedListsSwitchComputerUseOff`, `titlesArePlain`, `allowCountsOnlyAfterAMoment` |
+| 3 only the allowed app's window | `aCaptureWorksOnce`, `aChangeIsStaleAndNothingIsSent`, `findingTheWindow`, `onlyThePictureOfThisWindow`, `partsOfOtherProcessesAndFilePanels`, `shortcutsUseTheMenuButOnlyTheAppsOwn`, `contextMenusDoNotReachOtherApps`, `whatChangesDuringTheSearchStopsTheClick`, `onlyTheAppsOwnWindowIsPhotographed`, `hiddenWindowsAreListedToo`, `openingFollowsTheRulesOfTheApp`, `aStopBeforeOrAfterOpening`, `onlyTheAppThatWasMeantIsOpened`, `aMenuEntryThatChangesBeforeItIsUsed` |
+| 4 Stop | `stopHoldsForEveryChatUntilSwitchedOnAgain`, `stopWorksWithNothingListed`, `stopInTheMiddleOfALongText`, `stopWhileAskingBeatsTheAnswer`, `whatWasSeenBeforeAStopDoesNotCountAfterIt`, `theGateIsAskedBeforeEveryKindOfEvent`, `preferencesSurviveARestart` |
+| 5 visible while active | `theMenuBarShowsAnActiveChatWithStop`, `anEmptyIDIsNoRequest`, `aLostConnectionEndsTheChats` |
+| 6 locked screen | `aLockedScreen`, `whenTheScreenCountsAsLocked` |
+| 7 passwords | `passwordsAreNeverRead`, `fieldsThatDoNotSayWhatTheyAreHideTheirValue`, `whatCannotBeReadIsNotMissing` |
+| 8 never pebble itself | `alwaysIsRememberedAndBlockedIsNeverAsked`, `pebblesPageIsBlocked`, `aPageThatAppearsBeforeTheClick`, `aWindowThatCannotBeSearchedIsNotUsed`, `pebbleBelowAnyElement`, `aPageThatAppearsWhileReading`, `developerToolsStayClosed`, `anotherAddressStartsClean` |
+| 9 https only | `accepts`, `refuses`, `neverFollowsARedirectWithTheCookie`, `cookieOfThisHostOnly` |
+
+## By hand
+
+What needs a screen, a permission or a click cannot run in CI. Try it with the
+fake pebble, never with someone's real one:
+
+```bash
+python3 scripts/fake_pebble.py
+PEBBLE_CONFIGURATION=debug scripts/bundle.sh
+PEBBLE_DEMO_CONTROL=1 dist/pebble.app/Contents/MacOS/pebble
+```
+
+With `PEBBLE_DEMO_CONTROL=1` (debug builds only) requests are answered without
+touching any app.
+
+1. First run asks for the address. `http://localhost:8099` works, another
+   `http://` address is refused.
+2. Log in on the page. Settings shows "Connected".
+3. Links to the other site open in the default browser. Upload, download, blob
+   download, confirm and prompt work.
+4. Microphone and camera: macOS asks the first time, then the page's name shows.
+5. Switch computer use on, press `list_apps`: the menu bar icon changes and a red
+   Stop appears. Click it: the page shows `stopped`, and every chat gets `stopped`
+   until computer use is switched on again.
+6. The same with ⌃⌥⌘ and the period key while another app is in front.
+7. Press `observe`: the question appears. Its Allow buttons wait a second, Return
+   does not answer it, and it goes away after 30 seconds.
+8. Stop the fake pebble: Reload shows the page with Retry. Start it: the app
+   connects again by itself.
+9. Without `PEBBLE_DEMO_CONTROL`, with both permissions granted, and only on
+   Calculator: `observe` shows its window. `swift run pebble-try` does the same
+   without the app.
+10. `swift run pebble-try`, then `open`, with Calculator closed: it starts, and the
+    app in front stays in front.
