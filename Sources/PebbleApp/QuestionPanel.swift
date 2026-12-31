@@ -136,7 +136,7 @@ private struct SavedQuestion: View {
 
     var body: some View {
         Question(
-            icon: NSWorkspace.shared.icon(for: .application), title: "Let pebble use these apps again?", wait: wait
+            icon: NSApp.applicationIconImage, title: "Let pebble use these apps again?", wait: wait
         ) {
             Text(verbatim: saved.address).font(.callout)
             ScrollView {

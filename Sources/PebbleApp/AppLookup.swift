@@ -14,7 +14,7 @@ enum AppLookup {
 
     static func icon(_ bundleID: String) -> NSImage {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
-            return NSWorkspace.shared.icon(for: .application)
+            return NSWorkspace.shared.icon(for: .applicationBundle)
         }
         return NSWorkspace.shared.icon(forFile: url.path)
     }
