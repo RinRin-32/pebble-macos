@@ -13,8 +13,32 @@ public enum PebbleError: Error, Equatable {
     /// Whatever answers there does not talk like pebble.
     case notPebble
     case unreachable(URLError.Code)
+    /// The one who asked does not want the answer any more.
+    case cancelled
+    /// Nobody can tell yet who is logged in: the device is locked. Try again later.
+    case loginLocked
     /// Logged out here, but the Keychain would not remove the login.
     case loginNotRemoved
+}
+
+extension PebbleError {
+    /// Pebble may have done what was asked, although no good answer came. Then
+    /// look before sending a message again, or it is there twice.
+    public var mayHaveArrived: Bool {
+        switch self {
+        case .unreachable(let code): !Self.beforeSending.contains(code)
+        // 503 is pebble's own "nothing can take this".
+        case .refused(let status, _): status >= 500 && status != 503
+        case .cancelled, .notPebble: true
+        default: false
+        }
+    }
+
+    private static let beforeSending: Set<URLError.Code> = [
+        .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .callIsActive, .cannotFindHost,
+        .dnsLookupFailed, .cannotConnectToHost, .secureConnectionFailed, .serverCertificateUntrusted,
+        .serverCertificateHasBadDate, .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot,
+    ]
 }
 
 /// How one can log in to this pebble.
@@ -32,11 +56,11 @@ public actor PebbleClient {
     private let store: any LoginStore
     private let transport: any Transport
     private let now: @Sendable () -> Date
-    public private(set) var login: Login?
+    private var known: Login?
+    private var isRead = false
     private var renewal: Task<Void, Never>?
 
-    /// Starts with the login kept for this address. One that cannot be read
-    /// counts as none.
+    /// Starts with the login kept for this address.
     public init(
         address: PebbleAddress, store: any LoginStore, transport: any Transport = WebTransport(),
         now: @escaping @Sendable () -> Date = { .now }
@@ -45,7 +69,29 @@ public actor PebbleClient {
         self.store = store
         self.transport = transport
         self.now = now
-        login = (try? store.login(for: address)).flatMap { $0.expires > now() ? $0 : nil }
+    }
+
+    /// Nil if nobody is logged in, and also while `isLocked`.
+    public var login: Login? {
+        if !isRead {
+            do {
+                known = try saved()
+                isRead = true
+            } catch {}
+        }
+        return known
+    }
+
+    /// The login cannot be read yet, so `login` says nothing. An iPhone can start
+    /// an app before it is unlocked.
+    public var isLocked: Bool { login == nil && !isRead }
+
+    /// What can never be read counts as none.
+    private func saved() throws(LoginLocked) -> Login? {
+        do { return try store.login(for: address).flatMap { $0.expires > now() ? $0 : nil } } catch {
+            if error is LoginLocked { throw LoginLocked() }
+            return nil
+        }
     }
 
     // MARK: Logging in and out
@@ -80,7 +126,7 @@ public actor PebbleClient {
     /// Forgets the login first, so it is gone even if pebble does not answer.
     public func signOut() async throws(PebbleError) {
         let old = login
-        login = nil
+        (known, isRead) = (nil, true)
         let removed = (try? store.removeAll()) != nil
         if let old, var request = try? request("POST", ["v1", "api", "auth", "logout"]) {
             request.setLogin(old)
@@ -102,11 +148,11 @@ public actor PebbleClient {
         await renewIfOld()
         // Once more if another login came in meanwhile.
         for _ in 0..<2 {
-            guard let used = login else { throw .signedOut }
+            guard let used = login else { throw isLocked ? .loginLocked : .signedOut }
             request.setLogin(used)
             let (data, response) = try await send(request)
             if response.statusCode != 401 { return try checked(data, response) }
-            if login == used { forget() }
+            refused(used)
         }
         throw .signedOut
     }
@@ -140,22 +186,33 @@ public actor PebbleClient {
         guard let (data, response) = try? await send(request) else { return }
         // Logged out, or in as somebody else, while pebble was thinking.
         guard login == old else { return }
-        if [401, 403].contains(response.statusCode) { return forget() }
+        if [401, 403].contains(response.statusCode) { return refused(old) }
         guard response.statusCode == 200, let new = try? Self.login(in: data), new.userID == old.userID else { return }
         keep(new)
     }
 
-    /// Without the Keychain the login lasts until the app quits.
+    /// Without the Keychain the login lasts until the app quits. The old one goes
+    /// last, so there is always one; but never that of somebody else.
     private func keep(_ new: Login) {
-        login = new
-        try? store.removeAll()
-        try? store.save(new, for: address)
+        let isSamePerson = known?.userID == new.userID
+        (known, isRead) = (new, true)
+        if (try? store.save(new, for: address)) != nil || isSamePerson {
+            try? store.removeAll(except: address)
+        } else {
+            try? store.removeAll()
+        }
     }
 
-    /// Pebble does not take this login any more.
-    private func forget() {
-        login = nil
-        try? store.removeAll()
+    /// Pebble does not take this login any more. An extension of the app may have
+    /// renewed it meanwhile; then that one is used.
+    private func refused(_ used: Login) {
+        guard known == used else { return }
+        if let other = try? saved(), other != used, other.userID == used.userID {
+            known = other
+        } else {
+            known = nil
+            try? store.removeAll()
+        }
     }
 
     private static func login(in data: Data) throws(PebbleError) -> Login {
@@ -185,7 +242,8 @@ public actor PebbleClient {
 
     private func send(_ request: URLRequest) async throws(PebbleError) -> (Data, HTTPURLResponse) {
         do { return try await transport.send(request) } catch {
-            throw .unreachable((error as? URLError)?.code ?? .unknown)
+            let code = (error as? URLError)?.code
+            throw error is CancellationError || code == .cancelled ? .cancelled : .unreachable(code ?? .unknown)
         }
     }
 

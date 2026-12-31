@@ -87,6 +87,30 @@ struct LoginTests {
         #expect(Array(logins.kept.keys) == ["https://pebble.example:8443"])
     }
 
+    /// An iPhone can start the app while it is locked.
+    @Test func aLockedLoginIsReadLater() async throws {
+        let (web, logins) = (FakeWeb { _ in (200, "{}", [:]) }, MemoryLogins(login("old")))
+        logins.state.withLock { $0.isLocked = true }
+        let client = PebbleClient(address: home, store: logins, transport: web, now: { start })
+        #expect(await client.isLocked)
+        await #expect(throws: PebbleError.loginLocked) { try await client.data(["x"]) }
+        #expect(await web.asked.isEmpty)
+        logins.state.withLock { $0.isLocked = false }
+        _ = try await client.data(["x"])
+        #expect(await web.logins == ["old"])
+        #expect(await !client.isLocked)
+    }
+
+    @Test func aLoginOfSomebodyElseDoesNotStayBehind() async throws {
+        let logins = MemoryLogins(login("old", user: "robin"))
+        logins.state.withLock { $0.isLocked = true }
+        let web = FakeWeb { _ in (200, answer("new"), [:]) }
+        let client = PebbleClient(address: home, store: logins, transport: web, now: { start })
+        try await client.signIn(username: "sam", password: "x")
+        #expect(await client.login?.userID == "sam")
+        #expect(logins.kept.isEmpty)
+    }
+
     @Test func anEndedLoginIsNone() async {
         let client = PebbleClient(address: home, store: MemoryLogins(login("old")), now: { start + 86_400 })
         #expect(await client.login == nil)
@@ -108,6 +132,9 @@ struct LoginTests {
         #expect(entry[kSecAttrService] as? String == "test" && entry[kSecAttrSynchronizable] as? Bool == false)
         let access = try keychain.values(login("old"))[kSecAttrAccessible]
         #expect(access as! CFString == kSecAttrAccessibleWhenUnlockedThisDeviceOnly)
+        #expect(entry[kSecAttrAccessGroup] == nil)
+        let shared = KeychainLogins(service: "test", group: "group").entry(home)
+        #expect(shared[kSecAttrAccessGroup] as? String == "group")
     }
 }
 
@@ -178,6 +205,47 @@ struct RequestTests {
         #expect(await web.logins == ["old", "old", "new", "new"])
         #expect(logins.kept.values.map(\.token) == [token("new", issued: start + 4000)])
     }
+
+    /// The device locks just as the new login is to be saved.
+    @Test func aRenewalThatCannotBeSavedLeavesTheOldLogin() async throws {
+        let logins = MemoryLogins(login("old"))
+        let web = FakeWeb {
+            guard $0.url!.path() == "/v1/api/auth/refresh" else { return (200, "{}", [:]) }
+            logins.state.withLock { $0.isLocked = true }
+            return (200, answer("new", issued: start + 4000), [:])
+        }
+        clock.pass(4000)
+        _ = try await client(web, logins).data(["x"])
+        #expect(await web.logins == ["old", "new"])
+        #expect(Array(logins.kept.values) == [login("old")])
+    }
+
+    /// The share sheet is another process with the same entry.
+    @Test func takesTheLoginAnExtensionRenewed() async throws {
+        let logins = MemoryLogins(login("old"))
+        let web = FakeWeb { ($0.value(forHTTPHeaderField: "Authorization")!.hasSuffix(".old") ? 401 : 200, "{}", [:]) }
+        let client = client(web, logins)
+        #expect(await client.login == login("old"))
+        try logins.save(login("other"), for: home)
+        _ = try await client.data(["x"])
+        #expect(await web.logins == ["old", "other"])
+        #expect(Array(logins.kept.values) == [login("other")])
+    }
+
+    @Test func cancelledIsNotUnreachable() async {
+        for error in [URLError(.cancelled), CancellationError()] as [any Error] {
+            let web = FakeWeb { _ in throw error }
+            await #expect(throws: PebbleError.cancelled) { try await client(web).data(["x"]) }
+        }
+    }
+
+    @Test(arguments: [
+        (PebbleError.unreachable(.timedOut), true), (.unreachable(.networkConnectionLost), true), (.cancelled, true),
+        (.notPebble, true), (.refused(status: 502, message: ""), true), (.refused(status: 503, message: ""), false),
+        (.refused(status: 409, message: ""), false), (.unreachable(.cannotFindHost), false), (.signedOut, false),
+        (.loginLocked, false),
+    ])
+    func whatMayHaveArrived(_ problem: PebbleError, _ may: Bool) { #expect(problem.mayHaveArrived == may) }
 
     @Test func aFailedRenewalKeepsTheLogin() async throws {
         let web = FakeWeb {

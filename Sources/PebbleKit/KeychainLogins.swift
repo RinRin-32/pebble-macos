@@ -6,9 +6,14 @@ import Security
 public struct KeychainLogins: LoginStore {
     public struct Failed: Error, Equatable { public let status: OSStatus }
     let service: String
+    let group: String?
 
-    /// `service` names the app's entries, for example its bundle id.
-    public init(service: String) { self.service = service }
+    /// `service` names the app's entries, for example its bundle id. `group` is
+    /// the Keychain group, if an extension of the app shares them.
+    public init(service: String, group: String? = nil) {
+        self.service = service
+        self.group = group
+    }
 
     public func login(for address: PebbleAddress) throws -> Login? {
         var query = entry(address)
@@ -16,6 +21,7 @@ public struct KeychainLogins: LoginStore {
         var found: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &found)
         if status == errSecItemNotFound { return nil }
+        if status == errSecInteractionNotAllowed { throw LoginLocked() }
         guard status == errSecSuccess else { throw Failed(status: status) }
         // What cannot be read is no login.
         return (found as? Data).flatMap { try? JSONDecoder().decode(Login.self, from: $0) }
@@ -40,12 +46,32 @@ public struct KeychainLogins: LoginStore {
         guard status == errSecSuccess || status == errSecItemNotFound else { throw Failed(status: status) }
     }
 
-    var entries: [CFString: Any] {
-        [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrSynchronizable: false]
+    public func removeAll(except address: PebbleAddress) throws {
+        var query = entries
+        query[kSecMatchLimit] = kSecMatchLimitAll
+        query[kSecReturnAttributes] = true
+        var found: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &found)
+        if status == errSecItemNotFound { return }
+        guard status == errSecSuccess, let all = found as? [[CFString: Any]] else { throw Failed(status: status) }
+        for case let account as String in all.map({ $0[kSecAttrAccount] }) where account != address.originText {
+            let status = SecItemDelete(entry(account) as CFDictionary)
+            guard status == errSecSuccess || status == errSecItemNotFound else { throw Failed(status: status) }
+        }
     }
 
-    func entry(_ address: PebbleAddress) -> [CFString: Any] {
-        entries.merging([kSecAttrAccount: address.originText]) { $1 }
+    var entries: [CFString: Any] {
+        var entries: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrSynchronizable: false,
+        ]
+        entries[kSecAttrAccessGroup] = group
+        return entries
+    }
+
+    func entry(_ address: PebbleAddress) -> [CFString: Any] { entry(address.originText) }
+
+    private func entry(_ account: String) -> [CFString: Any] {
+        entries.merging([kSecAttrAccount: account]) { $1 }
     }
 
     func values(_ login: Login) throws -> [CFString: Any] {

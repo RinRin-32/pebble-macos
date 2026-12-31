@@ -30,13 +30,23 @@ final class MemoryLogins: LoginStore {
     struct State {
         var kept: [String: Login] = [:]
         var isBroken = false
+        var isLocked = false
     }
     let state = OSAllocatedUnfairLock(initialState: State())
     init(_ login: Login? = nil) { state.withLock { $0.kept[home.originText] = login } }
     var kept: [String: Login] { state.withLock { $0.kept } }
-    func login(for address: PebbleAddress) throws -> Login? { kept[address.originText] }
+    func login(for address: PebbleAddress) throws -> Login? {
+        if state.withLock({ $0.isLocked }) { throw LoginLocked() }
+        return kept[address.originText]
+    }
     func save(_ login: Login, for address: PebbleAddress) throws {
-        state.withLock { $0.kept[address.originText] = login }
+        try state.withLock {
+            if $0.isLocked { throw LoginLocked() }
+            $0.kept[address.originText] = login
+        }
+    }
+    func removeAll(except address: PebbleAddress) throws {
+        state.withLock { $0.kept = $0.kept.filter { $0.key == address.originText } }
     }
     func removeAll() throws {
         try state.withLock {
