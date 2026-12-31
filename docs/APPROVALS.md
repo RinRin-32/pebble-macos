@@ -55,8 +55,9 @@ Settings has a list of apps, so they can be set up before an agent asks:
   changed. The action is judged again right before it runs.
 - Without a Touch ID sensor (or with the lid closed) macOS offers Apple Watch or
   the login password. No answer means no.
-- After a "no" or no answer, sensitive actions of that chat in that app are
-  refused without asking for 2 minutes, so nobody is worn down into a "yes".
+- After a "no" or no answer, sensitive actions in that app are refused without
+  asking for 2 minutes, whichever chat they come from, so nobody is worn down
+  into a "yes".
 - A touch on the Mac replaces the approval in the chat, so nobody is asked twice.
 - Away from the Mac nothing sensitive can be approved. It waits, then ends as
   `denied`. The iPhone app has pebble's ordinary approve button and no Face ID:

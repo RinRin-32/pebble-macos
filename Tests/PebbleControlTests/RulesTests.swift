@@ -208,10 +208,9 @@ extension Rules {
 @Test func aRefusedTouchIsQuietForAWhile() {
     var rules = rules()
     let now = ContinuousClock.now
-    #expect(rules.mayAskForTouch(chat: "a", app: notes, now: now))
-    rules.touchRefused(chat: "a", app: notes, now: now)
-    #expect(!rules.mayAskForTouch(chat: "a", app: notes.lowercased(), now: now + .seconds(119)))
-    #expect(rules.mayAskForTouch(chat: "b", app: notes, now: now))
-    #expect(rules.mayAskForTouch(chat: "a", app: "x.y", now: now))
-    #expect(rules.mayAskForTouch(chat: "a", app: notes, now: now + .seconds(120)))
+    #expect(rules.mayAskForTouch(app: notes, now: now))
+    rules.touchRefused(app: notes, now: now)
+    #expect(!rules.mayAskForTouch(app: notes.lowercased(), now: now + .seconds(119)))
+    #expect(rules.mayAskForTouch(app: "x.y", now: now))
+    #expect(rules.mayAskForTouch(app: notes, now: now + .seconds(120)))
 }
