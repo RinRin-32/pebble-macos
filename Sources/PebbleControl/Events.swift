@@ -8,7 +8,6 @@ import PebbleProtocol
 /// Sending the window's number along, places counted inside the window since
 /// macOS 27, and a move before a press follow what Cua Driver does (https://github.com/trycua/cua, MIT); no code is taken from it.
 enum Events {
-    /// A press and its release belong together: Stop never leaves a button down.
     static func click(_ point: CGPoint, window: ScreenWindow, pid: pid_t, button: MouseButton, number: Int) throws {
         let (down, up): (NSEvent.EventType, NSEvent.EventType) =
             button == .left ? (.leftMouseDown, .leftMouseUp) : (.rightMouseDown, .rightMouseUp)
@@ -45,8 +44,11 @@ enum Events {
         event.postToPid(pid)
     }
 
-    static func key(_ code: UInt16, flags: CGEventFlags = [], pid: pid_t) throws {
-        try press(code, pid: pid) { $0.flags = flags }
+    static func key(_ combo: KeyCombo, pid: pid_t) throws {
+        guard let code = code(for: combo.key) else {
+            throw DeviceError(.failed, "This keyboard has no key \(combo.key).")
+        }
+        try press(code, pid: pid) { $0.flags = combo.modifiers.flags }
     }
 
     static func text(_ text: String, pid: pid_t) throws {

@@ -1,7 +1,7 @@
 import CoreGraphics
 
 /// Between the window's points and the pixels pebble sees.
-struct Scale: Equatable, Sendable {
+public struct Scale: Equatable, Sendable {
     static let longestSide = 1440.0
     let factor: Double
     let width: Int
@@ -30,7 +30,7 @@ struct Scale: Equatable, Sendable {
 }
 
 /// One entry of the window server's list.
-struct ScreenWindow: Equatable {
+public struct ScreenWindow: Equatable, Sendable {
     let id: CGWindowID
     let frame: CGRect
     let title: String?

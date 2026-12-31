@@ -80,6 +80,6 @@ func keysForTheMac(_ text: String) {
 }
 
 @Test func passwordFields() {
-    #expect(WindowReader.isSecure(role: "AXTextField", subrole: "AXSecureTextField"))
-    #expect(!WindowReader.isSecure(role: "AXTextField", subrole: nil))
+    #expect(Reading.isSecure(role: "AXTextField", subrole: "AXSecureTextField"))
+    #expect(!Reading.isSecure(role: "AXTextField", subrole: nil))
 }
