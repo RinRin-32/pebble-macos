@@ -10,24 +10,45 @@ func color(_ hex: Int) -> NSColor {
         alpha: 1)
 }
 
-func draw(_ size: Int) throws -> Data {
+// pebble's rock, pixel for pixel the one beside its name in the web UI.
+let rock = [
+    ".....KKKKKK.....", "...KKABBAACCKK..", "..KABBAAACCCCDK.", ".KABAAAACCCCCDDK",
+    ".KAAAACCCCCCCDDK", ".KAAACCCCCCCDDDK", ".KACCCCCCCCDDDDK", "..KCCCCCCCDDDDDK",
+    "..KKDCCCDDDDDDK.", "....KKKKKKKKKK..", "..EEEEEEEEEEEEEE",
+]
+let colors: [Character: NSColor] = [
+    "K": color(0x2B2B33), "A": color(0xB9BCC4), "B": color(0xEEF0F2), "C": color(0x8D919B),
+    "D": color(0x5F636E), "E": NSColor(white: 0, alpha: 0.2),
+]
+
+func bitmap(_ size: Int, _ paint: () -> Void) -> NSBitmapImageRep {
     let bitmap = NSBitmapImageRep(
         bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size, bitsPerSample: 8, samplesPerPixel: 4,
         hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-    NSGraphicsContext.current!.cgContext.scaleBy(x: CGFloat(size) / 1024, y: CGFloat(size) / 1024)
+    paint()
+    return bitmap
+}
+
+// Drawn once and scaled down, so the small sizes show no seams between pixels.
+let full = bitmap(1024) {
     let tile = NSBezierPath(roundedRect: NSRect(x: 100, y: 100, width: 824, height: 824), xRadius: 185, yRadius: 185)
-    NSGradient(starting: color(0x2F4A52), ending: color(0x1B2C33))!.draw(in: tile, angle: -90)
-    // Three stones, the largest at the bottom.
-    let stones: [(NSRect, Int, Int)] = [
-        (NSRect(x: 252, y: 250, width: 520, height: 220), 0xC9D3CF, 0x93A39E),
-        (NSRect(x: 322, y: 448, width: 370, height: 170), 0xE9B48A, 0xC98658),
-        (NSRect(x: 402, y: 600, width: 220, height: 120), 0xF4EFE6, 0xCFC6B6),
-    ]
-    for (rect, top, bottom) in stones {
-        NSGradient(starting: color(top), ending: color(bottom))!.draw(in: NSBezierPath(ovalIn: rect), angle: -90)
+    NSGradient(starting: color(0xBACEA0), ending: color(0x7A9868))!.draw(in: tile, angle: -90)
+    for (row, line) in rock.enumerated() {
+        for (column, key) in line.enumerated() {
+            guard let fill = colors[key] else { continue }
+            fill.setFill()
+            NSRect(x: 138 + column * 44, y: 699 - row * 44, width: 44, height: 44).fill(using: .sourceOver)
+        }
     }
-    return bitmap.representation(using: .png, properties: [:])!
+}
+
+func draw(_ size: Int) throws -> Data {
+    let scaled = bitmap(size) {
+        NSGraphicsContext.current!.imageInterpolation = .high
+        full.draw(in: NSRect(x: 0, y: 0, width: size, height: size))
+    }
+    return scaled.representation(using: .png, properties: [:])!
 }
 
 for points in [16, 32, 128, 256, 512] {
