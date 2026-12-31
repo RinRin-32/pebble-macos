@@ -38,12 +38,13 @@ actor EventKitStore: EntryStore {
         return found.sorted { $0.compareStartDate(with: $1) == .orderedAscending }.map(Event.init)
     }
 
-    func create(_ event: Event, alertMinutes: Int?) throws -> Event {
+    func create(_ event: Event, alertMinutes: Int?, _ check: @Sendable () throws -> Void) throws -> Event {
         guard let calendar = calendars(.event, [event.calendarID]).first else { throw DeviceError.gone }
         let new = EKEvent(eventStore: store)
         new.calendar = calendar
         new.set(event, over: nil)
         if let alertMinutes { new.set(.minutesBefore(alertMinutes)) }
+        try check()
         try Task.checkCancellation()
         try orReset { try store.save(new, span: .thisEvent) }
         return Event(new)
@@ -121,7 +122,8 @@ actor EventKitStore: EntryStore {
         return await withCheckedContinuation { continuation in
             store.fetchReminders(matching: predicate) { found in
                 // Last finished first, or first due first.
-                let sorted = (found ?? []).sorted {
+                // One that was deleted meanwhile has no list any more.
+                let sorted = (found ?? []).filter { $0.calendar != nil }.sorted {
                     done
                         ? ($0.completionDate ?? .distantPast) > ($1.completionDate ?? .distantPast)
                         : ($0.dueDateComponents?.date ?? .distantFuture)
@@ -132,7 +134,7 @@ actor EventKitStore: EntryStore {
         }
     }
 
-    func create(_ reminder: Reminder) throws -> Reminder {
+    func create(_ reminder: Reminder, _ check: @Sendable () throws -> Void) throws -> Reminder {
         guard let list = calendars(.reminder, [reminder.listID]).first else { throw DeviceError.gone }
         let new = EKReminder(eventStore: store)
         new.calendar = list
@@ -147,13 +149,16 @@ actor EventKitStore: EntryStore {
             new.addAlarm(EKAlarm(absoluteDate: date))
         case nil: break
         }
+        try check()
         try Task.checkCancellation()
         try orReset { try store.save(new, commit: true) }
         return Reminder(new)
     }
 
     func updateReminder(_ id: String, _ check: @Sendable (Reminder) throws -> Reminder) throws -> Reminder {
-        guard let reminder = store.calendarItem(withIdentifier: id) as? EKReminder else { throw DeviceError.gone }
+        guard let reminder = store.calendarItem(withIdentifier: id) as? EKReminder, reminder.calendar != nil else {
+            throw DeviceError.gone
+        }
         do {
             reminder.isCompleted = try check(Reminder(reminder)).done
             try Task.checkCancellation()
