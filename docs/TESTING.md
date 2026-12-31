@@ -86,3 +86,6 @@ touching any app.
     and `calendar_events` of the fake pebble show nothing else, also with computer
     use off. Without the permission Settings leads to System Settings, and after
     allowing it there the calendars appear without a restart.
+15. Settings: go through the four sections with the mouse, with the Tab and arrow
+    keys and with VoiceOver, in light and dark. Make the window as small as it
+    goes: nothing is cut off.

@@ -28,6 +28,7 @@ server.
    a picture of the app's window, so the panel is not in it. Known limit: someone
    you share your whole screen with can see the panel.
 6. Nothing runs while the screen is locked. The app never unlocks it.
+   This holds for calendar and reminders too, also for only reading them.
 7. Values of password fields are never read, sent or logged. A field that does
    not say what it is counts as one. If macOS clearly calls it a button and only
    its subrole cannot be read, it is a button, but its value and what is inside
