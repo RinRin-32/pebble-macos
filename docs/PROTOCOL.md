@@ -86,9 +86,16 @@ does the following:
 "Runs" for an app on its own needs a confident judge, as before. `auto` is true
 for a small part of what is routine, listed in [APPROVALS.md](APPROVALS.md), and
 never for something sensitive. For `open` it is true if the app is Allowed or On
-its own in Settings, by the same signer. Missing counts as false. It holds
-for the window as it was at `check`: the app judges the level again when the
-action arrives, but does not know the mode of the chat.
+its own in Settings, by the same signer. Missing counts as false.
+
+`auto` holds for the window as it was at `check`. So pebble puts `"auto":true`
+into the params of an action that runs only for that reason, also of `open`. If
+the action is not `auto` any more when it arrives, the answer is `stale`:
+nothing was done and nobody was asked. The `capture_id` is still good then, so
+pebble sends `check` once more, and shows a card if that says `auto` false. If
+that `check` is `stale` too, the window changed, perhaps in the middle of the
+action: look again, and do not repeat it blindly. Without `auto`, or
+with false, nothing changes. Anything but a bool is `failed`.
 
 The action carries `level` and `reason?` in its params as well, also for `open`.
 The app takes the strictest of that, of `check` and of its own; an unknown

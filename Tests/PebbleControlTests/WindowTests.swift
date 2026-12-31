@@ -710,14 +710,29 @@ private func facts(_ act: Act, _ mac: FakeSystem, change: () -> Void = {}) async
     let (close, cancel) = (FakeNode("AXButton", "Close", at(10, 10)), FakeNode("AXButton", "Cancel", at(10, 60)))
     let back = FakeNode("AXButton", "Back", at(10, 100))
     let sheet = FakeNode("AXSheet", nil, at(0, 0, 200, 90), [close, cancel])
+    // Not the title bar, and not the text.
+    let red = FakeNode("AXButton", "close button", at(0, 0), subrole: "AXCloseButton")
+    let zoom = FakeNode("AXButton", "zoom button", at(20, 0), subrole: "AXFullScreenButton")
+    let text = FakeNode("AXStaticText", "Close it?", at(10, 30))
     let mac = FakeSystem([sheet, back])
     #expect(try await facts(.key(KeyCombo("tab")), mac).dialogButtons == ["Cancel", "Close"])
     // A window can be a dialog without saying so.
-    mac.window["AXChildren"] = [close, cancel]
+    mac.window["AXChildren"] = [close, cancel, red, zoom, text]
     #expect(try await facts(.key(KeyCombo("tab")), mac).dialogButtons == [])
     mac.window["AXModal"] = true
     let found = try await facts(click("e1"), mac)
     #expect(found.dialogButtons == ["Cancel", "Close"] && found.parts.first?.inDialog == true)
     mac.window["AXChildren"] = (0..<Reading.maxElements).map { FakeNode("AXStaticText", "\($0)", at(0, 0)) } + [cancel]
     #expect(try await facts(.key(KeyCombo("tab")), mac).dialogButtons == nil)
+}
+
+@Test func aSheetBehindALongList() async throws {
+    let many = (0..<Reading.maxElements).map { FakeNode("AXStaticText", "\($0)", at(0, 0)) }
+    let sheet = FakeNode("AXSheet", nil, at(0, 0, 200, 90), [FakeNode("AXButton", "Go", at(10, 10))])
+    let mac = FakeSystem(many)
+    let key = Act.key(try KeyCombo("tab"))
+    #expect(try await !facts(key, mac).dialog)
+    mac.window["AXChildren"] = many + [sheet]
+    let found = try await facts(key, mac)
+    #expect(found.dialog && found.dialogButtons == nil)
 }
