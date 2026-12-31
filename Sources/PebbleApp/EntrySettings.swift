@@ -8,6 +8,10 @@ struct EntrySettings: View {
     var body: some View {
         Form {
             ForEach(EntryKind.allCases, id: \.self) { section($0) }
+            Section {
+            } footer: {
+                Text("Works without computer use.")
+            }
             if entries.access.hasEntries {
                 Section {
                     Toggle(isOn: $entries.access.changes) {

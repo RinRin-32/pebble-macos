@@ -79,7 +79,10 @@ struct WebPaneTests {
 
     /// `real`: a person clicked. Otherwise a script did.
     func click(_ id: String, in pane: WebPane, real: Bool = true) {
-        if real { (pane.webView as? ClickNotingWebView)?.noteClick() }
+        if real, let view = pane.webView as? ClickNotingWebView {
+            view.clickLasts = .seconds(60)
+            view.noteClick()
+        }
         pane.webView.evaluateJavaScript("document.getElementById('\(id)').click()", completionHandler: nil)
     }
 
