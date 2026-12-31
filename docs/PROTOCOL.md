@@ -56,6 +56,24 @@ it can answer an approval.
 | `4008` | more than 5 devices | waits for the person |
 | other | | reconnects, waiting longer each time |
 
+## Approving on the device
+
+See [APPROVALS.md](APPROVALS.md). A device that can ask with Touch ID sends
+`"approves":true` in `hello` and `status`. For an acting request pebble then
+does the following:
+
+1. It sends `check` with the action and its params, plus `level` (`routine` or
+   `sensitive`) and `reason` from its own rules and judge. Nothing runs.
+2. The app answers with its own `level`, never below pebble's, and `label`, what
+   it sees there, plus `on_its_own` (bool). `check` does not use up the `capture_id`.
+3. Routine and `on_its_own`, with a confident judge: pebble sends the action.
+   Routine otherwise: approval in the chat first. Sensitive: pebble sends the
+   action at once, and the app asks with Touch ID before it acts.
+
+The app does not rely on step 1: it works out the level again when the action
+arrives, and asks if it is sensitive. An action that was only allowed as routine
+and turns out sensitive is asked, not refused.
+
 ## Actions: computer (macOS)
 
 | Action | Params | Data |
