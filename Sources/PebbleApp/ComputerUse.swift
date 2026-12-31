@@ -49,7 +49,12 @@ final class ComputerUse {
     }
 
     /// Chats that used the Mac and have not finished with it.
-    private(set) var active: [ActiveChat] = []
+    private(set) var active: [ActiveChat] = [] {
+        didSet { if let live, !isActive(live.chat) { self.live = nil } }
+    }
+
+    /// For the small panel. Nil while no chat uses an app.
+    private(set) var live: LiveView?
 
     @ObservationIgnored var send: (AppFrame) -> Void = { _ in }
     /// Shows the question, with "Always" only when the last value is true.
@@ -279,7 +284,8 @@ final class ComputerUse {
 
     func isOnItsOwn(_ app: AppInfo, _ chat: ChatSession) -> Bool { onItsOwn.contains(grant(app, chat)) }
 
-    private func isActive(_ chat: ChatSession) -> Bool { active.contains { $0.id == chat.id } }
+    private func isActive(_ chat: ChatSession) -> Bool { isActive(chat.id) }
+    private func isActive(_ chat: String) -> Bool { active.contains { $0.id == chat } }
 
     /// Turning it on takes Touch ID, turning it off does not.
     func setOnItsOwn(_ on: Bool, _ app: AppInfo, _ chat: ChatSession) async {
@@ -398,7 +404,10 @@ final class ComputerUse {
             onItsOwn = onItsOwn.filter { $0.chat != job.request.session.id }
             push()
         }
-        if !job.answered, case .success = result { noteUse(job.request) }
+        if !job.answered, case .success(let data) = result {
+            noteUse(job.request)
+            noteLive(job.request, data)
+        }
         answer(job, result)
         running = nil
         runNext()
@@ -413,6 +422,20 @@ final class ComputerUse {
         } else {
             active.append(ActiveChat(session: request.session, app: app))
         }
+    }
+
+    /// What the agent gets now. Only what it was allowed to see comes here.
+    private func noteLive(_ request: DeviceRequest, _ data: JSONValue) {
+        guard [.open, .observe, .click, .type, .key, .scroll].contains(request.action),
+            let chat = active.first(where: { $0.id == request.session.id }),
+            // Not the one it asked for last: that may have been refused.
+            let app = data["app"]?.string.flatMap(installed) ?? chat.app
+        else { return }
+        let before = live.flatMap { $0.chat == chat.id && $0.app == app ? $0 : nil }
+        live = LiveView(
+            chat: chat.id, app: app, action: request.action, step: (before?.step ?? 0) + (request.action.acts ? 1 : 0),
+            picture: data["screenshot"]?.string.flatMap { Data(base64Encoded: $0) } ?? before?.picture,
+            number: (live?.number ?? 0) + 1)
     }
 
     /// For "last used" in the list.

@@ -16,6 +16,8 @@ final class Preferences {
     /// Stop was pressed. Holds for every chat, also over a restart, until the
     /// person switches computer use on again.
     var isStopped: Bool { didSet { store.set(isStopped, forKey: "isStopped") } }
+    /// The small panel with what the agent sees.
+    var showsLive: Bool { didSet { store.set(!showsLive, forKey: "hidesLive") } }
     /// Part of the app list could not be read, so computer use went off.
     var listsAreDamaged = false
 
@@ -29,6 +31,7 @@ final class Preferences {
         }
         address = store.string(forKey: "address").flatMap(PebbleAddress.init)
         isStopped = store.bool(forKey: "isStopped")
+        showsLive = !store.bool(forKey: "hidesLive")
         let loaded = Self.loadApps(store)
         apps = Self.onePerApp(loaded.entries)
         listsAreDamaged = loaded.isDamaged
