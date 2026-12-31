@@ -58,13 +58,32 @@ public struct KeyCombo: Equatable, Sendable {
         if isForTheMac { throw DeviceError(.unsupported, "\(text) controls the Mac, not the app.") }
     }
 
-    /// Log out, lock and Force Quit sit in every app's Apple menu.
+    /// Log out, lock, Force Quit and Hide Others sit in every app's menus;
+    /// control and F1 to F8 move the keyboard to the menu bar, Dock and so on.
     private var isForTheMac: Bool {
+        if modifiers.contains(.control), (1...8).contains(where: { key == "f\($0)" }) { return true }
         guard modifiers.contains(.command) else { return false }
         return switch key {
         case "q": modifiers.contains(.shift) || modifiers.contains(.control)
-        case "escape": modifiers.contains(.option)
+        case "escape", "h": modifiers.contains(.option)
         default: false
         }
+    }
+
+    /// Whether this could be a shortcut of a menu, a service or the Mac.
+    var mayBeShortcut: Bool {
+        !modifiers.isDisjoint(with: [.command, .control, .option]) || key.count > 1 && key.hasPrefix("f")
+    }
+
+    /// Shortcuts that may go to an app that has no menu entry for them. All
+    /// others may belong to a service, whose menu is empty until it is opened.
+    var isSafeWithoutMenu: Bool {
+        if modifiers.contains(.command) {
+            let edits: Set<String> = ["left", "right", "up", "down", "z"]
+            let plain: Set<String> = ["a", "b", "c", "f", "i", "k", "u", "v", "x", "return", "delete"]
+            return modifiers == .command && plain.union(edits).contains(key)
+                || modifiers == [.command, .shift] && edits.contains(key)
+        }
+        return !modifiers.isSuperset(of: [.control, .option])
     }
 }

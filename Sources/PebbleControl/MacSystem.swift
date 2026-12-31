@@ -11,10 +11,11 @@ public protocol MacSystem: Sendable {
     func apps() -> [InstalledApp]
     func process(bundleID: String) -> MacProcess?
     func process(pid: pid_t) -> MacProcess?
-    /// Anything that opens web links, and web pages saved as apps.
-    func isBrowser(_ bundleID: String) -> Bool
+    /// Bundle ids of the apps that open web links.
+    var webHandlers: Set<String> { get }
+    func isInFront(_ pid: pid_t) -> Bool
     func root(of pid: pid_t) -> Node
-    /// The windows of this process that are on the screen.
+    /// All windows of this process, also hidden ones.
     func windows(of pid: pid_t) -> [ScreenWindow]
     /// A JPEG of this window alone.
     func picture(of id: CGWindowID, pid: pid_t, scale: Scale) async throws -> Data

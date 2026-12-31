@@ -2,14 +2,22 @@ import ApplicationServices
 
 /// An element of another app's window. `AXNode` is the real one; tests build a tree.
 public protocol UINode: Equatable, Sendable {
+    /// The process it belongs to; nil if that cannot be told.
+    var pid: pid_t? { get }
     /// Several attributes at once; missing ones are left out. Elements come as
-    /// `Self`, places as `CGPoint` and `CGSize`. Nil if the app did not answer.
+    /// `Self`, places as `CGPoint` and `CGSize`, and
+    /// what is there but could not be read as `Unreadable`. Nil if the app did
+    /// not answer.
     func values(_ names: [String]) -> [String: Any]?
     var actions: [String] { get }
     func canSet(_ name: String) -> Bool
     func set(_ name: String, _ value: Any) -> AXError
     func perform(_ action: String) -> AXError
 }
+
+/// Not the same as missing: a password field that does not say so must not
+/// pass as an ordinary one.
+struct Unreadable: Sendable {}
 
 extension UINode {
     func value(_ name: String) -> Any? { values([name])?[name] }

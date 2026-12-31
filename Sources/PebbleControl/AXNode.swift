@@ -12,6 +12,11 @@ public struct AXNode: UINode, @unchecked Sendable {
 
     public static func == (a: AXNode, b: AXNode) -> Bool { CFEqual(a.raw, b.raw) }
 
+    public var pid: pid_t? {
+        var pid: pid_t = 0
+        return AXUIElementGetPid(raw, &pid) == .success ? pid : nil
+    }
+
     public func values(_ names: [String]) -> [String: Any]? {
         var array: CFArray?
         guard AXUIElementCopyMultipleAttributeValues(raw, names as CFArray, [], &array) == .success,
@@ -53,6 +58,10 @@ public struct AXNode: UINode, @unchecked Sendable {
             case .cgSize:
                 var size = CGSize.zero
                 return AXValueGetValue(value, .cgSize, &size) ? size : nil
+            case .axError:
+                var error = AXError.failure
+                AXValueGetValue(value, .axError, &error)
+                return error == .noValue || error == .attributeUnsupported ? nil : Unreadable()
             default: return nil
             }
         default: return value

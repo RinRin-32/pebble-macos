@@ -10,14 +10,17 @@ public protocol Desktop: Sendable {
     var isLocked: Bool { get }
     var permissions: Permissions { get }
 
+    /// Browsers are never used, see `Browsers`.
+    func isBrowser(_ bundleID: String) -> Bool
     func apps() async -> [InstalledApp]
 
     /// `pebble` is the address whose page must never be used.
     func look(at app: String, screenshot: Bool, pebble: String?) async throws -> (View, Target)
 
     /// Checks that nothing changed since the look, and splits the act into
-    /// steps that are each safe to stop after. Sends nothing.
-    func plan(_ act: Act, on target: Target) async throws -> [Step]
+    /// steps that are each safe to stop after. Sends nothing. `note` tells
+    /// pebble what may keep the act from working.
+    func plan(_ act: Act, on target: Target) async throws -> (steps: [Step], note: String?)
 
     /// Checks process, window and page again, then sends the step inside
     /// `gate`, which refuses when the rules no longer allow it.
@@ -43,13 +46,16 @@ public struct View: Equatable, Sendable {
     public var width: Int
     public var height: Int
     public var elements: [Element]
+    /// The window has more elements than were read.
+    public var more: Bool
     public var jpeg: Data?
 
-    public init(window: String, width: Int, height: Int, elements: [Element], jpeg: Data? = nil) {
+    public init(window: String, width: Int, height: Int, elements: [Element], more: Bool = false, jpeg: Data? = nil) {
         self.window = window
         self.width = width
         self.height = height
         self.elements = elements
+        self.more = more
         self.jpeg = jpeg
     }
 }

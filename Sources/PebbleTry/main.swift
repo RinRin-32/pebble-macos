@@ -54,8 +54,9 @@ func show(_ data: JSONValue?) {
     for element in elements {
         let place = ["x", "y", "w", "h"].map { String(element[$0]?.int ?? 0) }.joined(separator: ",")
         let value = element["value"]?.string.map { " = \($0)" } ?? ""
-        print("  \(element["ref"]?.string ?? "") \(element["role"]?.string ?? "") "
-            + "\"\(element["name"]?.string ?? "")\"\(value) [\(place)]")
+        print(
+            "  \(element["ref"]?.string ?? "") \(element["role"]?.string ?? "") "
+                + "\"\(element["name"]?.string ?? "")\"\(value) [\(place)]")
     }
 }
 

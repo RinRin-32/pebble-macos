@@ -21,8 +21,8 @@ struct WindowReader<Node: UINode> {
     let scale: Scale
     private(set) var elements: [Element] = []
     private(set) var seen: [String: Seen<Node>] = [:]
-    /// The address of each web page met, nil where it cannot be read.
-    private(set) var pages: [URL?] = []
+    /// Whether something was left out: a limit was reached, or a part did not answer.
+    private(set) var more = false
     private var visited = 0
     private let end = ContinuousClock.now + Reading.maxTime
 
@@ -37,14 +37,19 @@ struct WindowReader<Node: UINode> {
     private mutating func read(_ node: Node, depth: Int, inPage: Bool, clip: CGRect) throws {
         try Task.checkCancellation()
         guard depth < Reading.maxDepth, visited < Reading.maxVisited, elements.count < Reading.maxElements,
-            ContinuousClock.now < end, let found = node.values(Reading.attributes)
-        else { return }
+            ContinuousClock.now < end
+        else {
+            more = true
+            return
+        }
+        guard let found = node.values(Reading.attributes) else {
+            more = true
+            return
+        }
         visited += 1
         let role = found[kAXRoleAttribute] as? String ?? ""
-        let isPage = role == "AXWebArea"
-        if isPage { pages.append(Self.address(node)) }
-        // Without a subrole that can be trusted no value is read.
-        let secure = Reading.isSecure(role: role, subrole: found[kAXSubroleAttribute] as? String)
+        let isPage = role == Reading.pageRole
+        let secure = Reading.isSecure(found)
         let frame = Node.frame(found)
         var clip = clip
         if depth > 0, let frame {
@@ -62,13 +67,15 @@ struct WindowReader<Node: UINode> {
     }
 
     private mutating func readChildren(_ found: [String: Any], depth: Int, inPage: Bool, clip: CGRect) throws {
-        for child in (found[kAXChildrenAttribute] as? [Node] ?? []) {
+        if found[kAXChildrenAttribute] is Unreadable { more = true }
+        for child in found[kAXChildrenAttribute] as? [Node] ?? [] {
             try read(child, depth: depth + 1, inPage: inPage, clip: clip)
         }
     }
 
     private mutating func add(
-        _ node: Node, role: String, _ found: [String: Any], secure: Bool, inPage: Bool, _ frame: CGRect, _ shown: CGRect,
+        _ node: Node, role: String, _ found: [String: Any], secure: Bool, inPage: Bool, _ frame: CGRect,
+        _ shown: CGRect,
         _ place: (x: Int, y: Int, w: Int, h: Int)
     ) {
         let name = Reading.name(node, role: role, found)
@@ -83,39 +90,23 @@ struct WindowReader<Node: UINode> {
             node: node, role: role, name: name, frame: frame.offsetBy(dx: -window.minX, dy: -window.minY),
             shown: shown.offsetBy(dx: -window.minX, dy: -window.minY), secure: secure, inPage: inPage)
     }
-
-    static func address(_ page: Node) -> URL? { page.value(kAXURLAttribute) as? URL }
-
-    /// The pages on top in a window, found without reading their content.
-    static func topPages(_ window: Node) -> [URL?] {
-        var pages: [URL?] = []
-        var level = [window]
-        var visited = 0
-        for _ in 0..<Reading.maxDepth where !level.isEmpty {
-            var next: [Node] = []
-            for node in level {
-                visited += 1
-                guard visited < 500, let found = node.values([kAXRoleAttribute, kAXChildrenAttribute]) else { continue }
-                if found[kAXRoleAttribute] as? String == "AXWebArea" {
-                    pages.append(address(node))
-                } else {
-                    next += (found[kAXChildrenAttribute] as? [Node] ?? [])
-                }
-            }
-            level = next
-        }
-        return pages
-    }
 }
 
 /// Limits, and how single elements are read.
 enum Reading {
     static let maxElements = 400
     static let maxVisited = 4000
+    /// Nodes looked at when searching for web pages.
+    static let maxSearched = 10_000
     static let maxDepth = 60
     static let maxTime = Duration.seconds(5)
     static let maxText = 300
 
+    static let pageRole = "AXWebArea"
+    /// Elements that never hold a web page.
+    static let leaves: Set<String> = [
+        kAXStaticTextRole, kAXImageRole, kAXTextFieldRole, kAXScrollBarRole, kAXMenuItemRole, kAXSliderRole,
+    ]
     static let attributes = [
         kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
         kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute,
@@ -128,8 +119,17 @@ enum Reading {
     ]
     static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
 
-    static func isSecure(role: String, subrole: String?) -> Bool {
-        role == "AXSecureTextField" || subrole == kAXSecureTextFieldSubrole
+    /// Whether the value is off limits. An element that does not say what it
+    /// is counts as a password field.
+    static func isSecure(_ found: [String: Any]) -> Bool {
+        guard let role = found[kAXRoleAttribute] as? String else { return true }
+        guard let subrole = found[kAXSubroleAttribute] else { return role == "AXSecureTextField" }
+        return role == "AXSecureTextField" || subrole as? String == nil
+            || subrole as? String == kAXSecureTextFieldSubrole
+    }
+
+    static func isSecure(_ node: some UINode) -> Bool {
+        node.values([kAXRoleAttribute, kAXSubroleAttribute]).map(isSecure) ?? true
     }
 
     /// The label of an element. Never taken from the value of a field.
@@ -143,7 +143,7 @@ enum Reading {
         {
             return text
         }
-        return text(node.value(kAXPlaceholderValueAttribute)) 
+        return text(node.value(kAXPlaceholderValueAttribute))
             ?? (role == kAXButtonRole ? text(node.value(kAXRoleDescriptionAttribute)) : nil)
             ?? text(node.value(kAXHelpAttribute)) ?? ""
     }

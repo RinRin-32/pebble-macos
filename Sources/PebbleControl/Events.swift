@@ -33,9 +33,14 @@ enum Events {
         let event = try mouse(.mouseMoved, point, window, count: 0)
         event.type = .scrollWheel
         for (line, fixed, pixel, amount) in [
-            (CGEventField.scrollWheelEventDeltaAxis1, CGEventField.scrollWheelEventFixedPtDeltaAxis1,
-                CGEventField.scrollWheelEventPointDeltaAxis1, lines.y),
-            (.scrollWheelEventDeltaAxis2, .scrollWheelEventFixedPtDeltaAxis2, .scrollWheelEventPointDeltaAxis2, lines.x),
+            (
+                CGEventField.scrollWheelEventDeltaAxis1, CGEventField.scrollWheelEventFixedPtDeltaAxis1,
+                CGEventField.scrollWheelEventPointDeltaAxis1, lines.y
+            ),
+            (
+                .scrollWheelEventDeltaAxis2, .scrollWheelEventFixedPtDeltaAxis2, .scrollWheelEventPointDeltaAxis2,
+                lines.x
+            ),
         ] {
             event.setIntegerValueField(line, value: Int64(amount))
             event.setDoubleValueField(fixed, value: Double(amount))
@@ -78,10 +83,11 @@ enum Events {
         }
         // AppKit counts from the bottom of the first screen.
         let height = CGDisplayBounds(CGMainDisplayID()).height
-        guard let event = NSEvent.mouseEvent(
-            with: type, location: CGPoint(x: place.x, y: height - place.y), modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: Int(window.id), context: nil,
-            eventNumber: 0, clickCount: count, pressure: type == .leftMouseDown ? 1 : 0)?.cgEvent
+        guard
+            let event = NSEvent.mouseEvent(
+                with: type, location: CGPoint(x: place.x, y: height - place.y), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: Int(window.id), context: nil,
+                eventNumber: 0, clickCount: count, pressure: type == .leftMouseDown ? 1 : 0)?.cgEvent
         else { throw failed }
         event.flags = []
         event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.id))

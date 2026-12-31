@@ -61,14 +61,17 @@ it can answer an approval.
 | Action | Params | Data |
 |---|---|---|
 | `list_apps` | | `apps`: `[{bundle_id, name, running, access}]`, access `allowed`, `ask` or `blocked` |
-| `observe` | `app` (bundle id), `screenshot` (bool) | `capture_id`, `app`, `window` (title), `width`, `height`, `elements`: `[{ref, role, name, value?, x, y, w, h}]`, `screenshot?` (base64 JPEG) |
+| `observe` | `app` (bundle id), `screenshot` (bool) | `capture_id`, `app`, `window` (title), `width`, `height`, `elements`: `[{ref, role, name, value?, x, y, w, h}]`, `more`, `screenshot?` (base64 JPEG), `note?` |
 | `click` | `capture_id`, `ref` **or** `x`,`y`; `button`, `count` | a new observation |
 | `type` | `capture_id`, `ref?`, `text` | a new observation |
 | `key` | `capture_id`, `keys` (`cmd+n`, `return`) | a new observation |
 | `scroll` | `capture_id`, `ref?`, `direction`, `amount` | a new observation |
 | `end` | | `{}`; the chat is finished with the Mac |
 
-`click`, `type`, `key` and `scroll` take `screenshot` (bool) as well.
+`click`, `type`, `key` and `scroll` take `screenshot` (bool) as well; without it
+the choice of the last look counts. `more` is true when the window has more
+elements than were sent. `note` says what may have kept an action from working.
+`amount` counts notches of a mouse wheel, 3 lines each: 1 to 50, 3 if left out.
 Coordinates are pixels of the screenshot, from the top left of the window.
 A `capture_id` is valid for one action. If the window, or the element meant,
 changed since then, the app answers `stale` and does nothing. Values of

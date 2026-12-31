@@ -53,24 +53,27 @@ public struct RealMac: MacSystem {
         return MacProcess(pid: app.processIdentifier, bundleID: id, launched: app.launchDate)
     }
 
-    public func isBrowser(_ bundleID: String) -> Bool {
-        let id = bundleID.lowercased()
-        if id.hasPrefix("com.apple.safari") || id.contains(".app.") && id.contains("chrom") { return true }
-        return NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https://example.com")!)
-            .contains { Bundle(url: $0)?.bundleIdentifier?.lowercased() == id }
+    public var webHandlers: Set<String> {
+        let apps = NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https://example.com")!)
+        return Set(apps.compactMap { Bundle(url: $0)?.bundleIdentifier })
     }
+
+    public func isInFront(_ pid: pid_t) -> Bool { NSRunningApplication(processIdentifier: pid)?.isActive ?? false }
 
     public func root(of pid: pid_t) -> AXNode { AXNode(AXUIElementCreateApplication(pid)) }
 
     public func windows(of pid: pid_t) -> [ScreenWindow] {
-        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+        let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
         return (list as? [[String: Any]] ?? []).compactMap { info in
             guard info[kCGWindowOwnerPID as String] as? pid_t == pid,
                 let id = info[kCGWindowNumber as String] as? CGWindowID,
                 let bounds = info[kCGWindowBounds as String] as? NSDictionary,
                 let frame = CGRect(dictionaryRepresentation: bounds)
             else { return nil }
-            return ScreenWindow(id: id, frame: frame, title: info[kCGWindowName as String] as? String)
+            return ScreenWindow(
+                id: id, frame: frame, title: info[kCGWindowName as String] as? String,
+                onScreen: info[kCGWindowIsOnscreen as String] as? Bool ?? false,
+                isMenu: info[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow)))
         }
     }
 

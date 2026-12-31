@@ -7,19 +7,28 @@ server.
 1. Computer use is **off** until switched on in the app.
 2. The first time a chat wants an app, the Mac asks: once, always, or no.
    `BlockedApps` can never be allowed: password managers, terminals, System
-   Settings, automation tools. Banking apps are added by the person.
+   Settings, automation tools and launchers, editors that run commands, remote
+   desktops and virtual machines. Banking apps are added by the person.
 3. A session sees and touches **only the window of the allowed app**. Never the
    whole screen, never another app's window. Before every action the target
-   process and window are checked again.
+   process and window are checked again. Shortcuts and menu entries that lead to
+   other apps, such as Services and the Apple menu, are refused.
 4. **Stop** is always one click in the menu bar, and a global shortcut. It takes
-   effect before the next event is sent, and holds until undone on the Mac.
+   effect before the next event is sent, and holds until undone on the Mac. What
+   a chat saw or was allowed once before that does not count afterwards.
 5. While a session is active the menu bar icon shows it.
 6. Nothing runs while the screen is locked. The app never unlocks it.
-7. Values of password fields are never read, sent or logged. Logs hold actions
-   and app names, not typed text or screenshots.
-8. Pebble itself is never used: not this app, and no window whose web page has
-   the host of the configured pebble. An agent could approve its own requests
-   there. A browser window whose page address cannot be read is refused too.
+7. Values of password fields are never read, sent or logged. A field that does
+   not say what it is counts as one. Logs hold actions and app names, not typed
+   text or screenshots. Known limit: a password shown in plain text by a "show
+   password" button is ordinary text to macOS.
+8. Pebble itself is never used: an agent could approve its own requests there.
+   This app is blocked. So are all browsers and web pages saved as apps, since
+   developer tools, internal pages and frames lead to pebble in too many ways;
+   agents have pebble's own sandboxed browser. In other apps, a window is refused
+   when a web page in it has the host of the configured pebble, when the address
+   of a page cannot be read, or when the window could not be searched completely.
+   File panels and parts of other processes in a window are refused too.
 9. Only `https` pebble addresses, except `localhost`.
 
 Pebble adds its own layer: every click and keystroke waits for approval in the
