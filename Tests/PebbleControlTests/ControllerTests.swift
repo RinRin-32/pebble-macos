@@ -608,7 +608,7 @@ private func check(
     let fourth = await control.handle(click(third, .string("routine")))
     #expect(fourth.code == nil && touch.asked.count == 2)
     // Nor what was said in a check.
-    mac.facts.parts[0].label = "Next"
+    mac.facts.parts[0].label = "Search"
     _ = await control.handle(check(fourth, "sensitive"))
     let fifth = await control.handle(click(fourth, .string("routine")))
     #expect(fifth.code == nil && touch.asked.count == 3)
@@ -656,7 +656,7 @@ private func check(
     #expect(await control.handle(act).code == .denied)
     #expect(touch.asked.count == 2)
     // Routine steps go on.
-    mac.facts.parts[0].label = "Next"
+    mac.facts.parts[0].label = "Search"
     #expect(await control.handle(click(await control.look())).code == nil)
 }
 

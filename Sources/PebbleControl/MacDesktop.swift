@@ -235,9 +235,12 @@ public actor WindowDesktop<System: MacSystem>: Desktop {
             let role = node.role
             guard !role.isEmpty else { throw Self.stale }
             let known = now.first { $0.node == node }
+            let subrole = node.string(kAXSubroleAttribute)
             return Facts.Part(
                 role: role, label: Reading.label(node, role: role), secure: Reading.isSecure(node),
-                inPage: known?.inPage ?? facts.pages, inDialog: known?.inDialog ?? facts.dialog)
+                inPage: known?.inPage ?? facts.pages, inDialog: known?.inDialog ?? facts.dialog,
+                inRow: known?.inRow ?? false, isTab: subrole == "AXTabButton",
+                isSearch: subrole == kAXSearchFieldSubrole)
         }
 
         switch act {
@@ -268,6 +271,7 @@ public actor WindowDesktop<System: MacSystem>: Desktop {
             }
             facts.parts = try nodes.map(part)
         case .type(_, let ref):
+            facts.asKeys = !steps.contains { if case .insert = $0 { true } else { false } }
             if let ref {
                 facts.parts = [try part(find(ref, target).node)]
             } else if let focus = focus(of: target) {

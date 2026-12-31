@@ -86,8 +86,12 @@ indirect enum Command: Equatable {
                 capture: try need(params.captureID, "capture_id"),
                 screenshot: params.screenshot)
         case .type:
+            let text = try need(params.text, "text")
+            guard !TextChunks.holdsKeys(text) else {
+                throw DeviceError(.failed, "The text holds control characters. Use key for keys.")
+            }
             self = .act(
-                .type(try need(params.text, "text"), ref: params.ref),
+                .type(text, ref: params.ref),
                 capture: try need(params.captureID, "capture_id"),
                 screenshot: params.screenshot)
         case .key:

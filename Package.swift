@@ -13,5 +13,6 @@ let package = Package(
             name: "pebble-try", dependencies: ["PebbleProtocol", "PebbleControl"], path: "Sources/PebbleTry"),
         .testTarget(name: "PebbleProtocolTests", dependencies: ["PebbleProtocol"]),
         .testTarget(name: "PebbleControlTests", dependencies: ["PebbleControl", "PebbleProtocol"]),
+        .testTarget(name: "PebbleAppTests", dependencies: ["PebbleApp"]),
     ]
 )

@@ -634,3 +634,25 @@ private func facts(_ act: Act, _ mac: FakeSystem, change: () -> Void = {}) async
     #expect(try await facts(click(105, 105), FakeSystem([image])).parts.first?.label == "Map")
     #expect(try await facts(click("e1"), FakeSystem([image] + many)).parts.first?.label == "Map")
 }
+
+@Test func factsAboutListsTabsAndSearch() async throws {
+    let text = FakeNode("AXStaticText", nil, at(10, 10), value: "Groceries")
+    let row = FakeNode("AXRow", nil, at(0, 0, 200, 40), [FakeNode("AXCell", nil, at(0, 0, 200, 40), [text])])
+    let tab = FakeNode("AXRadioButton", "General", at(10, 60), subrole: "AXTabButton", actions: press)
+    let search = FakeNode("AXTextField", "Find", at(10, 100), subrole: "AXSearchField")
+    let mac = FakeSystem([FakeNode("AXTable", nil, at(0, 0, 200, 40), [row]), tab, search])
+    #expect(
+        try await facts(click("e1"), mac).parts == [.init(role: "AXStaticText", label: "Groceries", inRow: true)])
+    #expect(try await facts(click("e2"), mac).parts.first?.isTab == true)
+    mac.focus(search)
+    #expect(try await facts(.key(KeyCombo("return")), mac).parts.first?.isSearch == true)
+}
+
+@Test func whetherTextGoesOutAsKeys() async throws {
+    let area = FakeNode("AXTextArea", "Note", at(10, 10))
+    let mac = FakeSystem([area])
+    mac.focus(area)
+    #expect(try await facts(.type("a", ref: "e1"), mac).asKeys)
+    area.settable = ["AXSelectedText"]
+    #expect(try await !facts(.type("a", ref: "e1"), mac).asKeys)
+}
