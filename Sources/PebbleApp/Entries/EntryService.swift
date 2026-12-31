@@ -34,7 +34,7 @@ struct EntryService: Sendable {
         guard let kind = action.entryKind else {
             throw DeviceError(.unsupported, "This device cannot do that.")
         }
-        if isLocked() { throw DeviceError(.locked, "The screen is locked.") }
+        try mustBeUnlocked()
         let access = await access()
         guard access.isOn(kind) else {
             throw DeviceError.off(kind.name)
@@ -65,7 +65,7 @@ struct EntryService: Sendable {
             let event = try params.newEvent()
             try mustWrite(event.calendarID, lists)
             let alert = try params.alertMinutes()
-            return ["event": one(try await store.create(event, alertMinutes: alert).json)]
+            return ["event": one(try await store.create(event, alertMinutes: alert, mustBeUnlocked).json)]
 
         case .calendarUpdate:
             let (id, expect, change) = (try params.need("id"), try params.expectedEvent(), try params.eventChange())
@@ -73,6 +73,7 @@ struct EntryService: Sendable {
                 params.names.contains("alert_minutes")
                 ? try params.alertMinutes().map { .minutesBefore($0) } ?? .remove : .keep
             let event = try await store.updateEvent(id, alert: alert) { event in
+                try mustBeUnlocked()
                 try mustMatch(event, expect, lists)
                 return try change.applied(to: event)
             }
@@ -80,7 +81,10 @@ struct EntryService: Sendable {
 
         case .calendarDelete:
             let (id, expect) = (try params.need("id"), try params.expectedEvent())
-            try await store.deleteEvent(id) { try mustMatch($0, expect, lists) }
+            try await store.deleteEvent(id) { event in
+                try mustBeUnlocked()
+                try mustMatch(event, expect, lists)
+            }
             return [:]
 
         case .reminderCreate:
@@ -88,13 +92,14 @@ struct EntryService: Sendable {
                 listID: try params.need("list_id"), title: try params.need("title"), due: try params.when("due"),
                 notes: try params.string("notes"))
             try mustWrite(reminder.listID, lists)
-            return ["item": one(try await store.create(reminder).json)]
+            return ["item": one(try await store.create(reminder, mustBeUnlocked).json)]
 
         case .reminderComplete:
             let (id, title) = (try params.need("id"), try params.expected("title"))
             let due = try params.expectedDue()
             guard let done = try params.bool("done") else { throw bad("done is missing.") }
             let item = try await store.updateReminder(id) { reminder in
+                try mustBeUnlocked()
                 guard lists.contains(where: { $0.id == reminder.listID }) else { throw DeviceError.gone }
                 guard reminder.title == title, due == nil || due == .some(reminder.due) else {
                     throw DeviceError.changed
@@ -108,6 +113,11 @@ struct EntryService: Sendable {
 
         default: throw DeviceError(.unsupported, "This device cannot do that.")
         }
+    }
+
+    /// Checked again right before every change: it may have waited until then.
+    @Sendable private func mustBeUnlocked() throws {
+        if isLocked() { throw DeviceError(.locked, "The screen is locked.") }
     }
 
     // MARK: Reading

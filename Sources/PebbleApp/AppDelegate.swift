@@ -147,7 +147,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         permissions: permissions, hasStopKey: stopKey?.isRegistered ?? false,
                         saveAddress: { [weak self] in self?.save($0) })))
             window.title = "Settings"
-            window.styleMask = [.titled, .closable]
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+            // The sections reach up to the window's buttons.
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.setContentSize(NSSize(width: 896, height: 620))
             window.isReleasedWhenClosed = false
             window.center()
             settingsWindow = window

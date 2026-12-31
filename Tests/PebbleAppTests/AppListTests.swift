@@ -60,6 +60,57 @@ struct AppListTests {
         #expect(control.settings?.onItsOwnApps.contains(a.bundleID) == (to == .onItsOwn))
     }
 
+    /// The touch is for what was chosen before.
+    @Test(arguments: [.never, nil, .allowed] as [AppAccess?])
+    func lessAccessDuringTheTouchStays(_ less: AppAccess?) async {
+        await computer.setAccess(.allowed, [a, b])
+        touch.meanwhile = { [computer, a] in
+            #expect(computer.pending == ["com.example.a", "com.example.b"])
+            await computer.setAccess(less, [a])
+        }
+        #expect(await computer.setAccess(.onItsOwn, [a, b]))
+        #expect(touch.reasons.count == 2)
+        #expect(preferences.access(a.bundleID) == less && preferences.access(b.bundleID) == .onItsOwn)
+        #expect(control.settings?.onItsOwnApps == ["com.example.b"])
+        #expect(computer.pending.isEmpty)
+    }
+
+    @Test(arguments: ["stop", "off", "off and on", "address"])
+    func whatEndsEverythingEndsAPendingTouch(_ end: String) async {
+        touch.meanwhile = { [computer] in
+            switch end {
+            case "stop": computer.stop()
+            case "address": computer.setAddress(PebbleAddress("https://other.example")!)
+            default:
+                computer.setOn(false)
+                if end == "off and on" { computer.setOn(true) }
+            }
+        }
+        #expect(await !computer.setAccess(.onItsOwn, [a]))
+        #expect(preferences.apps.isEmpty && computer.confirmed.isEmpty && computer.pending.isEmpty)
+    }
+
+    @Test func oneTouchAtATimeForAnApp() async {
+        touch.meanwhile = { [computer, touch, a] in
+            touch.meanwhile = {}
+            #expect(await !computer.setAccess(.onItsOwn, [a]))
+        }
+        #expect(await computer.setAccess(.allowed, [a]))
+        #expect(touch.reasons.count == 1 && preferences.access(a.bundleID) == .allowed)
+        touch.answer = false
+        await computer.setAccess(.onItsOwn, [a])
+        #expect(computer.pending.isEmpty)
+    }
+
+    @Test func lastUsedIsAlsoShownForWhatCannotBeUsed() {
+        func note(_ id: String) -> String {
+            let app = AppInfo(bundleID: id, name: "X")
+            return AppRow(entry: AppEntry(app: app, access: .allowed, lastUsed: .now), computer: computer).note ?? ""
+        }
+        #expect(note("com.example.browser").contains("Browsers") && note("com.example.browser").contains("Last used"))
+        #expect(note("com.example.a").contains("Not signed") && !note("com.example.browser").contains("Not signed"))
+    }
+
     @Test(arguments: ["com.apple.Terminal", "com.example.browser", Preferences.ownBundleID])
     func someAppsCannotBeAdded(_ id: String) async {
         let app = AppInfo(bundleID: id, name: "X")

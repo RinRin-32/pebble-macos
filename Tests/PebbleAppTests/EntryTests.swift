@@ -5,7 +5,12 @@ import Testing
 
 @testable import PebbleApp
 
+final class Lock: @unchecked Sendable { var isLocked = false }
+
 actor FakeStore: EntryStore {
+    /// Locked while a change waits for the store.
+    var locksBeforeAChange: Lock?
+    func lockBeforeAChange(_ lock: Lock) { locksBeforeAChange = lock }
     var hasAccess = true
     /// What the person answers when macOS asks.
     var answer = false
@@ -44,12 +49,15 @@ actor FakeStore: EntryStore {
         if let problem { throw problem }
         writes += 1
     }
-    func create(_ event: Event, alertMinutes: Int?) throws -> Event {
+    func create(_ event: Event, alertMinutes: Int?, _ check: @Sendable () throws -> Void) throws -> Event {
+        locksBeforeAChange?.isLocked = true
+        try check()
         try write()
         return event
     }
     func updateEvent(_ id: String, alert: AlertChange, _ check: @Sendable (Event) throws -> Event) throws -> Event {
         guard let event = events.first(where: { $0.id == id }) else { throw DeviceError.gone }
+        locksBeforeAChange?.isLocked = true
         let new = try check(event)
         try write()
         self.alert = alert
@@ -57,6 +65,7 @@ actor FakeStore: EntryStore {
     }
     func deleteEvent(_ id: String, _ check: @Sendable (Event) throws -> Void) throws {
         guard let event = events.first(where: { $0.id == id }) else { throw DeviceError.gone }
+        locksBeforeAChange?.isLocked = true
         try check(event)
         try write()
     }
@@ -64,12 +73,15 @@ actor FakeStore: EntryStore {
         looks += 1
         return items.filter { $0.done == done }
     }
-    func create(_ reminder: Reminder) throws -> Reminder {
+    func create(_ reminder: Reminder, _ check: @Sendable () throws -> Void) throws -> Reminder {
+        locksBeforeAChange?.isLocked = true
+        try check()
         try write()
         return reminder
     }
     func updateReminder(_ id: String, _ check: @Sendable (Reminder) throws -> Reminder) throws -> Reminder {
         guard let item = items.first(where: { $0.id == id }) else { throw DeviceError.gone }
+        locksBeforeAChange?.isLocked = true
         let new = try check(item)
         try write()
         return new
@@ -318,16 +330,41 @@ actor FakeStore: EntryStore {
         #expect(try AppFrame.result(id: "1", .success(data)).encoded().utf8.count < 100_000)
     }
 
-    @Test func whatMayBeSavedIsNeverNotDone() async {
-        let store = FakeStore(events: [event()], items: [Reminder(id: "r", listID: "home", title: "Milk")])
-        let calendar: JSONValue = [
-            "calendar_id": "home", "title": "x", "start": "2027-03-01", "end": "2027-03-01",
-        ]
-        let changes: [(Action, JSONValue)] = [
-            (.calendarCreate, calendar), (.calendarUpdate, change()), (.calendarDelete, delete()),
+    private var changes: [(Action, JSONValue)] {
+        [
+            (
+                .calendarCreate,
+                ["calendar_id": "home", "title": "x", "start": "2027-03-01", "end": "2027-03-01"]
+            ),
+            (.calendarUpdate, change()), (.calendarDelete, delete()),
             (.reminderCreate, ["list_id": "home", "title": "x"]),
             (.reminderComplete, ["id": "r", "expect": ["title": "Milk"], "done": .bool(true)]),
         ]
+    }
+
+    /// A change may wait behind a look that takes long.
+    @Test func theLockIsCheckedAgainBeforeEveryChange() async {
+        for (action, params) in changes {
+            let (store, lock) = (
+                FakeStore(events: [event()], items: [Reminder(id: "r", listID: "home", title: "Milk")]), Lock()
+            )
+            let service = EntryService(store: store, isLocked: { lock.isLocked }, access: { Self.all })
+            func ask() async -> ErrorCode? {
+                code(
+                    await service.handle(
+                        DeviceRequest(
+                            id: "1", session: ChatSession(id: "c", title: ""), action: action, params: params,
+                            deadline: .now + .seconds(5))))
+            }
+            #expect(await ask() == nil, "\(action)")
+            await store.lockBeforeAChange(lock)
+            #expect(await ask() == .locked, "\(action)")
+            #expect(await store.writes == 1, "\(action)")
+        }
+    }
+
+    @Test func whatMayBeSavedIsNeverNotDone() async {
+        let store = FakeStore(events: [event()], items: [Reminder(id: "r", listID: "home", title: "Milk")])
         #expect(Set(changes.map(\.0)) == Set(Action.allCases.filter { $0.entryKind != nil && $0.acts }))
         let problems: [(any Error, ErrorCode)] = [
             (CocoaError(.fileWriteUnknown), .timeout), (CancellationError(), .failed),
@@ -520,12 +557,18 @@ private final class FakeEventKit: EKEventStore {
         private var kit: FakeEventKit { FakeEventKit.of(self) }
     }
     /// The same for a reminder.
-    final class SavedReminder: EKReminder {
+    class SavedReminder: EKReminder {
         override var calendar: EKCalendar! {
             get { EKCalendar(for: .reminder, eventStore: EKEventStore()) }
             set {}
         }
         override func rollback() { FakeEventKit.of(self).rollbacks += 1 }
+    }
+    final class Orphan: SavedReminder {
+        override var calendar: EKCalendar! {
+            get { nil }
+            set {}
+        }
     }
     private static nonisolated(unsafe) var key = 0
     private static func of(_ object: EKObject) -> FakeEventKit {
@@ -637,10 +680,10 @@ private final class FakeEventKit: EKEventStore {
         let start = When(EntryServiceTests.start)!
         let new = Event(calendarID: calendarID, title: "New", start: start, end: start)
         let work: [@Sendable () async throws -> Void] = [
-            { _ = try await store.create(new, alertMinutes: nil) },
+            { _ = try await store.create(new, alertMinutes: nil) {} },
             { _ = try await store.updateEvent(id, alert: .keep) { $0 } },
             { try await store.deleteEvent(id) { _ in } },
-            { _ = try await store.create(Reminder(listID: calendarID, title: "New")) },
+            { _ = try await store.create(Reminder(listID: calendarID, title: "New")) {} },
             { _ = try await store.updateReminder("r") { $0 } },
         ]
         for work in work {
@@ -661,6 +704,29 @@ private final class FakeEventKit: EKEventStore {
         let never = EventID.make("e", start: kit.event.startDate + 3600)
         await #expect(throws: DeviceError.gone) { try await store.deleteEvent(never) { _ in } }
         #expect(kit.spans.count == 2)
+    }
+
+    /// The check comes after all preparing, inside the store.
+    @Test func aCreateIsCheckedBeforeItIsSaved() async {
+        let store = EventKitStore(store: kit)
+        let list = kit.home.calendarIdentifier
+        let start = When(EntryServiceTests.start)!
+        await #expect(throws: DeviceError.gone) {
+            try await store.create(Event(calendarID: list, title: "New", start: start, end: start), alertMinutes: nil) {
+                throw DeviceError.gone
+            }
+        }
+        await #expect(throws: DeviceError.gone) {
+            try await store.create(Reminder(listID: list, title: "New")) { throw DeviceError.gone }
+        }
+        #expect(kit.spans.isEmpty && kit.reminderSaves == 0)
+    }
+
+    @Test func aReminderWithoutAListIsSkipped() async throws {
+        object_setClass(kit.reminder, FakeEventKit.Orphan.self)
+        let store = EventKitStore(store: kit)
+        #expect(try await store.reminders(lists: [kit.home.calendarIdentifier], done: false).isEmpty)
+        await #expect(throws: DeviceError.gone) { try await store.updateReminder("r") { $0 } }
     }
 
     @Test func anInvitationFromAMomentAgoCounts() async throws {
@@ -685,9 +751,9 @@ private final class FakeEventKit: EKEventStore {
         let start = When(EntryServiceTests.start)!
         let new = Event(calendarID: calendarID, title: "New", start: start, end: start)
         let work: [@Sendable () async throws -> Void] = [
-            { _ = try await store.create(new, alertMinutes: nil) },
+            { _ = try await store.create(new, alertMinutes: nil) {} },
             { try await store.deleteEvent(id) { _ in } },
-            { _ = try await store.create(Reminder(listID: calendarID, title: "New")) },
+            { _ = try await store.create(Reminder(listID: calendarID, title: "New")) {} },
             { _ = try await store.updateEvent(id, alert: .keep) { $0 } },
             { _ = try await store.updateReminder("r") { $0 } },
         ]

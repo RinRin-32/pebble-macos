@@ -25,15 +25,15 @@ small servers on localhost.
 | 3 only the allowed app's window | `aCaptureWorksOnce`, `aChangeIsStaleAndNothingIsSent`, `findingTheWindow`, `onlyThePictureOfThisWindow`, `partsOfOtherProcessesAndFilePanels`, `shortcutsUseTheMenuButOnlyTheAppsOwn`, `contextMenusDoNotReachOtherApps`, `whatChangesDuringTheSearchStopsTheClick`, `onlyTheAppsOwnWindowIsPhotographed`, `hiddenWindowsAreListedToo`, `openingFollowsTheRulesOfTheApp`, `aStopBeforeOrAfterOpening`, `onlyTheAppThatWasMeantIsOpened`, `aMenuEntryThatChangesBeforeItIsUsed` |
 | 4 Stop | `stopHoldsForEveryChatUntilSwitchedOnAgain`, `stopWorksWithNothingListed`, `stopInTheMiddleOfALongText`, `stopWhileAskingBeatsTheAnswer`, `whatWasSeenBeforeAStopDoesNotCountAfterIt`, `theGateIsAskedBeforeEveryKindOfEvent`, `preferencesSurviveARestart` |
 | 5 visible while active | `LivePanelTests`, `theMenuBarShowsAnActiveChatWithStop`, `anEmptyIDIsNoRequest`, `aLostConnectionEndsTheChats` |
-| 6 locked screen | `aLockedScreen`, `nothingWhileTheScreenIsLocked`, `whenTheScreenCountsAsLocked` |
+| 6 locked screen | `aLockedScreen`, `nothingWhileTheScreenIsLocked`, `theLockIsCheckedAgainBeforeEveryChange`, `aCreateIsCheckedBeforeItIsSaved`, `whenTheScreenCountsAsLocked` |
 | 7 passwords | `passwordsAreNeverRead`, `fieldsThatDoNotSayWhatTheyAreHideTheirValue`, `aButtonWithoutASubroleHidesItsValue`, `whatCannotBeReadIsNotMissing` |
 | 8 never pebble itself | `alwaysIsRememberedAndBlockedIsNeverAsked`, `pebblesPageIsBlocked`, `aPageThatAppearsBeforeTheClick`, `aWindowThatCannotBeSearchedIsNotUsed`, `pebbleBelowAnyElement`, `aPageThatAppearsWhileReading`, `developerToolsStayClosed`, `anotherAddressStartsClean` |
 | 9 https only | `accepts`, `refuses`, `neverFollowsARedirectWithTheCookie`, `cookieOfThisHostOnly` |
-| 4 Stop and the calendar | `worksWithComputerUseOffAndStopped`, `stopEndsReadingAtOnce`, `switchingComputerUseOffLeavesItAlone` |
+| 4 Stop and the calendar | `worksWithComputerUseOffAndStopped`, `stopEndsReadingAtOnce`, `stopRefusesWhatIsWaitingFirst`, `switchingComputerUseOffLeavesItAlone` |
 | 10 calendar and reminders off at first | `offAtFirstAndMacOSIsNotAsked`, `macOSAsksWhenOneIsSwitchedOn`, `everythingIsOffAtFirst`, `oneSwitchDoesNotOpenTheOther`, `onlyPickedCalendarsAreVisible`, `nothingPickedIsNotAll`, `anUnknownCalendarIsNotAll`, `theAppConnectsTheRules`, `offersOnlyWhatIsOnAndAllowed`, `anotherAddressStartsClean` |
 | 11 only what was approved | `changesOnlyWhatWasApproved`, `notesAndLocationAreCompared`, `readingOnlyRefusesEveryChange`, `unknownParamsAreRefused`, `allDayAloneIsNotIgnored`, `reminders`, `theDayOfAReminderIsCompared`, `aFailedChangeLeavesNothingBehind` |
 | 12 other people, repeating events | `refusesWhatIsNotOurs`, `otherPeopleAreSeen`, `anInvitationFromAMomentAgoCounts`, `onlyTheOneOccurrence`, `theOccurrenceIsFoundByItsStart` |
-| 13 what may be saved | `stopWaitsForWhatMayBeSaved`, `theChatIsCalledStoppedAfterTheAnswer`, `lessAccessWaitsForWhatMayBeSaved`, `whatMayBeSavedIsNeverNotDone`, `whatMayBeSavedStaysUnclear`, `aSavedChangeIsAnsweredHoweverLong`, `neverTwoChangesAtOnce`, `nothingIsSavedAfterACancel` |
+| 13 what may be saved | `stopWaitsForWhatMayBeSaved`, `theChatIsCalledStoppedAfterTheAnswer`, `lessAccessWaitsForWhatMayBeSaved`, `whatMayBeSavedIsNeverNotDone`, `whatMayBeSavedStaysUnclear`, `aSavedChangeIsAnsweredHoweverLong`, `neverTwoChangesAtOnce`, `aLateLookDoesNotLetASecondChangeStart`, `nothingIsSavedAfterACancel` |
 
 ## By hand
 
@@ -86,3 +86,9 @@ touching any app.
     and `calendar_events` of the fake pebble show nothing else, also with computer
     use off. Without the permission Settings leads to System Settings, and after
     allowing it there the calendars appear without a restart.
+    Then, in the test calendar only: change one event, delete one, and change one
+    occurrence of a repeating event. Each is done once, and the other occurrences
+    stay. Lock the screen before a change is approved: the answer is `locked`.
+15. Settings: go through the four sections with the mouse, with the Tab and arrow
+    keys and with VoiceOver, in light and dark. Make the window as small as it
+    goes: nothing is cut off.

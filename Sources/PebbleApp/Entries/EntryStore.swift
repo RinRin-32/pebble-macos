@@ -37,7 +37,8 @@ struct Reminder: Equatable, Sendable {
 
 /// The entries on this Mac. `EntryService` holds the rules; this only does.
 /// An `update` or `delete` finds the entry again, calls `check` with what is
-/// there now, and changes it only if that does not throw. What saving throws is
+/// there now, and changes it only if that does not throw. A `create` calls it
+/// too, right before saving: it may have waited for something else. What saving throws is
 /// a `DeviceError` only when surely nothing was saved.
 protocol EntryStore: Sendable {
     func hasAccess(_ kind: EntryKind) async -> Bool
@@ -46,13 +47,13 @@ protocol EntryStore: Sendable {
     func lists(_ kind: EntryKind) async -> [EntryList]
 
     func events(from: When, to: When, calendars: Set<String>) async throws -> [Event]
-    func create(_ event: Event, alertMinutes: Int?) async throws -> Event
+    func create(_ event: Event, alertMinutes: Int?, _ check: @Sendable () throws -> Void) async throws -> Event
     func updateEvent(_ id: String, alert: AlertChange, _ check: @Sendable (Event) throws -> Event) async throws
         -> Event
     func deleteEvent(_ id: String, _ check: @Sendable (Event) throws -> Void) async throws
 
     func reminders(lists: Set<String>, done: Bool) async throws -> [Reminder]
-    func create(_ reminder: Reminder) async throws -> Reminder
+    func create(_ reminder: Reminder, _ check: @Sendable () throws -> Void) async throws -> Reminder
     func updateReminder(_ id: String, _ check: @Sendable (Reminder) throws -> Reminder) async throws -> Reminder
 }
 

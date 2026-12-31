@@ -98,6 +98,45 @@ struct EntryQueueTests {
         #expect(await eventually { answers == ["1 timeout", "2 ok"] })
     }
 
+    /// The look was given up on, and comes back while a change is running.
+    @Test func aLateLookDoesNotLetASecondChangeStart() async {
+        computer.setOn(true)
+        final class Returned { var ids: [String] = [] }
+        let returned = Returned()
+        computer.handleEntry = { @MainActor [entries] request in
+            let result = await entries.handle(request)
+            returned.ids.append(request.id)
+            return result
+        }
+        computer.receive(request("1", .calendarList, within: .milliseconds(20)))
+        computer.receive(request("2", .calendarCreate))
+        computer.receive(request("3", .calendarCreate))
+        await started("2")
+        #expect(await eventually { returned.ids == ["1"] })
+        // Whatever the late look set off has run once this is answered.
+        computer.receive(request("4", .listApps))
+        #expect(await eventually { answers == ["1 timeout", "4 ok"] })
+        #expect(await entries.started == ["1", "2"])
+        await entries.finish(saved: true)
+        await started("3")
+        await entries.finish(saved: true)
+        #expect(await eventually { answers == ["1 timeout", "4 ok", "2 ok", "3 ok"] })
+    }
+
+    /// Ending the look makes room, which must not start what is waiting.
+    @Test func stopRefusesWhatIsWaitingFirst() async {
+        computer.receive(request("1", .calendarList))
+        computer.receive(request("2", .calendarCreate))
+        await started("1")
+        computer.stop()
+        #expect(answers == ["2 stopped", "1 stopped"])
+        await entries.finish(saved: true)
+        computer.receive(request("3", .calendarList))
+        await started("3")
+        #expect(await entries.started == ["1", "3"])
+        await entries.finish(saved: true)
+    }
+
     /// After Stop or less access too.
     @Test func whatMayBeSavedStaysUnclear() async {
         for (id, end) in [("1", { computer.stop() }), ("2", { computer.endEntry(.reduced) })] {
@@ -111,7 +150,6 @@ struct EntryQueueTests {
 
     /// The switches, the lock and less access reach the queue.
     @Test func theAppConnectsTheRules() async {
-        final class Lock: @unchecked Sendable { var isLocked = false }
         let (lock, store) = (Lock(), FakeStore())
         let entries = Entries(store: store, defaults: MemoryDefaults())
         entries.connect(to: computer, isLocked: { lock.isLocked })

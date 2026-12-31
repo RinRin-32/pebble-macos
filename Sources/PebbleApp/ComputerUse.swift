@@ -80,6 +80,14 @@ final class ComputerUse {
     /// Saved apps that could not be offered in the window, by bundle id in
     /// small letters, and why. The Mac asks about them.
     private(set) var leftOut: [String: String] = [:]
+    /// Apps in the list that wait for the touch for more access, in small letters.
+    private(set) var pending: Set<String> = []
+    /// What the person changed, to notice it when a touch comes later: how often
+    /// everything was taken back, and how often each app was set.
+    @ObservationIgnored private var resets = 0
+    @ObservationIgnored private var changes: [String: Int] = [:]
+    private func mark(_ app: AppInfo) -> [Int] { [resets, changes[app.bundleID.lowercased(), default: 0]] }
+
     /// "On" from the file takes a touch. Switched on here, the person did it.
     private(set) var isOnConfirmed = false
     @ObservationIgnored private var hasShownSaved = false
@@ -150,6 +158,7 @@ final class ComputerUse {
     var isOn: Bool { preferences.computerUse && !preferences.isStopped }
 
     private func forgetConfirmed() {
+        resets += 1
         confirmed = [:]
         leftOut = [:]
         hasShownSaved = false
@@ -178,6 +187,7 @@ final class ComputerUse {
     /// Ends what is running and refuses every chat, also new ones, until the
     /// person switches computer use on again. Works with nothing listed too.
     func stop() {
+        resets += 1
         for job in waiting where job.isEntry { answer(job, .failure(Self.stopped)) }
         endEntry(Self.stopped)
         guard isOn else { return }
@@ -219,7 +229,8 @@ final class ComputerUse {
 
     /// Changes the list; nil means the Mac asks. More access for any of the
     /// apps takes one Touch ID for all, less takes none and holds at once.
-    /// False when the person did not confirm it.
+    /// False when the person did not confirm it. What was chosen for an app
+    /// while the touch was pending is newer, and stays.
     @discardableResult
     func setAccess(_ access: AppAccess?, _ apps: [AppInfo]) async -> Bool {
         // What can never be used can still be taken off the list.
@@ -228,7 +239,12 @@ final class ComputerUse {
         let isMore = apps.contains(where: { AppAccess.rank(access) > AppAccess.rank(preferences.access($0.bundleID)) })
         // From before the touch: an app put there meanwhile was not confirmed.
         let signers = isMore ? apps.map { signer($0.bundleID) } : []
+        let marks = apps.map(mark)
         if isMore {
+            let ids = Set(apps.map { $0.bundleID.lowercased() })
+            guard pending.isDisjoint(with: ids) else { return false }
+            pending.formUnion(ids)
+            defer { pending.subtract(ids) }
             let names = apps.count > 3 ? "\(apps.count) apps" : apps.map(\.name).formatted(.list(type: .and))
             let what =
                 switch access {
@@ -236,11 +252,13 @@ final class ComputerUse {
                 case .allowed: "let every chat use \(names)"
                 case nil, .never: "let chats ask to use \(names)"
                 }
-            guard await authenticator.confirm(what) else { return false }
+            guard await authenticator.confirm(what), zip(apps, marks).contains(where: { mark($0) == $1 }) else {
+                return false
+            }
             // The person is at the Mac and sees in Settings that it is on.
             if isOn { isOnConfirmed = true }
         }
-        for (i, app) in apps.enumerated() {
+        for (i, app) in apps.enumerated() where mark(app) == marks[i] {
             if isMore { set(access, app, confirmed: signers[i]) } else { set(access, app) }
         }
         push()
@@ -312,6 +330,7 @@ final class ComputerUse {
             onItsOwn = onItsOwn.filter { $0.app != app.bundleID.lowercased() }
         }
         let id = app.bundleID.lowercased()
+        changes[id, default: 0] += 1
         if access == nil || access == .never { confirmed[id] = nil }
         guard let access else { return }
         entry.access = access
@@ -338,12 +357,16 @@ final class ComputerUse {
     func setOnItsOwn(_ on: Bool, _ app: AppInfo, _ chat: ChatSession) async {
         let grant = grant(app, chat)
         guard on else {
+            changes[grant.app, default: 0] += 1
             onItsOwn.remove(grant)
             push()
             return
         }
         let reason = "let one chat do routine things in \(app.name) on its own"
-        guard await authenticator.confirm(reason), mayUse(app, chat), isActive(chat) else { return }
+        let before = mark(app)
+        guard await authenticator.confirm(reason), mark(app) == before, mayUse(app, chat), isActive(chat) else {
+            return
+        }
         onItsOwn.insert(grant)
         push()
     }
