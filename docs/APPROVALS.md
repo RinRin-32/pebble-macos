@@ -1,5 +1,9 @@
 # Who approves what
 
+This is about **computer use only**: an agent using apps on this Mac. Every other
+approval in pebble (commands, files, web, calendar and so on) keeps pebble's
+ordinary approve button, also in the window of this app.
+
 Two sides judge every action: pebble (its rules and its judge model) and this
 app. **The stricter one wins**, and neither can lower what the other said.
 
