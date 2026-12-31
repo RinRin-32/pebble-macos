@@ -3,7 +3,8 @@
 - Read `docs/SAFETY.md` and `docs/PROTOCOL.md` first. They win over convenience.
   A protocol change needs a change on pebble's side too: say so, don't just do it.
 - `PebbleProtocol`: wire types. `PebbleControl`: rules, screen and input, no UI.
-  `PebbleApp`: window, menu bar, settings, connection.
+  `PebbleApp`: window, menu bar, settings, connection, and in `Entries` calendar and
+  reminders: `EntryService` holds the rules, `EventKitStore` only does.
 - `swift build && swift test` before each commit. Swift 6 concurrency, no
   warnings. Keep decision logic free of macOS calls so it can be tested.
 - Never run a remote install script or add a binary without asking the person.

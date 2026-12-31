@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     let preferences: Preferences
     let computer: ComputerUse
+    let entries: Entries
     let connection: DeviceConnection
     let permissions: SystemPermissions
     let hasStopKey: Bool
@@ -80,8 +81,12 @@ struct SettingsView: View {
                 .font(.callout).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            EntrySettings(kind: .event, entries: entries)
+            EntrySettings(kind: .reminder, entries: entries)
+            if entries.access.hasEntries { EntryChangeSettings(entries: entries) }
         }
         .formStyle(.grouped)
+        .task { await entries.refresh() }
         .frame(width: 520, height: 640)
         .sheet(isPresented: $isAdding) { AddAppsView(preferences: preferences, computer: computer) }
     }

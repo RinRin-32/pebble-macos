@@ -154,10 +154,12 @@ struct ComputerUseTests {
         #expect(sent.frames.isEmpty && computer.active.isEmpty)
     }
 
-    @Test func calendarIsNotForTheMac() {
+    @Test func placesAndHomeAreNotForTheMac() {
         let computer = make(FakeControl())
-        computer.receive(request("1", .calendarList))
-        #expect(errors() == ["1": .unsupported])
+        for action in [Action.locationGet, .placesSearch, .homeList, .homeSet, .homeScene] {
+            computer.receive(request(action.rawValue, action))
+            #expect(errors()[action.rawValue] == .unsupported)
+        }
     }
 
     @Test func alwaysIsRememberedAndBlockedIsNeverAsked() async {

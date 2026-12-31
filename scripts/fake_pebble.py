@@ -10,6 +10,7 @@ to the Mac over the WebSocket of docs/PROTOCOL.md. Listens on localhost only.
 """
 
 import base64
+import datetime
 import hashlib
 import json
 import struct
@@ -34,7 +35,9 @@ PAGE = """<!doctype html><meta charset=utf-8><title>fake pebble</title>
 <button onclick="note(confirm('Really?'))">confirm</button><button onclick="note(prompt('Name?','x'))">prompt</button></p>
 <p>Chat <input id=chat value=chat-1 size=8> app <input id=app value=com.apple.calculator>
 <button onclick="ask('list_apps')">list_apps</button><button onclick="ask('observe')">observe</button>
-<button onclick="ask('click')">click</button><button onclick="ask('end')">end</button></p><p id=note></p><pre id=log></pre>
+<button onclick="ask('click')">click</button><button onclick="ask('end')">end</button></p>
+<p><button onclick="ask('calendar_list')">calendar_list</button><button onclick="ask('calendar_events')">calendar_events</button>
+<button onclick="ask('reminder_lists')">reminder_lists</button><button onclick="ask('reminder_items')">reminder_items</button></p><p id=note></p><pre id=log></pre>
 <script>
 const $=i=>document.getElementById(i), note=t=>$('note').textContent=t;
 const media=c=>navigator.mediaDevices.getUserMedia(c).then(s=>{note('got '+s.getTracks()[0].label);s.getTracks().forEach(t=>t.stop())},e=>note(e.name));
@@ -99,6 +102,9 @@ class Handler(BaseHTTPRequestHandler):
         params = {"app": body["app"], "screenshot": True} if body["action"] == "observe" else {}
         if body["action"] == "click":
             params = {"capture_id": "demo", "ref": "e1", "reason": "It sends a message."}
+        if body["action"] == "calendar_events":
+            today = datetime.date.today()
+            params = {"start": today.isoformat(), "end": (today + datetime.timedelta(7)).isoformat()}
         frame = {
             "type": "request",
             "id": str(uuid.uuid4()),

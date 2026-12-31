@@ -25,10 +25,15 @@ small servers on localhost.
 | 3 only the allowed app's window | `aCaptureWorksOnce`, `aChangeIsStaleAndNothingIsSent`, `findingTheWindow`, `onlyThePictureOfThisWindow`, `partsOfOtherProcessesAndFilePanels`, `shortcutsUseTheMenuButOnlyTheAppsOwn`, `contextMenusDoNotReachOtherApps`, `whatChangesDuringTheSearchStopsTheClick`, `onlyTheAppsOwnWindowIsPhotographed`, `hiddenWindowsAreListedToo`, `openingFollowsTheRulesOfTheApp`, `aStopBeforeOrAfterOpening`, `onlyTheAppThatWasMeantIsOpened`, `aMenuEntryThatChangesBeforeItIsUsed` |
 | 4 Stop | `stopHoldsForEveryChatUntilSwitchedOnAgain`, `stopWorksWithNothingListed`, `stopInTheMiddleOfALongText`, `stopWhileAskingBeatsTheAnswer`, `whatWasSeenBeforeAStopDoesNotCountAfterIt`, `theGateIsAskedBeforeEveryKindOfEvent`, `preferencesSurviveARestart` |
 | 5 visible while active | `LivePanelTests`, `theMenuBarShowsAnActiveChatWithStop`, `anEmptyIDIsNoRequest`, `aLostConnectionEndsTheChats` |
-| 6 locked screen | `aLockedScreen`, `whenTheScreenCountsAsLocked` |
+| 6 locked screen | `aLockedScreen`, `nothingWhileTheScreenIsLocked`, `whenTheScreenCountsAsLocked` |
 | 7 passwords | `passwordsAreNeverRead`, `fieldsThatDoNotSayWhatTheyAreHideTheirValue`, `aButtonWithoutASubroleHidesItsValue`, `whatCannotBeReadIsNotMissing` |
 | 8 never pebble itself | `alwaysIsRememberedAndBlockedIsNeverAsked`, `pebblesPageIsBlocked`, `aPageThatAppearsBeforeTheClick`, `aWindowThatCannotBeSearchedIsNotUsed`, `pebbleBelowAnyElement`, `aPageThatAppearsWhileReading`, `developerToolsStayClosed`, `anotherAddressStartsClean` |
 | 9 https only | `accepts`, `refuses`, `neverFollowsARedirectWithTheCookie`, `cookieOfThisHostOnly` |
+| 4 Stop and the calendar | `worksWithComputerUseOffAndStopped`, `stopEndsReadingAtOnce`, `switchingComputerUseOffLeavesItAlone` |
+| 10 calendar and reminders off at first | `offAtFirstAndMacOSIsNotAsked`, `macOSAsksWhenOneIsSwitchedOn`, `everythingIsOffAtFirst`, `oneSwitchDoesNotOpenTheOther`, `onlyPickedCalendarsAreVisible`, `offersOnlyWhatIsOnAndAllowed`, `anotherAddressStartsClean` |
+| 11 only what was approved | `changesOnlyWhatWasApproved`, `notesAndLocationAreCompared`, `readingOnlyRefusesEveryChange`, `unknownParamsAreRefused`, `reminders` |
+| 12 other people, repeating events | `refusesWhatIsNotOurs`, `otherPeopleAreSeen`, `onlyTheOneOccurrence` |
+| 13 what may be saved | `stopWaitsForWhatMayBeSaved`, `theChatIsCalledStoppedAfterTheAnswer`, `lessAccessWaitsForWhatMayBeSaved`, `nothingIsSavedAfterACancel` |
 
 ## By hand
 
@@ -76,3 +81,8 @@ touching any app.
 13. Start a long text into a test app and lock the screen: the text stops, the
     answer is `locked`, and so is a look. After unlocking a new look works, and
     nothing was typed in between.
+14. Calendar and reminders, with a calendar and a list made for the test: switch
+    one on in Settings, macOS asks. Pick only the test calendar. `calendar_list`
+    and `calendar_events` of the fake pebble show nothing else, also with computer
+    use off. Without the permission Settings leads to System Settings, and after
+    allowing it there the calendars appear without a restart.

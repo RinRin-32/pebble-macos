@@ -34,6 +34,10 @@
 	<string>For voice mode and voice messages in pebble.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>To show something to pebble in voice mode.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>So that pebble can see the calendars you pick, and change events after you approve it.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>So that pebble can see the reminder lists you pick, and change reminders after you approve it.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<!-- http://localhost only; the app refuses every other http address. -->

@@ -231,10 +231,13 @@ struct DeviceConnectionTests {
         connection.update(address: pebble.address, cookie: "old")
         #expect(await eventually { connection.state == .connected })
 
+        let entries = Entries(store: FakeStore(), defaults: MemoryDefaults())
+        entries.access = Access(calendar: true, changes: true, calendarIDs: ["home"])
         let other = try #require(PebbleAddress("http://localhost:1"))
-        await AddressChange.run(to: other, computer: computer, connection: connection, store: store)
+        await AddressChange.run(to: other, computer: computer, entries: entries, connection: connection, store: store)
         #expect(await store.httpCookieStore.allCookies().isEmpty)
         #expect(connection.state == .signedOut && preferences.address == other)
         #expect(control.settings?.pebbleOrigin == "http://localhost:1")
+        #expect(entries.access == Access())
     }
 }

@@ -37,7 +37,7 @@ struct SavedApps: Equatable {
 }
 
 /// Runs pebble's requests one at a time, and holds the switch, Stop and the
-/// app lists. `PebbleControl` checks the same rules again before each event.
+/// app lists of computer use. Calendar and reminders only share the queue. `PebbleControl` checks the same rules again before each event.
 @MainActor @Observable
 final class ComputerUse {
     struct ActiveChat: Equatable, Identifiable {
@@ -57,6 +57,10 @@ final class ComputerUse {
     private(set) var live: LiveView?
 
     @ObservationIgnored var send: (AppFrame) -> Void = { _ in }
+    /// Answers calendar and reminder requests, with rules of its own.
+    @ObservationIgnored var handleEntry: @Sendable (DeviceRequest) async -> Result<JSONValue, DeviceError> = { _ in
+        .failure(DeviceError(.unsupported, "This Mac does not offer that."))
+    }
     /// Shows the question, with "Always" only when the last value is true.
     /// Answers `no` when its task is cancelled.
     @ObservationIgnored var askPerson: (AppInfo, ChatSession, Bool) async -> AccessChoice = { _, _, _ in .init(.no) }
@@ -97,6 +101,12 @@ final class ComputerUse {
         var answered = false
         var task: Task<Void, Never>?
         var timer: Task<Void, Never>?
+        /// Why a change in the calendar was ended. It may be saved already, so
+        /// the answer waits until that is known.
+        var ended: DeviceError?
+        /// Chats to call stopped once that is known.
+        var stopsChat = false
+        var isEntry: Bool { request.action.entryKind != nil }
         init(_ request: DeviceRequest, isOwnEnd: Bool = false) {
             self.request = request
             self.isOwnEnd = isOwnEnd
@@ -155,26 +165,46 @@ final class ComputerUse {
         push()
         guard !on else { return }
         active = []
-        if let running, !running.isOwnEnd, running.request.action.acts {
+        if let running, !running.isEntry, running.request.action.acts {
             let error = DeviceError(.failed, "Computer use was switched off; the action may have been done.")
             answer(running, .failure(error))
         }
-        answerAll(DeviceError(.off, "Computer use is switched off on the Mac."))
+        answerComputer(DeviceError(.off, "Computer use is switched off on the Mac."))
     }
 
     /// Ends what is running and refuses every chat, also new ones, until the
     /// person switches computer use on again. Works with nothing listed too.
     func stop() {
+        endEntry(Self.stopped)
+        for job in waiting where job.isEntry { answer(job, .failure(Self.stopped)) }
         guard isOn else { return }
         preferences.isStopped = true
         onItsOwn = []
         push()
         let jobs = [running].compactMap { $0 } + waiting
-        let waitingChats = jobs.filter { !$0.answered && !$0.isOwnEnd }.map(\.request.session.id)
+        let waitingChats = jobs.filter { !$0.answered && !$0.isOwnEnd && !$0.isEntry }.map(\.request.session.id)
         let chats = Set(active.map(\.id) + waitingChats).sorted()
         active = []
-        answerAll(Self.stopped)
-        for chat in chats { send(.stopped(chat: chat)) }
+        answerComputer(Self.stopped)
+        for chat in chats {
+            // Pebble would take it as the answer to the change.
+            if let running, running.ended != nil, running.request.session.id == chat {
+                running.stopsChat = true
+            } else {
+                send(.stopped(chat: chat))
+            }
+        }
+    }
+
+    /// Ends the calendar or reminder request that is running, if there is one.
+    func endEntry(_ error: DeviceError) {
+        guard let running, running.isEntry, !running.answered else { return }
+        if running.request.action.acts {
+            running.ended = error
+            running.task?.cancel()
+        } else {
+            answer(running, .failure(error))
+        }
     }
 
     /// Why no one can allow this app.
@@ -392,6 +422,13 @@ final class ComputerUse {
             let job = waiting.removeFirst()
             if job.answered { continue }
             running = job
+            if job.isEntry {
+                job.task = Task { [weak self, handleEntry] in
+                    let result = await handleEntry(job.request)
+                    self?.finished(job, result)
+                }
+                return
+            }
             if !job.isOwnEnd { note(job.request) }
             job.task = Task { [weak self] in
                 if let self, !hasShownSaved, needsConfirmation, job.request.action != .end { await confirmSaved() }
@@ -418,11 +455,16 @@ final class ComputerUse {
             onItsOwn = onItsOwn.filter { $0.chat != job.request.session.id }
             push()
         }
-        if !job.answered, case .success(let data) = result {
+        if !job.answered, !job.isEntry, case .success(let data) = result {
             noteUse(job.request)
             noteLive(job.request, data)
         }
-        answer(job, result)
+        if let ended = job.ended, case .failure = result {
+            answer(job, .failure(ended))
+        } else {
+            answer(job, result)
+        }
+        if job.stopsChat { send(.stopped(chat: job.request.session.id)) }
         running = nil
         runNext()
     }
@@ -467,10 +509,11 @@ final class ComputerUse {
     private func refusal(_ request: DeviceRequest) -> DeviceError? {
         switch request.action {
         case .listApps, .check, .open, .observe, .click, .type, .key, .scroll, .end: mayRun()
-        // No `default`: a new action has to be sorted in here.
         case .calendarList, .calendarEvents, .calendarCreate, .calendarUpdate, .calendarDelete, .reminderLists,
-            .reminderItems, .reminderCreate, .reminderComplete, .locationGet, .placesSearch, .homeList, .homeSet,
-            .homeScene:
+            .reminderItems, .reminderCreate, .reminderComplete:
+            nil
+        // No `default`: a new action has to be sorted in here.
+        case .locationGet, .placesSearch, .homeList, .homeSet, .homeScene:
             DeviceError(.unsupported, "This Mac does not offer \(request.action.rawValue).")
         }
     }
@@ -487,9 +530,11 @@ final class ComputerUse {
         control?.update(settings)
     }
 
-    private func answerAll(_ error: DeviceError) {
-        for job in [running].compactMap({ $0 }) + waiting where !job.isOwnEnd { answer(job, .failure(error)) }
-        waiting = waiting.filter(\.isOwnEnd)
+    /// Everything of computer use; calendar and reminders go on.
+    private func answerComputer(_ error: DeviceError) {
+        let jobs = [running].compactMap { $0 } + waiting
+        for job in jobs where !job.isOwnEnd && !job.isEntry { answer(job, .failure(error)) }
+        waiting = waiting.filter { $0.isOwnEnd || $0.isEntry }
     }
 
     /// Sends one answer per request, the first one.
