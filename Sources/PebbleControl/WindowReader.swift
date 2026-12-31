@@ -192,6 +192,20 @@ enum Reading {
         return text(node.value(kAXValueAttribute)) ?? ""
     }
 
+    /// How many characters typing would replace; nil if it cannot be told.
+    /// `focusFirst`: the field does not have the keyboard yet. Giving it to a
+    /// field of one line often marks all of it.
+    static func selected(_ node: some UINode, role: String, focusFirst: Bool) -> Int? {
+        if role == "AXTextArea" || !focusFirst,
+            let range = node.value(kAXSelectedTextRangeAttribute) as? CFRange, range.length >= 0
+        {
+            return range.length
+        }
+        // More than there is cannot be marked.
+        return (node.value(kAXNumberOfCharactersAttribute) as? NSNumber)?.intValue
+            ?? (node.value(kAXValueAttribute) as? String)?.utf16.count
+    }
+
     /// Text and numbers, cut to a readable length; nil if there is none.
     static func text(_ value: Any?) -> String? {
         let text: String

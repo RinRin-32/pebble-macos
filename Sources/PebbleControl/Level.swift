@@ -21,6 +21,8 @@ public struct Facts: Equatable, Sendable {
         var isTab = false
         /// A search field.
         var isSearch = false
+        /// How many characters typing would replace; nil if it cannot be told.
+        var selected: Int? = 0
     }
 
     /// Title of the window.
@@ -29,6 +31,8 @@ public struct Facts: Equatable, Sendable {
     var parts: [Part] = []
     /// The window is a dialog, or shows one.
     var dialog = false
+    /// The buttons in dialogs; nil if the window could not be read completely.
+    var dialogButtons: [String]? = []
     /// The window shows web pages.
     var pages = false
     /// Typed text goes out as keys, not straight into the field.
@@ -41,6 +45,8 @@ public struct Facts: Equatable, Sendable {
 
 struct Judgement: Equatable, Sendable {
     var level: Level
+    /// Harmless enough for a chat on Auto; less than routine.
+    var auto = false
     /// What will happen, in our words: `Click “Send”`.
     var summary: String
     /// Text that will be typed.
@@ -55,8 +61,17 @@ enum Judge {
     /// Names that are not known do no harm in there.
     static let harmless: Set<String> = ["com.apple.calculator"]
 
+    /// More marked characters than this are a loss.
+    static let few = 10
+
     static func judge(_ act: Act, _ facts: Facts, app: String) -> Judgement {
         let app = app.lowercased()
+        var judgement = level(act, facts, app)
+        judgement.auto = judgement.level == .routine && auto(act, facts, app)
+        return judgement
+    }
+
+    private static func level(_ act: Act, _ facts: Facts, _ app: String) -> Judgement {
         switch act {
         case .click(_, let button, let count):
             let verb = button == .right ? "Right-click" : count > 1 ? "Double-click" : "Click"
@@ -85,13 +100,20 @@ enum Judge {
         // A double click opens things, except in text, where it marks a word.
         // In the Finder a name is text as well.
         if count > 1, !harmless.contains(app), !isText(first) || app == "com.apple.finder" { return .sensitive }
-        return facts.parts.map { press($0, app) }.max() ?? .sensitive
+        return facts.parts.map { press($0, facts, app) }.max() ?? .sensitive
     }
 
     /// Pressing one element.
-    private static func press(_ part: Facts.Part, _ app: String) -> Level {
+    private static func press(_ part: Facts.Part, _ facts: Facts, _ app: String) -> Level {
         // A click into a text field only moves the cursor.
-        if isText(part) || Words.isWayOut(part.label) && pressable.contains(part.role) { return .routine }
+        if isText(part) { return .routine }
+        if Words.isWayOut(part.label), pressable.contains(part.role) {
+            // Next to Cancel, Close does something else, such as closing without saving.
+            let others = facts.dialogButtons?.contains { Words.isWayOut($0) && !Words.isClose($0) } ?? true
+            return part.inDialog && Words.isClose(part.label) && others ? .sensitive : .routine
+        }
+        // There it moves, renames or deletes files.
+        if app == "com.apple.finder", Words.isUndo(part.label) { return .sensitive }
         if Words.isSensitive(part.label) || app == "com.apple.finder" && Words.opens(part.label) { return .sensitive }
         // Any other button in a dialog may be the one that confirms.
         if part.inDialog { return .sensitive }
@@ -106,7 +128,7 @@ enum Judge {
     }
 
     private static func type(_ text: String, _ facts: Facts, _ app: String) -> Level {
-        guard let field = facts.parts.first else { return .sensitive }
+        guard let field = facts.parts.first, !loses(field) else { return .sensitive }
         if text.contains(where: \.isNewline) {
             // Put into a text area it is text. As a key, or in one line, it may send.
             return isArea(field) && (!facts.asKeys || editors.contains(app)) ? .routine : .sensitive
@@ -118,42 +140,50 @@ enum Judge {
     private static func key(_ combo: KeyCombo, _ facts: Facts, _ app: String) -> Level {
         let field = facts.parts.first
         let finder = app == "com.apple.finder"
-        if let menu = facts.menu, Words.isSensitiveEntry(menu) || finder && Words.opens(menu) { return .sensitive }
+        if let menu = facts.menu {
+            // In an editor undo only takes back what was written.
+            let known = Words.isSensitiveEntry(menu) && !(editors.contains(app) && Words.takesBack(menu))
+            if known || finder && (Words.opens(menu) || Words.isUndo(menu)) { return .sensitive }
+        }
         let shortcut = !combo.modifiers.isDisjoint(with: [.command, .control, .option])
         let writing = field.map(isText) ?? false
+        let changing = writing && field.map(loses) == false
         let calm = harmless.contains(app) && !facts.dialog
         switch combo.key {
         case "return":
             if shortcut { return .sensitive }
-            if calm || field.map(isArea) == true && editors.contains(app) { return .routine }
+            if calm || field.map(isArea) == true && editors.contains(app) && changing { return .routine }
             // The button gets it only if nothing else takes the key: a text
             // field may send, and a web page does what it likes.
             let isFree = field.map { !writing && !$0.inPage } ?? !facts.pages
             if isFree, let button = facts.defaultButton {
-                return press(.init(role: "AXButton", label: button, inDialog: facts.dialog), app)
+                return press(.init(role: "AXButton", label: button, inDialog: facts.dialog), facts, app)
             }
             return field?.isSearch == true && !facts.dialog ? .routine : .sensitive
         case "space" where !shortcut:
-            if writing { return .routine }
-            return field.map { press($0, app) } ?? .sensitive
-        case "delete", "forwarddelete": return writing || calm && !shortcut ? .routine : .sensitive
+            if writing { return changing ? .routine : .sensitive }
+            return field.map { press($0, facts, app) } ?? .sensitive
+        case "delete", "forwarddelete": return changing || calm && !shortcut ? .routine : .sensitive
+        // In a text area it is a character.
+        case "tab" where !shortcut && field.map(isArea) == true: return changing ? .routine : .sensitive
         default: break
         }
         if !shortcut {
             if KeyCombo.named[combo.key] != nil { return moving.contains(combo.key) ? .routine : .sensitive }
-            return writing || calm ? .routine : .sensitive
+            return changing || calm && !writing ? .routine : .sensitive
         }
-        // These open what is selected.
-        if finder, combo.modifiers.contains(.command), ["o", "down"].contains(combo.key) { return .sensitive }
+        // These open what is selected, and undo moves and deletes files.
+        if finder, combo.modifiers.contains(.command), ["o", "down", "z"].contains(combo.key) { return .sensitive }
         // An app can put anything on a usual shortcut, so its name decides.
         if let menu = facts.menu {
-            return Words.isHarmlessEntry(menu) || writing && Words.marksText(menu) ? .routine : .sensitive
+            return Words.isHarmlessEntry(menu) || changing && Words.cuts(menu) ? .routine : .sensitive
         }
         let main = combo.modifiers.subtracting(.shift)
         if main == .command {
-            return editing.contains(combo.key) || writing && marking.contains(combo.key) ? .routine : .sensitive
+            let marks = writing && marking.contains(combo.key) || changing && combo.key == "x"
+            return editing.contains(combo.key) || marks ? .routine : .sensitive
         }
-        if main == .control { return combo.key == "tab" || writing && !combo.isNamed ? .routine : .sensitive }
+        if main == .control { return combo.key == "tab" || changing && !combo.isNamed ? .routine : .sensitive }
         return main == .option && writing && moving.contains(combo.key) ? .routine : .sensitive
     }
 
@@ -166,13 +196,61 @@ enum Judge {
     private static let editing: Set<String> = [
         "a", "c", "f", "g", "z", "n", "t", "s", "w", "+", "-", "=", "0", "left", "right", "up", "down",
     ]
-    /// With command, in text. Cutting elsewhere can take away what is selected.
-    private static let marking: Set<String> = ["b", "i", "u", "x"]
+    /// With command, in text.
+    private static let marking: Set<String> = ["b", "i", "u"]
+
+    // MARK: Auto
+
+    /// Whether a routine act may run in a chat on Auto without asking: only
+    /// what is listed here. What an app or page can put behind a harmless name
+    /// or role stays out.
+    private static func auto(_ act: Act, _ facts: Facts, _ app: String) -> Bool {
+        if case .scroll = act { return true }
+        guard !facts.pages, !facts.dialog, facts.parts.allSatisfy({ !$0.inPage && !$0.inDialog && !$0.secure })
+        else { return false }
+        let field = facts.parts.first
+        let calm = harmless.contains(app)
+        switch act {
+        case .click(let place, .left, 1):
+            // At a point in a text there could be a link.
+            let byRef = if case .ref = place { true } else { false }
+            return field != nil
+                && facts.parts.allSatisfy { part in
+                    guard !part.inRow else { return false }
+                    if isText(part) { return byRef && isPlainField(part) }
+                    return part.isTab || part.role == "AXButton" && (calm || Words.isAuto(part.label))
+                }
+        case .click, .scroll: return false
+        case .type: return field.map { isEditor($0, app) || calm && !isText($0) } ?? false
+        case .key(let combo):
+            if let menu = facts.menu { return Words.isAuto(menu) }
+            guard let field, combo.modifiers.isSubset(of: .shift) else { return false }
+            if calm, !isText(field) { return ["return", "delete"].contains(combo.key) || !combo.isNamed }
+            if moving.contains(combo.key) {
+                // Up and down can change a number or pick a suggestion in a field of one line.
+                let moves =
+                    ["left", "right", "home", "end"].contains(combo.key)
+                    || isArea(field) && ["up", "down", "pageup", "pagedown"].contains(combo.key)
+                return moves && combo.modifiers.isEmpty && isPlainField(field)
+            }
+            let writes = !combo.isNamed || combo.key == "space" || combo.key == "return" && isArea(field)
+            return writes && isEditor(field, app)
+        }
+    }
+
+    /// Not one that opens a list, and not the name of something in a list.
+    private static func isPlainField(_ part: Facts.Part) -> Bool {
+        isText(part) && part.role != "AXComboBox" && !part.inRow
+    }
+    /// A text of Notes or TextEdit in which typing replaces nothing.
+    private static func isEditor(_ part: Facts.Part, _ app: String) -> Bool {
+        editors.contains(app) && isPlainField(part) && part.selected == 0
+    }
 
     // MARK: Roles and names
 
     /// A harmless name counts only on these, not on boxes and pictures.
-    private static let pressable: Set<String> = [
+    static let pressable: Set<String> = [
         "AXButton", "AXLink", "AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXCheckBox", "AXRadioButton",
         "AXDisclosureTriangle", "AXStaticText", "AXMenuBarItem",
     ]
@@ -184,7 +262,9 @@ enum Judge {
     /// name. Not pictures: they are often buttons.
     private static let selecting: Set<String> = ["AXStaticText", "AXCell"]
 
-    private static func isText(_ part: Facts.Part) -> Bool { Reading.textRoles.contains(part.role) && !part.secure }
+    /// Whether a change would replace more than a few characters.
+    private static func loses(_ part: Facts.Part) -> Bool { isText(part) && (part.selected ?? .max) > few }
+    static func isText(_ part: Facts.Part) -> Bool { Reading.textRoles.contains(part.role) && !part.secure }
     /// A text area of the Mac, not of a web page.
     private static func isArea(_ part: Facts.Part) -> Bool { part.role == "AXTextArea" && !part.inPage && !part.secure }
 
@@ -223,6 +303,10 @@ enum Words {
         "login", "logout", "regist", "authori", "allow", "approv", "grant", "accept", "agree", "consent",
         "confirm", "install", "enabl", "disabl", "deactivat", "activat", "password", "unlock", "merg", "deploy",
         "execut",
+        // The Mac and its disks
+        "eject", "restart",
+        // Mail and people
+        "archiv",
         // The clipboard may hold anything.
         "paste", "pasting",
     ]
@@ -231,7 +315,8 @@ enum Words {
         "pay", "pays", "paying", "buy", "buying", "sell", "bid", "book", "booking", "get", "bin", "call", "dial",
         "join", "run", "yes", "ok", "okay", "sign in", "sign up", "sign out", "sign here", "sign and",
         "sign document", "log in", "log out", "check out", "reply all", "clear all", "clear history", "don t save",
-        "cancel subscription", "cancel order", "create account", "turn off", "turn on",
+        "shut down", "shutdown", "block", "blocking", "mark as spam", "mark as junk", "move to spam", "move to junk",
+        "report spam", "report junk", "cancel subscription", "cancel order", "create account", "turn off", "turn on",
     ]
     private static let japanese = [
         "送信", "送る", "送付", "転送", "返信", "投稿", "ポスト", "公開", "共有", "シェア", "ツイート", "アップロード", "招待",
@@ -240,6 +325,8 @@ enum Words {
         "削除", "消去", "消す", "捨て", "ゴミ箱", "ごみ箱", "破棄", "初期化", "リセット", "保存しない", "置き換え", "上書き",
         "退会", "解約", "解除",
         "ログイン", "サインイン", "ログアウト", "サインアウト", "登録", "署名", "許可", "承認", "同意", "承諾", "確認", "確定",
+        "取り出す", "取り出し", "システム終了", "シャットダウン", "再起動", "アーカイブ", "ブロック", "迷惑メールに", "迷惑メールとして",
+        "スパムに", "スパムとして",
         "実行", "インストール", "有効に", "無効に", "パスワード", "はい", "okする", "ペースト", "貼り付け",
     ]
     /// Exactly these leave a dialog without doing anything.
@@ -277,7 +364,9 @@ enum Words {
     /// Menu entries that are harmless, besides those that are as buttons.
     private static let entries: Set<String> = [
         "save", "close window", "close tab", "bigger", "smaller", "make text bigger", "make text smaller",
-        "use selection for find", "jump to selection", "new finder window", "new viewer window",
+        "show fonts", "hide fonts", "use selection for find", "jump to selection", "new finder window",
+        "new viewer window",
+        "ボールド", "イタリック", "アンダーライン", "フォントパネルを表示", "フォントパネルを隠す", "実際のサイズ",
         "保存", "ウインドウを閉じる", "タブを閉じる", "次を検索", "前を検索", "大きく", "小さく", "選択部分を検索に使用",
     ]
 
@@ -291,12 +380,32 @@ enum Words {
     /// "Undo Typing" says what it takes back.
     static func isHarmlessEntry(_ title: String) -> Bool {
         let words = plain(title)
-        return isHarmless(title) || entries.contains(words)
-            || ["undo ", "redo ", "取り消す ", "やり直す "].contains(where: words.hasPrefix)
+        return isHarmless(title) || entries.contains(words) || isUndo(title)
+    }
+
+    static func isUndo(_ title: String) -> Bool { takesBack(title) || begins(title, with: ["redo", "やり直す"]) }
+    static func takesBack(_ title: String) -> Bool { begins(title, with: ["undo", "取り消す"]) }
+
+    private static func begins(_ title: String, with words: [String]) -> Bool {
+        let title = plain(title)
+        return words.contains { title == $0 || title.hasPrefix($0 + " ") }
+    }
+
+    /// Closing, which may come with a question of its own.
+    static func isClose(_ label: String) -> Bool {
+        ["close", "close button", "閉じる", "クローズボタン"].contains(plain(label))
+    }
+
+    /// Harmless enough for a chat on Auto: back, search and zoom.
+    static func isAuto(_ label: String) -> Bool {
+        [
+            "back", "go back", "search", "find", "zoom", "zoom in", "zoom out", "actual size",
+            "戻る", "検索", "拡大", "縮小", "実際のサイズ",
+        ].contains(plain(label))
     }
 
     /// Cutting takes away what is selected, so only in text.
-    static func marksText(_ title: String) -> Bool { ["cut", "カット"].contains(plain(title)) }
+    static func cuts(_ title: String) -> Bool { ["cut", "カット"].contains(plain(title)) }
 
     /// In the Finder this can start any app or script.
     static func opens(_ label: String) -> Bool {

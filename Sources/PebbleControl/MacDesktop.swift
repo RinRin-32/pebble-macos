@@ -240,8 +240,11 @@ public actor WindowDesktop<System: MacSystem>: Desktop {
         try reader.read(target.window)
         let now = Array(reader.seen.values)
         var facts = Facts(window: target.title)
-        facts.dialog =
-            now.contains(where: \.inDialog) || target.window.bool(kAXModalAttribute) == true
+        let isModal = target.window.bool(kAXModalAttribute) == true
+        facts.dialog = now.contains(where: \.inDialog) || isModal
+        facts.dialogButtons =
+            reader.more
+            ? nil : now.filter { ($0.inDialog || isModal) && Judge.pressable.contains($0.role) }.map(\.name).sorted()
         facts.pages = !target.pages.found.isEmpty
         facts.defaultButton = target.window.node(kAXDefaultButtonAttribute).map {
             Reading.label($0, role: kAXButtonRole)
@@ -253,9 +256,17 @@ public actor WindowDesktop<System: MacSystem>: Desktop {
             let subrole = node.string(kAXSubroleAttribute)
             return Facts.Part(
                 role: role, label: Reading.label(node, role: role), secure: Reading.isSecure(node),
-                inPage: known?.inPage ?? facts.pages, inDialog: known?.inDialog ?? facts.dialog,
+                inPage: known?.inPage ?? facts.pages, inDialog: isModal || known?.inDialog ?? facts.dialog,
                 inRow: known?.inRow ?? false, isTab: subrole == "AXTabButton",
                 isSearch: subrole == kAXSearchFieldSubrole)
+        }
+
+        func writable(_ node: Node, focusFirst: Bool = false) throws -> Facts.Part {
+            var part = try part(node)
+            if Judge.isText(part) {
+                part.selected = Reading.selected(node, role: part.role, focusFirst: focusFirst)
+            }
+            return part
         }
 
         switch act {
@@ -288,12 +299,13 @@ public actor WindowDesktop<System: MacSystem>: Desktop {
         case .type(_, let ref):
             facts.asKeys = !steps.contains { if case .insert = $0 { true } else { false } }
             if let ref {
-                facts.parts = [try part(find(ref, target).node)]
+                let focusFirst = if case .focus? = steps.first { true } else { false }
+                facts.parts = [try writable(find(ref, target).node, focusFirst: focusFirst)]
             } else if let focus = focus(of: target) {
-                facts.parts = [try part(focus)]
+                facts.parts = [try writable(focus)]
             }
         case .key:
-            if let focus = focus(of: target) { facts.parts = [try part(focus)] }
+            if let focus = focus(of: target) { facts.parts = [try writable(focus)] }
             if case .menu(let item, _, _)? = steps.first { facts.menu = item.node.string(kAXTitleAttribute) ?? "" }
         case .scroll: break
         }

@@ -61,6 +61,9 @@ public struct AXNode: UINode, @unchecked Sendable {
             case .cgSize:
                 var size = CGSize.zero
                 return AXValueGetValue(value, .cgSize, &size) ? size : nil
+            case .cfRange:
+                var range = CFRange()
+                return AXValueGetValue(value, .cfRange, &range) ? range : nil
             case .axError:
                 var error = AXError.failure
                 AXValueGetValue(value, .axError, &error)

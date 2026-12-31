@@ -106,7 +106,7 @@ while let line = readLine() {
         ])
         let data = await send(
             .check, ["action": .string(isKey ? "key" : "click"), "level": .string("routine"), "params": params])
-        print(data?["level"]?.string ?? "", data?["label"]?.string ?? "")
+        print(data?["level"]?.string ?? "", data?["label"]?.string ?? "", data?["auto"] == .bool(true) ? "(auto)" : "")
     case "quit": exit(0)
     default: print(help)
     }
