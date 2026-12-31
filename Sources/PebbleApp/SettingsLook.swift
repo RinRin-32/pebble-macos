@@ -76,7 +76,7 @@ struct SettingsRow<Icon: View, Control: View>: View {
         HStack(spacing: 12) {
             icon
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: title).fontWeight(.medium)
+                Text(verbatim: title).fontWeight(.medium).lineLimit(2).help(Text(verbatim: title))
                 if let note { Text(verbatim: note).font(.callout).foregroundStyle(.secondary) }
                 if let warning { Text(verbatim: warning).font(.callout).foregroundStyle(Color.warning) }
             }

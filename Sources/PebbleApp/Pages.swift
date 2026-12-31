@@ -2,7 +2,7 @@ import SwiftUI
 
 /// First run, and "Change address".
 struct AddressForm: View {
-    @State var text: String
+    @Binding var text: String
     let save: (PebbleAddress) -> Void
     @State private var wrong = false
 
@@ -34,13 +34,14 @@ struct AddressForm: View {
 
 struct WelcomePage: View {
     let save: (PebbleAddress) -> Void
+    @State private var address = ""
 
     var body: some View {
         VStack(spacing: 16) {
             Text("Where is your pebble?").font(.title2.bold())
             Text("Enter the address you use in the browser. You log in on the next page.")
                 .foregroundStyle(.secondary)
-            AddressForm(text: "", save: save).frame(maxWidth: 420)
+            AddressForm(text: $address, save: save).frame(maxWidth: 420)
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -34,6 +34,8 @@ struct SettingsView: View {
     let hasStopKey: Bool
     let saveAddress: (PebbleAddress) -> Void
     @State var section = SettingsSection.general
+    /// What is typed but not saved stays when another section is shown.
+    @State private var typedAddress: String?
 
     var body: some View {
         HStack(spacing: 0) {
@@ -42,7 +44,7 @@ struct SettingsView: View {
             page.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .ignoresSafeArea()
-        .frame(minWidth: 720, minHeight: 480)
+        .frame(minWidth: 750, minHeight: 480)
         .task { await entries.refresh() }
     }
 
@@ -75,7 +77,7 @@ struct SettingsView: View {
         }
         // Room for the window's buttons.
         .padding(.top, 48).padding(.horizontal, 12)
-        .frame(width: 236)
+        .frame(width: 266)
         .background(Color.card)
         .onMoveCommand { direction in
             if direction == .up { section = section.moved(by: -1) }
@@ -95,7 +97,11 @@ struct SettingsView: View {
 
     @ViewBuilder private var page: some View {
         switch section {
-        case .general: GeneralSettings(preferences: preferences, connection: connection, saveAddress: saveAddress)
+        case .general:
+            GeneralSettings(
+                address: Binding(
+                    get: { typedAddress ?? preferences.address?.url.absoluteString ?? "" }, set: { typedAddress = $0 }),
+                connection: connection, saveAddress: saveAddress)
         case .computer:
             ComputerSettings(
                 preferences: preferences, computer: computer, permissions: permissions, hasStopKey: hasStopKey)
@@ -106,14 +112,14 @@ struct SettingsView: View {
 }
 
 private struct GeneralSettings: View {
-    let preferences: Preferences
+    @Binding var address: String
     let connection: DeviceConnection
     let saveAddress: (PebbleAddress) -> Void
 
     var body: some View {
         SettingsPage(title: "General", note: "Which pebble this Mac belongs to.") {
             SettingsCard(title: "Address", note: "Your login is sent only to this address.") {
-                AddressForm(text: preferences.address?.url.absoluteString ?? "", save: saveAddress).padding(16)
+                AddressForm(text: $address, save: saveAddress).padding(16)
             }
             SettingsCard {
                 SettingsRow("Connection", note: connection.state.text) {
@@ -162,6 +168,7 @@ private struct ComputerSettings: View {
                             Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(Color.moss)
                         } else {
                             Button("Open System Settings…") { permissions.openSettings(kind) }
+                                .accessibilityLabel("Open System Settings for \(kind.rawValue)")
                         }
                     }
                 }

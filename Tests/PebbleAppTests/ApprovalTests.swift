@@ -119,6 +119,21 @@ struct ApprovalTests {
         #expect(touch.reasons.count == 2)
     }
 
+    @Test func lessAccessDuringTheTouchFromTheMenuStays() async {
+        computer.receive(request("1", app: app.bundleID))
+        #expect(await eventually { !computer.active.isEmpty })
+        await computer.setAccess(.allowed, [app])
+        let ways: [@MainActor () async -> Void] = [
+            { [computer, app] in await computer.setAccess(nil, [app]) },
+            { [computer, app, chat] in await computer.setOnItsOwn(false, app, chat) },
+        ]
+        for less in ways {
+            touch.meanwhile = { await less() }
+            await computer.setOnItsOwn(true, app, chat)
+            #expect(computer.onItsOwn.isEmpty && control.settings?.onItsOwn == [])
+        }
+    }
+
     /// Pebble may write the id in any case. macOS takes it for the same app.
     @Test(arguments: [AppAccess.never, .allowed, nil])
     func anotherCaseIsTheSameApp(_ access: AppAccess?) async throws {

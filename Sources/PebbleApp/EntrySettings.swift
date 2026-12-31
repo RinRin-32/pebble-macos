@@ -43,6 +43,7 @@ struct EntrySettings: View {
                 } else {
                     SettingsRow(kind.name, warning: "macOS does not allow it yet.") {
                         Button("Open System Settings…") { openSystemSettings(kind) }
+                            .accessibilityLabel("Open System Settings for \(kind.name)")
                     }
                 }
             }
