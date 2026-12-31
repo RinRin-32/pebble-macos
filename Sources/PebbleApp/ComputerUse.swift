@@ -375,12 +375,14 @@ final class ComputerUse {
         guard mayUse(app, chat) else { return .no }
         // Without a signer another app could take its place unnoticed.
         let signer = signer(app.bundleID)
+        let before = mark(app)
         let choice = await askPerson(app, chat, signer != nil)
         guard choice.answer != .no, choice.answer != .always || signer != nil, mayUse(app, chat) else { return .no }
         let often = choice.answer == .always ? "every chat always use" : "one chat use"
         let own = choice.onItsOwn ? ", and do routine things there on its own" : ""
         // Stop, the switch or the list may have changed meanwhile.
-        guard await authenticator.confirm("let \(often) \(app.name)\(own)"), mayUse(app, chat) else { return .no }
+        guard await authenticator.confirm("let \(often) \(app.name)\(own)"), mark(app) == before, mayUse(app, chat)
+        else { return .no }
         isOnConfirmed = true
         if choice.answer == .always {
             // Also when the list says "on its own": that was not the question.

@@ -25,6 +25,19 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     }
 }
 
+/// What is typed but not saved. Stays when another section is shown, but not
+/// when the window closes: it would look like the address in use.
+@MainActor @Observable
+final class TypedAddress {
+    var text: String?
+
+    func forget(whenCloses window: NSWindow) {
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) {
+            [weak self] _ in MainActor.assumeIsolated { self?.text = nil }
+        }
+    }
+}
+
 struct SettingsView: View {
     let preferences: Preferences
     let computer: ComputerUse
@@ -32,10 +45,9 @@ struct SettingsView: View {
     let connection: DeviceConnection
     let permissions: SystemPermissions
     let hasStopKey: Bool
+    let typedAddress: TypedAddress
     let saveAddress: (PebbleAddress) -> Void
     @State var section = SettingsSection.general
-    /// What is typed but not saved stays when another section is shown.
-    @State private var typedAddress: String?
 
     var body: some View {
         HStack(spacing: 0) {
@@ -100,7 +112,8 @@ struct SettingsView: View {
         case .general:
             GeneralSettings(
                 address: Binding(
-                    get: { typedAddress ?? preferences.address?.url.absoluteString ?? "" }, set: { typedAddress = $0 }),
+                    get: { typedAddress.text ?? preferences.address?.url.absoluteString ?? "" },
+                    set: { typedAddress.text = $0 }),
                 connection: connection, saveAddress: saveAddress)
         case .computer:
             ComputerSettings(

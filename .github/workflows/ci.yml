@@ -1,42 +1,49 @@
-name: ci
-on:
-  pull_request:
-  push:
-    branches: [main]
-permissions:
-  contents: read
-concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-env:
-  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
 jobs:
-  check:
+  # Macs are scarce, so everything that needs one runs here. A step that fails
+  # does not stop the others; `check` and `bundle` below tell which one it was.
+  test:
     runs-on: xcode-27
-    timeout-minutes: 10
+    timeout-minutes: 30
+    outputs:
+      check: ${{ steps.format.outcome == 'success' && steps.secrets.outcome == 'success' }}
+      bundle: ${{ steps.bundle.outcome == 'success' }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - run: swift format lint --strict --parallel --recursive Package.swift Sources Tests scripts
-      - run: scripts/check_secrets.py
-  test:
-    runs-on: xcode-27
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          persist-credentials: false
-      - run: swift build --build-tests --enable-code-coverage -Xswiftc -warnings-as-errors
-      - run: swift test --skip-build --enable-code-coverage
+      - id: format
+        run: swift format lint --strict --parallel --recursive Package.swift Sources Tests scripts
+      - id: secrets
+        if: ${{ !cancelled() }}
+        run: scripts/check_secrets.py
+      - id: build
+        if: ${{ !cancelled() }}
+        run: swift build --build-tests --enable-code-coverage -Xswiftc -warnings-as-errors
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: swift test --skip-build --enable-code-coverage
       - name: Report coverage
         run: scripts/coverage.sh >> "$GITHUB_STEP_SUMMARY"
-  bundle:
-    runs-on: xcode-27
-    timeout-minutes: 20
+      - id: bundle
+        if: ${{ !cancelled() }}
+        run: scripts/bundle.sh
+  # `main` requires these two names. Without a result they fail: `always()`,
+  # since a skipped job would count as passed.
+  check:
+    needs: test
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          persist-credentials: false
-      - run: scripts/bundle.sh
+      - run: test "$PASSED" = true
+        env:
+          PASSED: ${{ needs.test.outputs.check }}
+  bundle:
+    needs: test
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "$PASSED" = true
+        env:
+          PASSED: ${{ needs.test.outputs.bundle }}
