@@ -51,13 +51,24 @@ public struct SignInOptions: Equatable, Sendable {
 }
 
 /// One pebble and the person logged in to it. The login goes only to its address.
+/// For another address, sign out here first and then make a new client: what
+/// this one still hears after that is dropped.
 public actor PebbleClient {
     public nonisolated let address: PebbleAddress
     private let store: any LoginStore
     private let transport: any Transport
     private let now: @Sendable () -> Date
-    private var known: Login?
+    private var known: Login? {
+        didSet { if known?.userID != oldValue?.userID { person += 1 } }
+    }
     private var isRead = false
+    /// What the store has, as far as this client knows.
+    private var stored: Login?
+    /// Goes up when somebody else, or nobody, is logged in. What was asked before
+    /// belongs to the one before.
+    private var person = 0
+    /// Goes up with each signing in and out. Only the last one counts.
+    private var attempt = 0
     private var renewal: Task<Void, Never>?
 
     /// Starts with the login kept for this address.
@@ -75,9 +86,13 @@ public actor PebbleClient {
     public var login: Login? {
         if !isRead {
             do {
-                known = try saved()
+                stored = try store.login(for: address)
                 isRead = true
-            } catch {}
+            } catch {
+                // What can never be read counts as none.
+                isRead = !(error is LoginLocked)
+            }
+            known = stored.flatMap { $0.expires > now() ? $0 : nil }
         }
         return known
     }
@@ -85,14 +100,6 @@ public actor PebbleClient {
     /// The login cannot be read yet, so `login` says nothing. An iPhone can start
     /// an app before it is unlocked.
     public var isLocked: Bool { login == nil && !isRead }
-
-    /// What can never be read counts as none.
-    private func saved() throws(LoginLocked) -> Login? {
-        do { return try store.login(for: address).flatMap { $0.expires > now() ? $0 : nil } } catch {
-            if error is LoginLocked { throw LoginLocked() }
-            return nil
-        }
-    }
 
     // MARK: Logging in and out
 
@@ -114,19 +121,24 @@ public actor PebbleClient {
     public func signIn(username: String, password: String) async throws(PebbleError) {
         var request = try request("POST", ["v1", "api", "auth", "login"])
         request.setJSON(["username": username, "password": password])
+        attempt += 1
+        let mine = attempt
         let (data, response) = try await send(request)
+        // Signed out meanwhile, or in with something else.
+        guard attempt == mine else { throw .cancelled }
         switch response.statusCode {
         case 401: throw .wrongPassword
         case 403: throw .passwordOff
         case 429: throw .tooManyTries(seconds: response.value(forHTTPHeaderField: "Retry-After").flatMap { Int($0) })
-        default: keep(try Self.login(in: try checked(data, response)))
+        default: keep(try newLogin(in: try checked(data, response)))
         }
     }
 
     /// Forgets the login first, so it is gone even if pebble does not answer.
     public func signOut() async throws(PebbleError) {
         let old = login
-        (known, isRead) = (nil, true)
+        attempt += 1
+        (known, stored, isRead) = (nil, nil, true)
         let removed = (try? store.removeAll()) != nil
         if let old, var request = try? request("POST", ["v1", "api", "auth", "logout"]) {
             request.setLogin(old)
@@ -145,14 +157,21 @@ public actor PebbleClient {
     ) async throws(PebbleError) -> Data {
         var request = try request(method, path, query: query)
         if let json { request.setJSON(json) }
+        guard login != nil else { throw isLocked ? .loginLocked : .signedOut }
+        let mine = person
         await renewIfOld()
-        // Once more if another login came in meanwhile.
+        // Once more if the login was renewed meanwhile. Never as somebody else.
         for _ in 0..<2 {
-            guard let used = login else { throw isLocked ? .loginLocked : .signedOut }
+            guard person == mine, let used = login else { throw .signedOut }
             request.setLogin(used)
             let (data, response) = try await send(request)
-            if response.statusCode != 401 { return try checked(data, response) }
-            refused(used)
+            if response.statusCode == 401 {
+                refused(used)
+                continue
+            }
+            // Nobody is there for the answer any more.
+            guard person == mine else { throw .cancelled }
+            return try checked(data, response)
         }
         throw .signedOut
     }
@@ -170,7 +189,8 @@ public actor PebbleClient {
     /// A login lasts a day from its last renewal. So it is renewed after an hour
     /// of use, not shortly before it ends.
     private func renewIfOld() async {
-        guard let old = login, now().timeIntervalSince(old.issued) > 3600 else { return }
+        // Also when the clock was set back.
+        guard let old = login, abs(now().timeIntervalSince(old.received)) > 3600 else { return }
         if renewal == nil {
             renewal = Task {
                 await renew(old)
@@ -185,43 +205,72 @@ public actor PebbleClient {
         request.setLogin(old)
         guard let (data, response) = try? await send(request) else { return }
         // Logged out, or in as somebody else, while pebble was thinking.
-        guard login == old else { return }
+        guard known == old else { return }
         if [401, 403].contains(response.statusCode) { return refused(old) }
-        guard response.statusCode == 200, let new = try? Self.login(in: data), new.userID == old.userID else { return }
-        keep(new)
-    }
-
-    /// Without the Keychain the login lasts until the app quits. The old one goes
-    /// last, so there is always one; but never that of somebody else.
-    private func keep(_ new: Login) {
-        let isSamePerson = known?.userID == new.userID
-        (known, isRead) = (new, true)
-        if (try? store.save(new, for: address)) != nil || isSamePerson {
-            try? store.removeAll(except: address)
-        } else {
-            try? store.removeAll()
+        guard response.statusCode == 200, let new = try? newLogin(in: data), new.userID == old.userID else { return }
+        // Without the store the login lasts until the app quits.
+        guard stored != nil else {
+            known = new
+            return
+        }
+        do {
+            let there = try store.login(for: address)
+            if there == stored, try store.update(new, for: address) {
+                (known, stored) = (new, new)
+            } else {
+                changedElsewhere(there)
+            }
+        } catch {
+            // Locked just now. The old one is still there.
+            known = new
         }
     }
 
-    /// Pebble does not take this login any more. An extension of the app may have
-    /// renewed it meanwhile; then that one is used.
+    /// After signing in.
+    private func keep(_ new: Login) {
+        (known, isRead) = (new, true)
+        do {
+            try store.save(new, for: address)
+            stored = new
+            try store.removeAll(except: address)
+        } catch {
+            // Rather none than that of somebody else.
+            if stored != new {
+                stored = nil
+                try? store.removeAll()
+            }
+        }
+    }
+
+    /// Pebble does not take this login any more.
     private func refused(_ used: Login) {
         guard known == used else { return }
-        if let other = try? saved(), other != used, other.userID == used.userID {
-            known = other
-        } else {
-            known = nil
-            try? store.removeAll()
+        do {
+            let there = try store.login(for: address)
+            guard there == stored else { return changedElsewhere(there) }
+            if there != nil { try store.removeAll() }
+        } catch {
+            // It stays behind, and pebble refuses it again.
         }
+        (known, stored) = (nil, nil)
     }
 
-    private static func login(in data: Data) throws(PebbleError) -> Login {
+    /// An extension of the app has the same entry: it renewed the login, or the
+    /// app has logged out, or somebody else in.
+    private func changedElsewhere(_ there: Login?) {
+        if there?.userID != known?.userID { known = nil }
+        stored = there
+        known = there.flatMap { $0.expires > now() ? $0 : nil }
+    }
+
+    private func newLogin(in data: Data) throws(PebbleError) -> Login {
         struct Answer: Decodable {
             let jwt, userId: String
             let permissions: String?
         }
         guard let answer = try? JSONDecoder.pebble.decode(Answer.self, from: data),
-            let login = Login(token: answer.jwt, userID: answer.userId, permissions: answer.permissions)
+            let login = Login(
+                token: answer.jwt, userID: answer.userId, permissions: answer.permissions, received: now())
         else { throw .notPebble }
         return login
     }

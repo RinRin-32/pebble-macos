@@ -1,6 +1,7 @@
 import Foundation
 import Security
 import Testing
+import os
 
 @testable import PebbleKit
 
@@ -8,7 +9,7 @@ private func answer(_ name: String, issued: Date = start, user: String = "sam") 
     #"{"status":"ok","jwt":"\#(token(name, issued: issued))","user_id":"\#(user)","permissions":"read,write"}"#
 }
 
-struct LoginTests {
+@Suite(.timeLimit(.minutes(1))) struct LoginTests {
     @Test func signsInAndKeepsOnlyTheLogin() async throws {
         let (web, logins) = (FakeWeb { _ in (200, answer("new"), [:]) }, MemoryLogins())
         let client = PebbleClient(address: home, store: logins, transport: web, now: { start })
@@ -125,7 +126,7 @@ struct LoginTests {
         }
     }
 
-    @Test func theKeychainEntryStaysOnThisDevice() throws {
+    @Test func whatTheKeychainIsAskedFor() throws {
         let keychain = KeychainLogins(service: "test")
         let entry = keychain.entry(home)
         #expect(entry[kSecAttrAccount] as? String == "https://pebble.example")
@@ -138,7 +139,7 @@ struct LoginTests {
     }
 }
 
-struct RequestTests {
+@Suite(.timeLimit(.minutes(1))) struct RequestTests {
     let clock = Clock()
     func client(_ web: FakeWeb, _ logins: MemoryLogins = MemoryLogins(login("old"))) -> PebbleClient {
         PebbleClient(address: home, store: logins, transport: web, now: { [clock] in clock.now })
@@ -296,8 +297,164 @@ struct RequestTests {
     }
 }
 
+/// People who come and go while pebble is still thinking.
+@Suite(.timeLimit(.minutes(1))) struct LateAnswerTests {
+    let gate = Gate()
+    let logins = MemoryLogins(login("old"))
+
+    /// The first request to `path` waits at the gate, then gets `late`. Signing in makes it Robin.
+    func web(_ path: String, _ late: (Int, String)) -> FakeWeb {
+        let isFirst = OSAllocatedUnfairLock(initialState: true)
+        return FakeWeb { [gate] in
+            if $0.url!.path() == path,
+                isFirst.withLock({ first in
+                    defer { first = false }
+                    return first
+                })
+            {
+                await gate.wait()
+                return (late.0, late.1, [:])
+            }
+            return (200, $0.url!.path().hasSuffix("login") ? answer("robins", user: "robin") : "{}", [:])
+        }
+    }
+    func client(_ web: FakeWeb, now: Date = start) -> PebbleClient {
+        PebbleClient(address: home, store: logins, transport: web, now: { now })
+    }
+
+    @Test func aMessageNeverGoesOutAsSomebodyElse() async throws {
+        let web = web("/send", (401, "{}"))
+        let client = client(web)
+        let sending = Task { try await client.data(["send"], method: "POST", json: "from Sam") }
+        await gate.isReached()
+        try await client.signOut()
+        try await client.signIn(username: "robin", password: "x")
+        gate.open()
+        await #expect(throws: PebbleError.signedOut) { try await sending.value }
+        #expect(await web.paths.filter { $0 == "/send" }.count == 1)
+        #expect(await client.login?.userID == "robin")
+    }
+
+    @Test func aMessageThatWaitedForARenewalNeither() async throws {
+        let web = web("/v1/api/auth/refresh", (200, answer("new")))
+        let client = client(web, now: start + 4000)
+        let sending = Task { try await client.data(["send"], method: "POST", json: "from Sam") }
+        await gate.isReached()
+        try await client.signOut()
+        try await client.signIn(username: "robin", password: "x")
+        gate.open()
+        await #expect(throws: PebbleError.signedOut) { try await sending.value }
+        #expect(await !web.paths.contains("/send"))
+    }
+
+    @Test func anAnswerFromBeforeSigningOutIsDropped() async throws {
+        let client = client(web("/chats", (200, "private")))
+        let asking = Task { try await client.data(["chats"]) }
+        await gate.isReached()
+        try await client.signOut()
+        gate.open()
+        await #expect(throws: PebbleError.cancelled) { try await asking.value }
+    }
+
+    @Test func aLateSignInDoesNotLogInAfterSigningOut() async throws {
+        let client = client(web("/v1/api/auth/login", (200, answer("late"))))
+        let signingIn = Task { try await client.signIn(username: "sam", password: "x") }
+        await gate.isReached()
+        try await client.signOut()
+        gate.open()
+        await #expect(throws: PebbleError.cancelled) { try await signingIn.value }
+        #expect(await client.login == nil && logins.kept.isEmpty)
+    }
+
+    @Test func aLateSignInDoesNotTouchTheNextAddress() async throws {
+        let web = web("/v1/api/auth/login", (200, answer("late")))
+        let old = client(web)
+        let signingIn = Task { try await old.signIn(username: "sam", password: "x") }
+        await gate.isReached()
+        try await old.signOut()
+        let next = PebbleClient(
+            address: PebbleAddress("https://next.example")!, store: logins, transport: web, now: { start })
+        try await next.signIn(username: "robin", password: "x")
+        gate.open()
+        await #expect(throws: PebbleError.cancelled) { try await signingIn.value }
+        #expect(Array(logins.kept.keys) == ["https://next.example"])
+    }
+
+    @Test func onlyTheLastSignInCounts() async throws {
+        let client = client(web("/v1/api/auth/login", (200, answer("late"))))
+        let first = Task { try await client.signIn(username: "sam", password: "x") }
+        await gate.isReached()
+        try await client.signIn(username: "robin", password: "x")
+        gate.open()
+        await #expect(throws: PebbleError.cancelled) { try await first.value }
+        #expect(await client.login?.userID == "robin")
+    }
+
+    /// The old login is refused after the same person logged in again.
+    @Test func aRefusalOfAnOldLoginLeavesTheNewOne() async throws {
+        let isFirst = OSAllocatedUnfairLock(initialState: true)
+        let web = FakeWeb { [gate] in
+            if $0.url!.path().hasSuffix("login") { return (200, answer("new"), [:]) }
+            if isFirst.withLock({ first in
+                defer { first = false }
+                return first
+            }) {
+                await gate.wait()
+                return (401, "{}", [:])
+            }
+            return (200, "{}", [:])
+        }
+        let client = client(web)
+        let asking = Task { try await client.data(["x"]) }
+        await gate.isReached()
+        try await client.signIn(username: "sam", password: "x")
+        gate.open()
+        _ = try await asking.value
+        #expect(await web.logins == ["old", nil, "new"])
+        #expect(await client.login?.token == token("new"))
+        #expect(logins.kept.values.map(\.token) == [token("new")])
+    }
+
+    /// The app logs out while its share sheet is renewing the login.
+    @Test(arguments: [nil, login("robins", user: "robin")])
+    func anExtensionDoesNotBringTheLoginBack(_ next: Login?) async throws {
+        let sheet = client(web("/v1/api/auth/refresh", (200, answer("new"))), now: start + 4000)
+        let asking = Task { try await sheet.data(["x"]) }
+        await gate.isReached()
+        try logins.removeAll()
+        if let next { try logins.save(next, for: home) }
+        gate.open()
+        await #expect(throws: PebbleError.signedOut) { try await asking.value }
+        #expect(Array(logins.kept.values) == [next].compactMap { $0 })
+    }
+
+    /// A login that is refused takes only its own entry with it.
+    @Test(arguments: [home, PebbleAddress("https://next.example")!])
+    func aRefusalLeavesTheLoginOfSomebodyElse(_ address: PebbleAddress) async throws {
+        let client = client(web("/x", (401, "{}")))
+        let asking = Task { try await client.data(["x"]) }
+        await gate.isReached()
+        try logins.removeAll()
+        try logins.save(login("robins", user: "robin"), for: address)
+        gate.open()
+        await #expect(throws: PebbleError.signedOut) { try await asking.value }
+        #expect(logins.kept == [address.originText: login("robins", user: "robin")])
+    }
+
+    /// Only the time since the login came counts, not the difference to pebble's clock.
+    @Test(arguments: [-90_000.0, 7200, 90_000])
+    func aWrongClockDoesNotMatter(_ ahead: TimeInterval) async throws {
+        let web = FakeWeb { _ in (200, answer("new"), [:]) }
+        let client = PebbleClient(address: home, store: MemoryLogins(), transport: web, now: { start + ahead })
+        try await client.signIn(username: "sam", password: "x")
+        for _ in 0..<3 { _ = try await client.data(["x"]) }
+        #expect(await !web.paths.contains("/v1/api/auth/refresh"))
+        #expect(await client.login?.expires == start + ahead + 86_400)
+    }
+}
+
 /// The real network code, against localhost.
-struct WebTransportTests {
+@Suite(.timeLimit(.minutes(1))) struct WebTransportTests {
     @Test func doesNotFollowARedirect() async throws {
         let other = try await LocalServer("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
         let server = try await LocalServer(

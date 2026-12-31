@@ -1,8 +1,14 @@
 import Foundation
 import Security
 
-/// The login in the Keychain: on this device only, never in iCloud or a backup
-/// for another device.
+/// The login in the Keychain, never in iCloud.
+///
+/// On an iPhone it can be read only while the phone is unlocked, and it does not
+/// move to another one. **Not so on a Mac:** there it is in the login keychain,
+/// which ignores `kSecAttrAccessible`. It can move to another Mac with a backup
+/// or the Migration Assistant, and it is open as long as that keychain is, also
+/// behind a locked screen. Later: the data protection keychain, which needs an
+/// app signed by a team.
 public struct KeychainLogins: LoginStore {
     public struct Failed: Error, Equatable { public let status: OSStatus }
     let service: String
@@ -28,12 +34,16 @@ public struct KeychainLogins: LoginStore {
     }
 
     public func save(_ login: Login, for address: PebbleAddress) throws {
-        let new = try values(login)
-        var status = SecItemUpdate(entry(address) as CFDictionary, new as CFDictionary)
-        if status == errSecItemNotFound {
-            status = SecItemAdd(entry(address).merging(new) { $1 } as CFDictionary, nil)
-        }
+        if try update(login, for: address) { return }
+        let status = SecItemAdd(entry(address).merging(try values(login)) { $1 } as CFDictionary, nil)
         guard status == errSecSuccess else { throw Failed(status: status) }
+    }
+
+    public func update(_ login: Login, for address: PebbleAddress) throws -> Bool {
+        let status = SecItemUpdate(entry(address) as CFDictionary, try values(login) as CFDictionary)
+        if status == errSecItemNotFound { return false }
+        guard status == errSecSuccess else { throw Failed(status: status) }
+        return true
     }
 
     public func removeAll() throws {

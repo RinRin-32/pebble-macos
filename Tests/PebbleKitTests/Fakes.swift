@@ -16,7 +16,7 @@ func token(_ name: String, issued: Date = start, lasts: TimeInterval = 86_400) -
 }
 
 func login(_ name: String, issued: Date = start, user: String = "sam") -> Login {
-    Login(token: token(name, issued: issued), userID: user, permissions: "read")!
+    Login(token: token(name, issued: issued), userID: user, permissions: "read", received: issued)!
 }
 
 final class Clock: Sendable {
@@ -44,6 +44,11 @@ final class MemoryLogins: LoginStore {
             if $0.isLocked { throw LoginLocked() }
             $0.kept[address.originText] = login
         }
+    }
+    func update(_ login: Login, for address: PebbleAddress) throws -> Bool {
+        guard kept[address.originText] != nil else { return false }
+        try save(login, for: address)
+        return true
     }
     func removeAll(except address: PebbleAddress) throws {
         state.withLock { $0.kept = $0.kept.filter { $0.key == address.originText } }
@@ -75,6 +80,18 @@ actor FakeWeb: Transport {
             url: request.url!, statusCode: status, httpVersion: nil, headerFields: headers)!
         return (Data(body.utf8), response)
     }
+}
+
+/// Holds an answer back until the test lets it go.
+final class Gate: Sendable {
+    private let reached = AsyncStream.makeStream(of: Void.self)
+    private let opened = AsyncStream.makeStream(of: Void.self)
+    func wait() async {
+        reached.continuation.finish()
+        for await _ in opened.stream {}
+    }
+    func isReached() async { for await _ in reached.stream {} }
+    func open() { opened.continuation.finish() }
 }
 
 /// One answer for every request, on localhost. For what only the real network code does.

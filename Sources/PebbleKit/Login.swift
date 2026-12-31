@@ -6,11 +6,12 @@ public struct Login: Equatable, Codable, Sendable {
     public let userID: String
     /// What this person may do. Only for showing and hiding: pebble checks again.
     public let permissions: Set<String>
-    let issued: Date
+    /// By the clock of this device, which may differ from pebble's.
+    let received: Date
     public let expires: Date
 
-    /// Nil if the token does not say when it ends.
-    init?(token: String, userID: String, permissions: String?) {
+    /// Nil if the token does not say how long it lasts.
+    init?(token: String, userID: String, permissions: String?, received: Date) {
         struct Times: Decodable { let iat, exp: Double }
         let parts = token.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 3, !userID.isEmpty else { return nil }
@@ -22,8 +23,8 @@ public struct Login: Equatable, Codable, Sendable {
         self.token = token
         self.userID = userID
         self.permissions = Set((permissions ?? "").split(separator: ",").map(String.init))
-        issued = Date(timeIntervalSince1970: times.iat)
-        expires = Date(timeIntervalSince1970: times.exp)
+        self.received = received
+        expires = received + (times.exp - times.iat)
     }
 }
 
@@ -39,6 +40,9 @@ public protocol LoginStore: Sendable {
     /// Throws `LoginLocked` if it is only unreadable for now.
     func login(for address: PebbleAddress) throws -> Login?
     func save(_ login: Login, for address: PebbleAddress) throws
+    /// Changes a login that is there. False if there is none any more: then it
+    /// must not come back.
+    func update(_ login: Login, for address: PebbleAddress) throws -> Bool
     func removeAll() throws
     func removeAll(except address: PebbleAddress) throws
 }
