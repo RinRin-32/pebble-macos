@@ -1,4 +1,5 @@
 import PebbleControl
+import PebbleKit
 import PebbleProtocol
 import Testing
 

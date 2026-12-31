@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import PebbleKit
 import PebbleProtocol
 import os
 

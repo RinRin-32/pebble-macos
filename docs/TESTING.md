@@ -28,7 +28,8 @@ small servers on localhost.
 | 6 locked screen | `aLockedScreen`, `nothingWhileTheScreenIsLocked`, `theLockIsCheckedAgainBeforeEveryChange`, `aCreateIsCheckedBeforeItIsSaved`, `whenTheScreenCountsAsLocked` |
 | 7 passwords | `passwordsAreNeverRead`, `fieldsThatDoNotSayWhatTheyAreHideTheirValue`, `aButtonWithoutASubroleHidesItsValue`, `whatCannotBeReadIsNotMissing` |
 | 8 never pebble itself | `alwaysIsRememberedAndBlockedIsNeverAsked`, `pebblesPageIsBlocked`, `aPageThatAppearsBeforeTheClick`, `aWindowThatCannotBeSearchedIsNotUsed`, `pebbleBelowAnyElement`, `aPageThatAppearsWhileReading`, `developerToolsStayClosed`, `anotherAddressStartsClean` |
-| 9 https only | `accepts`, `refuses`, `neverFollowsARedirectWithTheCookie`, `cookieOfThisHostOnly` |
+| 9 https only | `accepts`, `refuses`, `tellsWhatIsWrong`, `neverFollowsARedirectWithTheCookie`, `cookieOfThisHostOnly` |
+| the login of `PebbleKit` | `sendsTheLoginToPebbleOnly`, `doesNotFollowARedirect`, `aCookieIsNeverSentBack`, `anIdStaysOneStepOfThePath`, `aLoginBelongsToOneAddress`, `theKeychainEntryStaysOnThisDevice`, `theTokenIsNeverPrinted`, `aLateRenewalDoesNotLogInAgain`, `saysWhenTheKeychainKeepsTheLogin` |
 | 4 Stop and the calendar | `worksWithComputerUseOffAndStopped`, `stopEndsReadingAtOnce`, `stopRefusesWhatIsWaitingFirst`, `switchingComputerUseOffLeavesItAlone` |
 | 10 calendar and reminders off at first | `offAtFirstAndMacOSIsNotAsked`, `macOSAsksWhenOneIsSwitchedOn`, `everythingIsOffAtFirst`, `oneSwitchDoesNotOpenTheOther`, `onlyPickedCalendarsAreVisible`, `nothingPickedIsNotAll`, `anUnknownCalendarIsNotAll`, `theAppConnectsTheRules`, `offersOnlyWhatIsOnAndAllowed`, `anotherAddressStartsClean` |
 | 11 only what was approved | `changesOnlyWhatWasApproved`, `notesAndLocationAreCompared`, `readingOnlyRefusesEveryChange`, `unknownParamsAreRefused`, `allDayAloneIsNotIgnored`, `reminders`, `theDayOfAReminderIsCompared`, `aFailedChangeLeavesNothingBehind` |

@@ -1,3 +1,4 @@
+import PebbleKit
 import PebbleProtocol
 import SwiftUI
 

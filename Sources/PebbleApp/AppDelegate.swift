@@ -1,5 +1,6 @@
 import AppKit
 import PebbleControl
+import PebbleKit
 import PebbleProtocol
 import SwiftUI
 import WebKit

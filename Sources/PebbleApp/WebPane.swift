@@ -1,4 +1,5 @@
 import AppKit
+import PebbleKit
 import SwiftUI
 import WebKit
 

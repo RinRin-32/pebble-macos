@@ -1,0 +1,263 @@
+import Foundation
+import Security
+import Testing
+
+@testable import PebbleKit
+
+private func answer(_ name: String, issued: Date = start, user: String = "sam") -> String {
+    #"{"status":"ok","jwt":"\#(token(name, issued: issued))","user_id":"\#(user)","permissions":"read,write"}"#
+}
+
+struct LoginTests {
+    @Test func signsInAndKeepsOnlyTheLogin() async throws {
+        let (web, logins) = (FakeWeb { _ in (200, answer("new"), [:]) }, MemoryLogins())
+        let client = PebbleClient(address: home, store: logins, transport: web, now: { start })
+        #expect(await client.login == nil)
+        try await client.signIn(username: "sam", password: "secret words")
+        let request = try #require(await web.asked.first)
+        #expect(
+            request.url?.absoluteString == "https://pebble.example/v1/api/auth/login" && request.httpMethod == "POST")
+        let body = try JSONDecoder().decode([String: String].self, from: try #require(request.httpBody))
+        #expect(body == ["username": "sam", "password": "secret words"])
+        let login = try #require(await client.login)
+        #expect(login.userID == "sam" && login.permissions == ["read", "write"])
+        #expect(login.expires == start + 86_400 && logins.kept == ["https://pebble.example": login])
+        #expect(!String(decoding: try JSONEncoder().encode(login), as: UTF8.self).contains("secret"))
+    }
+
+    @Test(arguments: [
+        (401, PebbleError.wrongPassword), (403, .passwordOff), (429, .tooManyTries(seconds: 120)), (302, .notPebble),
+        (500, .refused(status: 500, message: "broken")),
+    ])
+    func aFailedSignInIsNotTriedAgain(_ status: Int, _ problem: PebbleError) async {
+        let web = FakeWeb { _ in (status, #"{"error":"broken"}"#, ["Retry-After": "120"]) }
+        let client = PebbleClient(address: home, store: MemoryLogins(), transport: web, now: { start })
+        await #expect(throws: problem) { try await client.signIn(username: "sam", password: "x") }
+        #expect(await web.asked.count == 1)
+    }
+
+    @Test(arguments: ["{}", "<html>", #"{"jwt":"a.b.c","user_id":"sam"}"#, #"{"jwt":"","user_id":"sam"}"#])
+    func anAnswerWithoutALoginIsNotPebble(_ body: String) async {
+        let client = PebbleClient(address: home, store: MemoryLogins(), transport: FakeWeb { _ in (200, body, [:]) })
+        await #expect(throws: PebbleError.notPebble) { try await client.signIn(username: "sam", password: "x") }
+        #expect(await client.login == nil)
+    }
+
+    @Test(arguments: [
+        (#"{"auth_enabled":true,"has_users":true,"setup_required":false}"#, true, nil, false),
+        (
+            #"{"setup_required":false,"oidc_enabled":true,"oidc_provider_name":"Work","password_enabled":false}"#,
+            false, "Work", false
+        ),
+        (#"{"setup_required":true}"#, true, nil, true),
+    ])
+    func waysToSignIn(_ body: String, password: Bool, singleSignOn: String?, setup: Bool) async throws {
+        let web = FakeWeb { _ in (200, body, [:]) }
+        let client = PebbleClient(address: home, store: MemoryLogins(login("old")), transport: web, now: { start })
+        let expected = SignInOptions(password: password, singleSignOn: singleSignOn, needsSetup: setup)
+        #expect(try await client.signInOptions() == expected)
+        #expect(await web.logins == [nil])
+    }
+
+    @Test func signingOutForgetsAlsoWithoutAnAnswer() async throws {
+        let (web, logins) = (FakeWeb { _ in throw URLError(.timedOut) }, MemoryLogins(login("old")))
+        let client = PebbleClient(address: home, store: logins, transport: web, now: { start })
+        try await client.signOut()
+        #expect(await client.login == nil && logins.kept.isEmpty)
+        #expect(await web.paths == ["/v1/api/auth/logout"])
+    }
+
+    /// Otherwise the person would be logged in again after the next start.
+    @Test func saysWhenTheKeychainKeepsTheLogin() async {
+        let logins = MemoryLogins(login("old"))
+        logins.state.withLock { $0.isBroken = true }
+        let client = PebbleClient(
+            address: home, store: logins, transport: FakeWeb { _ in (200, "{}", [:]) }, now: { start })
+        await #expect(throws: PebbleError.loginNotRemoved) { try await client.signOut() }
+        #expect(await client.login == nil)
+    }
+
+    @Test func aLoginBelongsToOneAddress() async throws {
+        let logins = MemoryLogins(login("old"))
+        let other = PebbleAddress("https://pebble.example:8443")!
+        #expect(await PebbleClient(address: other, store: logins, now: { start }).login == nil)
+        let web = FakeWeb { _ in (200, answer("new"), [:]) }
+        try await PebbleClient(address: other, store: logins, transport: web, now: { start })
+            .signIn(username: "sam", password: "x")
+        #expect(Array(logins.kept.keys) == ["https://pebble.example:8443"])
+    }
+
+    @Test func anEndedLoginIsNone() async {
+        let client = PebbleClient(address: home, store: MemoryLogins(login("old")), now: { start + 86_400 })
+        #expect(await client.login == nil)
+    }
+
+    @Test func theTokenIsNeverPrinted() {
+        let login = login("old")
+        var dumped = ""
+        dump(login, to: &dumped)
+        for text in ["\(login)", String(reflecting: login), dumped, "\([login])"] {
+            #expect(!text.contains(login.token) && text.contains("sam"))
+        }
+    }
+
+    @Test func theKeychainEntryStaysOnThisDevice() throws {
+        let keychain = KeychainLogins(service: "test")
+        let entry = keychain.entry(home)
+        #expect(entry[kSecAttrAccount] as? String == "https://pebble.example")
+        #expect(entry[kSecAttrService] as? String == "test" && entry[kSecAttrSynchronizable] as? Bool == false)
+        let access = try keychain.values(login("old"))[kSecAttrAccessible]
+        #expect(access as! CFString == kSecAttrAccessibleWhenUnlockedThisDeviceOnly)
+    }
+}
+
+struct RequestTests {
+    let clock = Clock()
+    func client(_ web: FakeWeb, _ logins: MemoryLogins = MemoryLogins(login("old"))) -> PebbleClient {
+        PebbleClient(address: home, store: logins, transport: web, now: { [clock] in clock.now })
+    }
+
+    @Test func sendsTheLoginToPebbleOnly() async throws {
+        let web = FakeWeb { _ in (200, #"["a"]"#, [:]) }
+        let answer: [String] = try await client(web).json(["v1", "api", "x"], method: "POST", json: ["b": 1])
+        #expect(answer == ["a"])
+        let request = try #require(await web.asked.first)
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer \(login("old").token)")
+        #expect(home.contains(request.url) && !request.httpShouldHandleCookies)
+        #expect(request.httpBody == Data(#"{"b":1}"#.utf8))
+    }
+
+    @Test func pebblesNamesHaveUnderscores() async throws {
+        struct Card: Codable, Equatable { let cycleId: String }
+        let web = FakeWeb { _ in (200, #"{"cycle_id":"c1"}"#, [:]) }
+        let answer: Card = try await client(web).json(["x"], method: "POST", json: Card(cycleId: "c2"))
+        #expect(answer == Card(cycleId: "c1"))
+        #expect(await web.asked.first?.httpBody == Data(#"{"cycle_id":"c2"}"#.utf8))
+        let words = FakeWeb { _ in (200, #"{"my_key":1}"#, [:]) }
+        #expect(try await client(words).json(["x"]) == ["my_key": 1])
+    }
+
+    @Test func nobodyLoggedInAsksNothing() async {
+        let web = FakeWeb { _ in (200, "{}", [:]) }
+        await #expect(throws: PebbleError.signedOut) { try await client(web, MemoryLogins()).data(["x"]) }
+        #expect(await web.asked.isEmpty)
+    }
+
+    @Test func aLoginPebbleRefusesIsForgotten() async {
+        let (web, logins) = (FakeWeb { _ in (401, "{}", [:]) }, MemoryLogins(login("old")))
+        let client = client(web, logins)
+        await #expect(throws: PebbleError.signedOut) { try await client.data(["x"]) }
+        #expect(await web.asked.count == 1 && logins.kept.isEmpty)
+    }
+
+    @Test func pebblesOwnWordsForARefusal() async {
+        let web = FakeWeb { _ in (409, #"{"error":"stale cycle_id"}"#, [:]) }
+        await #expect(throws: PebbleError.refused(status: 409, message: "stale cycle_id")) {
+            try await client(web).data(["x"])
+        }
+        let gone = FakeWeb { _ in throw URLError(.cannotFindHost) }
+        await #expect(throws: PebbleError.unreachable(.cannotFindHost)) { try await client(gone).data(["x"]) }
+    }
+
+    @Test func renewsOnceForManyRequests() async throws {
+        let (web, logins) = (
+            FakeWeb {
+                $0.url!.path() == "/v1/api/auth/refresh"
+                    ? (200, answer("new", issued: start + 4000), [:]) : (200, "{}", [:])
+            },
+            MemoryLogins(login("old"))
+        )
+        let client = client(web, logins)
+        _ = try await client.data(["x"])
+        #expect(await web.logins == ["old"])
+        clock.pass(4000)
+        async let one = client.data(["x"])
+        async let two = client.data(["x"])
+        _ = try await (one, two)
+        #expect(await web.paths.filter { $0 == "/v1/api/auth/refresh" }.count == 1)
+        #expect(await web.logins == ["old", "old", "new", "new"])
+        #expect(logins.kept.values.map(\.token) == [token("new", issued: start + 4000)])
+    }
+
+    @Test func aFailedRenewalKeepsTheLogin() async throws {
+        let web = FakeWeb {
+            if $0.url!.path() == "/v1/api/auth/refresh" { throw URLError(.timedOut) }
+            return (200, "{}", [:])
+        }
+        clock.pass(4000)
+        _ = try await client(web).data(["x"])
+        #expect(await web.logins == ["old", "old"])
+    }
+
+    @Test(arguments: [401, 403])
+    func aRefusedRenewalEndsTheLogin(_ status: Int) async {
+        let (web, logins) = (FakeWeb { _ in (status, "{}", [:]) }, MemoryLogins(login("old")))
+        clock.pass(4000)
+        await #expect(throws: PebbleError.signedOut) { try await client(web, logins).data(["x"]) }
+        #expect(logins.kept.isEmpty)
+    }
+
+    @Test func aRenewalForSomebodyElseIsNotTaken() async throws {
+        let web = FakeWeb {
+            ($0.url!.path() == "/v1/api/auth/refresh") ? (200, answer("other", user: "robin"), [:]) : (200, "{}", [:])
+        }
+        clock.pass(4000)
+        let client = client(web)
+        _ = try await client.data(["x"])
+        #expect(await client.login?.userID == "sam")
+    }
+
+    /// Logged out while pebble was still renewing: the answer comes too late.
+    @Test func aLateRenewalDoesNotLogInAgain() async throws {
+        let (reached, open) = (AsyncStream.makeStream(of: Void.self), AsyncStream.makeStream(of: Void.self))
+        let logins = MemoryLogins(login("old"))
+        let web = FakeWeb {
+            guard $0.url!.path() == "/v1/api/auth/refresh" else { return (200, "{}", [:]) }
+            reached.continuation.finish()
+            for await _ in open.stream {}
+            return (200, answer("new"), [:])
+        }
+        clock.pass(4000)
+        let client = client(web, logins)
+        let late = Task { try await client.data(["x"]) }
+        for await _ in reached.stream {}
+        try await client.signOut()
+        open.continuation.finish()
+        await #expect(throws: PebbleError.signedOut) { try await late.value }
+        #expect(await client.login == nil && logins.kept.isEmpty)
+    }
+}
+
+/// The real network code, against localhost.
+struct WebTransportTests {
+    @Test func doesNotFollowARedirect() async throws {
+        let other = try await LocalServer("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+        let server = try await LocalServer(
+            "HTTP/1.1 302 Found\r\nLocation: \(other.address.url)\r\nSet-Cookie: a=b; Path=/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        defer {
+            other.stop()
+            server.stop()
+        }
+        let logins = MemoryLogins()
+        try logins.save(login("old"), for: server.address)
+        let client = PebbleClient(address: server.address, store: logins, now: { start })
+        for _ in 0..<2 {
+            await #expect(throws: PebbleError.notPebble) { try await client.data(["x"]) }
+        }
+        let asked = server.requests.withLock { $0 }
+        #expect(asked.count == 2 && asked.allSatisfy { $0.contains("Authorization: Bearer \(login("old").token)") })
+        #expect(other.requests.withLock { $0 }.isEmpty)
+    }
+
+    /// Also when a request does not say so itself.
+    @Test func aCookieIsNeverSentBack() async throws {
+        let server = try await LocalServer(
+            "HTTP/1.1 200 OK\r\nSet-Cookie: a=b; Path=/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        defer { server.stop() }
+        let transport = WebTransport()
+        for _ in 0..<2 { _ = try await transport.send(URLRequest(url: server.address.url)) }
+        let asked = server.requests.withLock { $0 }
+        #expect(asked.count == 2 && !asked[1].lowercased().contains("cookie:"))
+    }
+}
