@@ -44,6 +44,7 @@ final class ComputerUse {
     @ObservationIgnored private let signer: @MainActor (String) -> String?
     /// The installed app with this bundle id, in any case.
     @ObservationIgnored private let installed: @MainActor (String) -> AppInfo?
+    @ObservationIgnored private let isBrowser: @MainActor (String) -> Bool
     @ObservationIgnored private var control: (any DeviceControl)?
     @ObservationIgnored private var waiting: [Job] = []
     @ObservationIgnored private var running: Job?
@@ -64,8 +65,10 @@ final class ComputerUse {
     init(
         preferences: Preferences, authenticator: any Authenticator,
         installed: @escaping @MainActor (String) -> AppInfo? = AppLookup.installed,
-        signer: @escaping @MainActor (String) -> String? = AppLookup.signer
+        signer: @escaping @MainActor (String) -> String? = AppLookup.signer,
+        isBrowser: @escaping @MainActor (String) -> Bool = AppLookup.isBrowser
     ) {
+        self.isBrowser = isBrowser
         self.installed = installed
         self.signer = signer
         self.preferences = preferences
@@ -120,7 +123,8 @@ final class ComputerUse {
     /// Why no one can allow this app.
     func refusal(_ app: AppInfo) -> String? {
         if app.bundleID.lowercased() == Preferences.ownBundleID { return "Pebble itself is never used" }
-        return BlockedApps.contains(app.bundleID) ? "Never used, for your safety" : nil
+        if BlockedApps.contains(app.bundleID) { return "Never used, for your safety" }
+        return isBrowser(app.bundleID) ? "Browsers are never used: pebble has its own" : nil
     }
 
     /// Changes the list; nil means the Mac asks. More access for any of the
@@ -128,7 +132,8 @@ final class ComputerUse {
     /// False when the person did not confirm it.
     @discardableResult
     func setAccess(_ access: AppAccess?, _ apps: [AppInfo]) async -> Bool {
-        let apps = apps.filter { refusal($0) == nil }
+        // What can never be used can still be taken off the list.
+        let apps = apps.filter { access == nil || refusal($0) == nil }
         guard !apps.isEmpty else { return true }
         let isMore = apps.contains(where: { AppAccess.rank(access) > AppAccess.rank(preferences.access($0.bundleID)) })
         // From before the touch: an app put there meanwhile was not confirmed.

@@ -19,6 +19,9 @@ enum AppLookup {
         return NSWorkspace.shared.icon(forFile: url.path)
     }
 
+    private static let desktop = MacDesktop()
+    static func isBrowser(_ bundleID: String) -> Bool { desktop.isBrowser(bundleID) }
+
     static func signer(_ bundleID: String) -> String? {
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID).flatMap(AppSigner.of)
     }
