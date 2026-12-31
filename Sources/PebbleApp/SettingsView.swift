@@ -37,6 +37,9 @@ struct SettingsView: View {
                     )
                     .foregroundStyle(.orange)
                 }
+                if computer.isOn, let warning = permissions.warning {
+                    Text("Not ready: \(warning).").foregroundStyle(.orange)
+                }
                 ForEach(SystemPermissions.Kind.allCases) { kind in
                     LabeledContent {
                         if permissions.isGranted(kind) {
@@ -48,9 +51,10 @@ struct SettingsView: View {
                         Text(kind.rawValue)
                         Text(kind.purpose)
                     }
+                    if let help = permissions.help(kind) {
+                        Text(help).font(.callout).foregroundStyle(.secondary)
+                    }
                 }
-                Text("After allowing Screen Recording, quit and open this app again.")
-                    .font(.callout).foregroundStyle(.secondary)
             }
             Section {
                 if preferences.apps.isEmpty { Text("None yet").foregroundStyle(.secondary) }

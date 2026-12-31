@@ -21,7 +21,9 @@ struct AppRow: View {
             AppLabel(app: entry.app)
             VStack(alignment: .leading) {
                 Text(entry.app.name)
-                if entry.access != .never, entry.signer == nil {
+                if let refusal = computer.refusal(entry.app) {
+                    Text(refusal).font(.caption).foregroundStyle(.secondary)
+                } else if entry.access != .never, entry.signer == nil {
                     Text("Not signed, so the Mac asks each time").font(.caption).foregroundStyle(.secondary)
                 }
                 if let date = entry.lastUsed {

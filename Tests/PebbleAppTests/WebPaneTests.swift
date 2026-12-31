@@ -13,6 +13,7 @@ final class PageServer: Sendable {
     static let home = """
         <title>home</title><a id=out href="https://example.invalid/">out</a>
         <a id=new target=_blank href="/second">new</a><a id=file href="/file">file</a>
+        <a id=save download="note.txt" href="/second">save</a>
         <a id=filenew target=_blank href="/file">file</a>
         <a id=outnew target=_blank href="https://example.invalid/new">out</a>
         """
@@ -145,7 +146,9 @@ struct WebPaneTests {
         await server.stop()
     }
 
-    @Test func savesADownload() async throws {
+    /// A page that turns out to be a file, and a link that asks for a download.
+    @Test(arguments: [("file", "a file"), ("save", "<title>second</title>")])
+    func savesADownload(_ link: String, _ content: String) async throws {
         let server = try await PageServer()
         let pane = pane(server.address)
         let target = FileManager.default.temporaryDirectory.appending(path: "pebble-test-\(UUID().uuidString).txt")
@@ -158,8 +161,8 @@ struct WebPaneTests {
         }
         pane.load()
         #expect(await eventually { pane.webView.title == "home" })
-        click("file", in: pane)
-        #expect(await eventually { (try? String(contentsOf: target, encoding: .utf8)) == "a file" })
+        click(link, in: pane)
+        #expect(await eventually { (try? String(contentsOf: target, encoding: .utf8)) == content })
         #expect(suggested == "note.txt" && pane.problem == nil)
         await server.stop()
     }
@@ -194,11 +197,34 @@ struct WebPaneTests {
         #expect(await eventually { pane.webView.title == "home" })
         #expect(try await pane.webView.evaluateJavaScript("confirm('Sure?')") as? Bool == true)
         #expect(shown == ["localhost", "Sure?"])
+
+        // Signing in at another site, without asking the network for it.
+        let signIn = server.address.url.appending(path: "v1/api/auth/oidc/authorize")
+        pane.webView.load(URLRequest(url: signIn))
+        #expect(await eventually { pane.webView.url == signIn && pane.webView.title == "home" })
+        #expect(pane.title == "pebble")
+        pane.webView.loadHTMLString("<title>login</title>", baseURL: URL(string: "https://login.example.com/"))
+        #expect(await eventually { pane.webView.title == "login" })
+        #expect(pane.title == "login.example.com")
+        // Its empty window must not look like pebble's.
+        (pane.webView as? ClickNotingWebView)?.noteClick()
+        #expect(try await pane.webView.evaluateJavaScript("window.open('about:blank') !== null") as? Bool == true)
+        let window = try #require(pane.children.values.first?.window)
+        #expect(window.title == "login.example.com")
+        pane.webView.load(URLRequest(url: server.address.url))
+        #expect(await eventually { pane.title == "pebble" })
+        #expect(window.title == "login.example.com")
+        pane.close()
+
+        (pane.webView as? ClickNotingWebView)?.noteClick()
+        #expect(try await pane.webView.evaluateJavaScript("window.open('/second') !== null") as? Bool == true)
+        #expect(pane.children.values.first?.window.title == "pebble")
+        pane.close()
         await server.stop()
 
         let address = server.address
         #expect(address.windowTitle(for: address.url) == "pebble")
-        #expect(address.windowTitle(for: URL(string: "about:blank")) == "pebble")
+        #expect(address.windowTitle(for: URL(string: "about:blank")) == nil)
         #expect(address.windowTitle(for: URL(string: "https://login.example.com/a")) == "login.example.com")
     }
 

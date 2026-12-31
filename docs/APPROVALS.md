@@ -61,8 +61,9 @@ Settings has a list of apps, so they can be set up before an agent asks:
   changed. The action is judged again right before it runs.
 - Without a Touch ID sensor (or with the lid closed) macOS offers Apple Watch or
   the login password. No answer means no.
-- After a "no" or no answer, sensitive actions of that chat in that app are
-  refused without asking for 2 minutes, so nobody is worn down into a "yes".
+- After a "no" or no answer, sensitive actions in that app are refused without
+  asking for 2 minutes, whichever chat they come from, so nobody is worn down
+  into a "yes".
 - A touch on the Mac replaces the approval in the chat, so nobody is asked twice.
 - Away from the Mac nothing sensitive can be approved. It waits, then ends as
   `denied`. The iPhone app has pebble's ordinary approve button and no Face ID:
@@ -78,6 +79,8 @@ sensitive**, also a button with a name it does not know, or without one.
   dialog only Cancel and the like.
 - **Sensitive by name**, wherever it stands: sending, buying, deleting, sharing,
   signing in, allowing and so on. The names are known in English and Japanese.
+- **Shortcuts** go by the name of their menu entry, whatever the keys: an entry
+  with an unknown name is sensitive.
 - **Keys:** moving, copying, undo and typing in a text field are routine. Return
   is sensitive except in a search field and in Notes and TextEdit, since
   messengers send on it. So is a line break that goes out as a key.
@@ -89,5 +92,6 @@ sensitive**, also a button with a name it does not know, or without one.
 ## Limits
 
 Names decide, and an app or web page can give a dangerous button a harmless one,
-such as Back. That is why "on its own" is per app and off by default. In other
+such as Back. A web page can also call anything a text field, and a click into one
+is routine. That is why "on its own" is per app and off by default. In other
 languages than English and Japanese nearly every button takes a touch.
