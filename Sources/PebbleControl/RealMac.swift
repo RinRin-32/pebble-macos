@@ -43,11 +43,17 @@ public struct RealMac: MacSystem {
     public func open(bundleID: String) -> Bool {
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.bundleURL
         guard let url = running ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID),
-            Bundle(url: url)?.bundleIdentifier?.lowercased() == bundleID.lowercased()
+            Self.isApp(bundleID, at: url)
         else { return false }
         // Whether it worked shows in its window. macOS may ask the person first.
         NSWorkspace.shared.openApplication(at: url, configuration: Self.inBackground, completionHandler: nil)
         return true
+    }
+
+    /// Whether the app at this place is the one that was meant. macOS may
+    /// offer another one, or something else may lie there by now.
+    static func isApp(_ bundleID: String, at url: URL) -> Bool {
+        Bundle(url: url)?.bundleIdentifier?.lowercased() == bundleID.lowercased()
     }
 
     static var inBackground: NSWorkspace.OpenConfiguration {

@@ -13,6 +13,15 @@ struct Seen<Node: UINode>: Sendable {
     let secure: Bool
     let inPage: Bool
     let inDialog: Bool
+    /// In a row of a list.
+    let inRow: Bool
+}
+
+/// What is around an element.
+struct Surroundings {
+    var page = false
+    var dialog = false
+    var row = false
 }
 
 /// Reads the elements of one window.
@@ -36,10 +45,10 @@ struct WindowReader<Node: UINode> {
 
     /// Throws when Stop, a timeout or a cancel came meanwhile.
     mutating func read(_ window: Node) throws {
-        try read(window, depth: 0, inPage: false, inDialog: false, clip: self.window)
+        try read(window, depth: 0, Surroundings(), clip: self.window)
     }
 
-    private mutating func read(_ node: Node, depth: Int, inPage: Bool, inDialog: Bool, clip: CGRect) throws {
+    private mutating func read(_ node: Node, depth: Int, _ around: Surroundings, clip: CGRect) throws {
         try Task.checkCancellation()
         guard depth < Reading.maxDepth, visited < Reading.maxVisited, elements.count < Reading.maxElements,
             ContinuousClock.now < end
@@ -55,7 +64,10 @@ struct WindowReader<Node: UINode> {
         let role = found[kAXRoleAttribute] as? String ?? ""
         let isPage = role == Reading.pageRole
         if isPage { pages.append(node) }
-        let inDialog = inDialog || Reading.isDialog(found)
+        var around = around
+        around.page = around.page || isPage
+        around.dialog = around.dialog || Reading.isDialog(found)
+        around.row = around.row || role == kAXRowRole
         let secure = Reading.isSecure(found)
         let frame = Node.frame(found)
         var clip = clip
@@ -65,27 +77,26 @@ struct WindowReader<Node: UINode> {
             let shown = frame.intersection(clip)
             if let place = scale.pixels(shown, in: window) {
                 add(
-                    node, role: role, found, secure: secure, inPage: inPage || isPage, inDialog: inDialog, frame, shown,
-                    place)
+                    node, role: role, found, secure: secure, around, frame, shown, place)
                 if role == "AXScrollArea" { clip = shown }
             } else if frame.width >= 1, frame.height >= 1 {
                 return
             }
         }
-        if !secure { try readChildren(found, depth: depth, inPage: inPage || isPage, inDialog: inDialog, clip: clip) }
+        if !secure { try readChildren(found, depth: depth, around, clip: clip) }
     }
 
-    private mutating func readChildren(_ found: [String: Any], depth: Int, inPage: Bool, inDialog: Bool, clip: CGRect)
+    private mutating func readChildren(_ found: [String: Any], depth: Int, _ around: Surroundings, clip: CGRect)
         throws
     {
         if found[kAXChildrenAttribute] is Unreadable { more = true }
         for child in found[kAXChildrenAttribute] as? [Node] ?? [] {
-            try read(child, depth: depth + 1, inPage: inPage, inDialog: inDialog, clip: clip)
+            try read(child, depth: depth + 1, around, clip: clip)
         }
     }
 
     private mutating func add(
-        _ node: Node, role: String, _ found: [String: Any], secure: Bool, inPage: Bool, inDialog: Bool, _ frame: CGRect,
+        _ node: Node, role: String, _ found: [String: Any], secure: Bool, _ around: Surroundings, _ frame: CGRect,
         _ shown: CGRect,
         _ place: (x: Int, y: Int, w: Int, h: Int)
     ) {
@@ -99,8 +110,8 @@ struct WindowReader<Node: UINode> {
                 x: place.x, y: place.y, w: place.w, h: place.h))
         seen[ref] = Seen(
             node: node, role: role, name: name, frame: frame.offsetBy(dx: -window.minX, dy: -window.minY),
-            shown: shown.offsetBy(dx: -window.minX, dy: -window.minY), secure: secure, inPage: inPage,
-            inDialog: inDialog)
+            shown: shown.offsetBy(dx: -window.minX, dy: -window.minY), secure: secure, inPage: around.page,
+            inDialog: around.dialog, inRow: around.row)
     }
 }
 

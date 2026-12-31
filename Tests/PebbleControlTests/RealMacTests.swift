@@ -75,3 +75,11 @@ import Testing
     #expect(!RealMac.inBackground.addsToRecentItems)
     #expect(!RealMac.inBackground.createsNewApplicationInstance)
 }
+
+@Test func onlyTheAppThatWasMeantIsOpened() {
+    let place = URL(filePath: "/System/Applications/Calculator.app")
+    #expect(RealMac.isApp("com.apple.calculator", at: place))
+    #expect(RealMac.isApp("com.apple.Calculator", at: place))
+    #expect(!RealMac.isApp("com.apple.TextEdit", at: place))
+    #expect(!RealMac.isApp("com.apple.calculator", at: URL(filePath: "/nowhere/Calculator.app")))
+}

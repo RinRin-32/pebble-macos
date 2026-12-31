@@ -55,6 +55,14 @@ struct ComputerUseTests {
         #expect(computer.active.isEmpty)
     }
 
+    @Test func openingAnAppReachesTheControlAndShowsInTheMenu() async {
+        let control = FakeControl()
+        let computer = make(control)
+        computer.receive(request("1", chat: "a", .open, app: "com.example.a"))
+        #expect(await eventually { control.handled == ["a:open"] })
+        #expect(computer.active.map(\.app?.bundleID) == ["com.example.a"])
+    }
+
     @Test func stopHoldsForEveryChatUntilSwitchedOnAgain() async {
         let control = FakeControl(slow: true)
         let computer = make(control)

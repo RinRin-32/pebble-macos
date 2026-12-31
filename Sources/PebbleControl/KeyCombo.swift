@@ -43,7 +43,8 @@ public struct KeyCombo: Equatable, Sendable {
         if parts.count >= 2, parts.suffix(2) == ["", ""] { parts.replaceSubrange((parts.count - 2)..., with: ["+"]) }
         let last = parts.removeLast()
         let key = Self.aliases[last] ?? last
-        guard Self.named[key] != nil || key.count == 1 else {
+        let isPlain = key.count == 1 && !TextChunks.holdsKeys(key) && !key.contains(where: \.isWhitespace)
+        guard Self.named[key] != nil || isPlain else {
             throw DeviceError(.failed, "Unknown key in \(text).")
         }
         var modifiers: Modifiers = []

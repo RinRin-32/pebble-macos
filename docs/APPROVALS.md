@@ -10,7 +10,7 @@ app. **The stricter one wins**, and neither can lower what the other said.
 | Level | Examples | What happens |
 |---|---|---|
 | look | reading a window of an allowed app | nothing to approve |
-| routine | clicking a tab, typing into a note, scrolling | runs by itself if the app is set to **on its own** and pebble's judge is confident it is harmless; otherwise approved in the chat |
+| routine | what is known to be harmless: clicking a tab, back, search or a list row, typing into a note, scrolling | runs by itself if the app is set to **on its own** and pebble's judge is confident it is harmless; otherwise approved in the chat |
 | sensitive | sending, buying, deleting, sharing, signing in, a dialog that asks to confirm, anything the app cannot place | **Touch ID on the Mac, every time** |
 | never | the blocked apps, reaching outside the app | refused |
 
@@ -52,17 +52,33 @@ Settings has a list of apps, so they can be set up before an agent asks:
   changed. The action is judged again right before it runs.
 - Without a Touch ID sensor (or with the lid closed) macOS offers Apple Watch or
   the login password. No answer means no.
+- After a "no" or no answer, sensitive actions of that chat in that app are
+  refused without asking for 2 minutes, so nobody is worn down into a "yes".
 - A touch on the Mac replaces the approval in the chat, so nobody is asked twice.
 - Away from the Mac nothing sensitive can be approved. It waits, then ends as
   `denied`. The iPhone app has pebble's ordinary approve button and no Face ID:
   it answers what is approved in the chat, not what takes Touch ID on the Mac.
 
+## How the level is worked out
+
+Routine is only what the app knows to be harmless. **Everything else is
+sensitive**, also a button with a name it does not know, or without one.
+
+- **Harmless:** tabs, rows of a list, menus and boxes that open, scrolling, text
+  fields, and buttons with names such as Back, Search, Cancel or New Note. In a
+  dialog only Cancel and the like.
+- **Sensitive by name**, wherever it stands: sending, buying, deleting, sharing,
+  signing in, allowing and so on. The names are known in English and Japanese.
+- **Keys:** moving, copying, undo and typing in a text field are routine. Return
+  is sensitive except in a search field and in Notes and TextEdit, since
+  messengers send on it. So is a line break that goes out as a key.
+- **Pasting** is sensitive: the app does not know what the clipboard holds.
+- **Finder:** opening something is sensitive, it can start any app.
+- **Calculator:** its digits and other keys are routine, too.
+- Characters that stand for keys, such as delete or escape, are refused in text.
+
 ## Limits
 
-The level is worked out from labels, roles, keys and the kind of window, in the
-languages the app knows: English and Japanese. In other languages only the
-kind of button and window counts. Sensitive as well, since the app cannot tell
-what they do: clicks where it sees no element, buttons without a name, every
-button in a dialog except Cancel and the like, return outside a text area or
-search field, pasting, and opening things in the Finder. A page or app can label a dangerous button harmlessly.
-That is why "on its own" is per app and off by default.
+Names decide, and an app or web page can give a dangerous button a harmless one,
+such as Back. That is why "on its own" is per app and off by default. In other
+languages than English and Japanese nearly every button takes a touch.

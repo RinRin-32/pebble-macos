@@ -587,3 +587,89 @@ private func check(
     control.update(.init(enabled: true, allowed: [app]))
     #expect(await control.handle(check(look)).code == .stale)
 }
+
+@Test func theLevelSentWithTheActionCounts() async {
+    let mac = FakeMac()
+    let touch = Touch(true)
+    let control = controller(mac, touch)
+    func click(_ look: Result<JSONValue, DeviceError>, _ level: JSONValue?) -> DeviceRequest {
+        request(
+            .click, ["capture_id": look.id, "ref": .string("e1"), "level": level ?? .null, "reason": .string("Odd")])
+    }
+    // Without a check before.
+    let first = await control.handle(click(await control.look(), .string("sensitive")))
+    #expect(first.code == nil)
+    #expect(touch.asked.map(\.pebbleReason) == ["Odd"])
+    // Routine never lowers what this side says, and changes nothing else.
+    let second = await control.handle(click(first, .string("routine")))
+    let third = await control.handle(click(second, nil))
+    #expect(third.code == nil && touch.asked.count == 1)
+    mac.facts = send
+    let fourth = await control.handle(click(third, .string("routine")))
+    #expect(fourth.code == nil && touch.asked.count == 2)
+    // Nor what was said in a check.
+    mac.facts.parts[0].label = "Search"
+    _ = await control.handle(check(fourth, "sensitive"))
+    let fifth = await control.handle(click(fourth, .string("routine")))
+    #expect(fifth.code == nil && touch.asked.count == 3)
+    // What cannot be understood is not taken as routine.
+    #expect(await control.handle(click(fifth, .string("harmless"))).code == .failed)
+    #expect(await control.handle(click(fifth, .int(1))).code == .failed)
+    #expect(mac.events.count == 5)
+}
+
+@Test func openingThatPebbleFindsSensitive() async {
+    func open(_ level: String) -> DeviceRequest {
+        request(.open, ["app": .string(app), "level": .string(level), "reason": .string("Odd")])
+    }
+    let mac = FakeMac()
+    let no = Touch(false)
+    #expect(await controller(mac, no).handle(open("sensitive")).code == .denied)
+    #expect(mac.events.isEmpty)
+    #expect(
+        no.asked == [
+            SensitiveAction(
+                app: AppInfo(bundleID: app, name: "Calculator"), window: "", summary: "Open “Calculator”",
+                pebbleReason: "Odd")
+        ])
+    #expect(await controller(mac, Touch(true), lasts: .zero).handle(open("sensitive")).code == .denied)
+    #expect(mac.events.isEmpty)
+    #expect(await controller(mac, Touch(true)).handle(open("sensitive")).code == nil)
+    #expect(await controller(mac, no).handle(open("routine")).code == nil)
+    #expect(no.asked.count == 1 && mac.events.count == 2)
+}
+
+@Test func afterANoNobodyIsAskedForAWhile() async {
+    let mac = FakeMac()
+    let touch = Touch(false)
+    let control = controller(mac, touch)
+    mac.facts = send
+    #expect(await control.handle(click(await control.look())).code == .denied)
+    #expect(await control.handle(click(await control.look())).code == .denied)
+    #expect(touch.asked.count == 1)
+    // Ending the chat does not help, and another chat is asked about.
+    _ = await control.handle(request(.end))
+    #expect(await control.handle(click(await control.look())).code == .denied)
+    #expect(touch.asked.count == 1)
+    let other = await control.look(chat: "b")
+    let act = request(.click, ["capture_id": other.id, "ref": .string("e1")], chat: "b")
+    #expect(await control.handle(act).code == .denied)
+    #expect(touch.asked.count == 2)
+    // Routine steps go on.
+    mac.facts.parts[0].label = "Search"
+    #expect(await control.handle(click(await control.look())).code == nil)
+}
+
+@Test func noAnswerCountsAsANo() async {
+    let mac = FakeMac()
+    mac.facts = send
+    let touch = Touch(false)
+    let control = controller(mac, touch)
+    // The time runs out while the question is open.
+    let look = await control.look()
+    touch.onAsk = { mac.isLocked = true }
+    #expect(await control.handle(click(look)).code == .locked)
+    mac.isLocked = false
+    #expect(await control.handle(click(await control.look())).code == .denied)
+    #expect(touch.asked.count == 1)
+}

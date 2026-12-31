@@ -73,20 +73,22 @@ public final class Controller<D: Desktop>: DeviceControl {
         case .listApps: return try await listApps(turn)
         case .open(let app, let screenshot):
             try await askIfNeeded(app, turn)
-            return try await open(app, screenshot: screenshot, turn)
+            return try await open(app, screenshot: screenshot, try Opinion(turn.request.params), turn)
         case .observe(let app, let screenshot):
             try await askIfNeeded(app, turn)
             return try await look(app, screenshot: screenshot, turn)
         case .check(let command, let level, let reason):
             return try await judge(command, level, reason, turn)
         case .act(let act, let capture, let screenshot):
+            let opinion = try Opinion(turn.request.params)
             // Used up from here on, also when the action fails.
-            guard let last = await looks.take(capture, chat: turn.chat.id),
+            guard var last = await looks.take(capture, chat: turn.chat.id),
                 last.generation == turn.generation
             else {
                 throw DeviceError(
                     .stale, "This capture_id was used, is not the latest, or is from before a Stop. Look again.")
             }
+            if opinion.level == .sensitive { last.opinion = opinion }
             return try await perform(act, last, screenshot: screenshot ?? last.screenshot, turn)
         }
     }
@@ -128,11 +130,25 @@ public final class Controller<D: Desktop>: DeviceControl {
     }
 
     /// Opens the app, then looks until it shows a window.
-    private func open(_ app: String, screenshot: Bool, _ turn: Turn) async throws -> JSONValue {
+    private func open(
+        _ app: String, screenshot: Bool, _ opinion: Opinion, _ turn: Turn
+    ) async throws -> JSONValue {
         let pebble = rules.with { $0.settings.pebbleOrigin }
+        let until: ContinuousClock.Instant?
+        if opinion.level == .sensitive {
+            let info = await info(app)
+            let action = SensitiveAction(
+                app: info, window: "", summary: "Open \(Judge.quoted(info.name))", pebbleReason: opinion.reason)
+            until = try await touched(action, turn) {
+                try self.check(turn, app: app, pebble: pebble, screenshot: screenshot)
+            }
+        } else {
+            until = nil
+        }
         try await desktop.open(app) { event in
             try self.rules.with { rules in
                 try self.check(rules, turn, app: app, pebble: pebble, screenshot: screenshot)
+                try Self.check(until)
                 try event()
             }
         }
@@ -186,8 +202,9 @@ public final class Controller<D: Desktop>: DeviceControl {
             let plan = try await desktop.plan(act, on: last.target)
             app = last.app
             judgement = Judge.judge(act, plan.facts, app: app)
-            // The action itself does not carry what pebble thinks of it.
-            if level == .sensitive { await looks.raise(capture, chat: turn.chat.id, reason: reason) }
+            if level == .sensitive {
+                await looks.raise(capture, chat: turn.chat.id, Opinion(level: level, reason: reason))
+            }
         default: throw DeviceError(.failed, "check needs an action that acts.")
         }
         let onItsOwn = rules.with { $0.isOnItsOwn(app, chat: turn.chat.id) }
@@ -205,21 +222,46 @@ public final class Controller<D: Desktop>: DeviceControl {
     ) async throws -> (plan: Plan<D.Step>, until: ContinuousClock.Instant?) {
         let plan = try await desktop.plan(act, on: last.target)
         let judgement = Judge.judge(act, plan.facts, app: last.app)
-        guard max(judgement.level, last.level) == .sensitive else { return (plan, nil) }
-        let known = await desktop.apps().first { $0.info.bundleID.lowercased() == last.app.lowercased() }?.info
+        guard max(judgement.level, last.opinion.level) == .sensitive else { return (plan, nil) }
         let action = SensitiveAction(
-            app: known ?? AppInfo(bundleID: last.app, name: last.app), window: plan.facts.window,
-            summary: judgement.summary, text: judgement.text, pebbleReason: last.reason)
-        try check(turn, app: last.app, pebble: last.pebble)
-        let yes = await authorize(action, turn.chat)
-        let until = ContinuousClock.now + touch
-        try check(turn, app: last.app, pebble: last.pebble)
-        guard yes else { throw DeviceError(.denied, "The person did not approve this action.") }
+            app: await info(last.app), window: plan.facts.window,
+            summary: judgement.summary, text: judgement.text, pebbleReason: last.opinion.reason)
+        let until = try await touched(action, turn) {
+            try self.check(turn, app: last.app, pebble: last.pebble)
+        }
         let again = try await desktop.plan(act, on: last.target)
         guard again.facts == plan.facts else {
             throw DeviceError(.stale, "The window changed while the person was asked. Look again.")
         }
         return (again, until)
+    }
+
+    /// Asks for a touch, unless the person just said no. Returns how long it
+    /// counts. `check` runs before the question and after the answer.
+    private func touched(
+        _ action: SensitiveAction, _ turn: Turn, check: () throws -> Void
+    ) async throws -> ContinuousClock.Instant {
+        let (chat, app) = (turn.chat.id, action.app.bundleID)
+        try check()
+        guard rules.with({ $0.mayAskForTouch(chat: chat, app: app) }) else {
+            throw DeviceError(.denied, "The person just refused something here. Do not ask again for 2 minutes.")
+        }
+        let yes = await authorize(action, turn.chat)
+        let until = ContinuousClock.now + touch
+        // Before the check: no answer often ends in a timeout.
+        if !yes { rules.with { $0.touchRefused(chat: chat, app: app) } }
+        try check()
+        guard yes else { throw DeviceError(.denied, "The person did not approve this action.") }
+        return until
+    }
+
+    private static func check(_ until: ContinuousClock.Instant?) throws {
+        if let until, ContinuousClock.now >= until { throw DeviceError(.denied, "The approval ran out.") }
+    }
+
+    private func info(_ app: String) async -> AppInfo {
+        await desktop.apps().first { $0.info.bundleID.lowercased() == app.lowercased() }?.info
+            ?? AppInfo(bundleID: app, name: app)
     }
 
     private func perform(
@@ -232,9 +274,7 @@ public final class Controller<D: Desktop>: DeviceControl {
                 try await desktop.send(step, to: last.target) { event in
                     try self.rules.with { rules in
                         try self.check(rules, turn, app: last.app, pebble: last.pebble)
-                        if let until, ContinuousClock.now >= until {
-                            throw DeviceError(.denied, "The approval ran out.")
-                        }
+                        try Self.check(until)
                         try event()
                     }
                 }
@@ -295,8 +335,7 @@ struct Look<Target: Sendable>: Sendable {
     let generation: Int
     let target: Target
     /// What pebble thinks of the next action, if that is stricter.
-    var level = Level.routine
-    var reason: String?
+    var opinion = Opinion()
 }
 
 /// The latest look of each chat, and the turn of the one request that runs.
@@ -316,10 +355,9 @@ private actor Looks<Target: Sendable> {
 
     func peek(_ id: String, chat: String) -> Look<Target>? { latest[chat]?.id == id ? latest[chat] : nil }
 
-    func raise(_ id: String, chat: String, reason: String?) {
+    func raise(_ id: String, chat: String, _ opinion: Opinion) {
         guard latest[chat]?.id == id else { return }
-        latest[chat]?.level = .sensitive
-        latest[chat]?.reason = reason
+        latest[chat]?.opinion = opinion
     }
 
     func take(_ id: String, chat: String) -> Look<Target>? {
