@@ -40,7 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let stopKey = StopKey { [computer] in computer.stop() }
         self.stopKey = stopKey
         statusMenu = StatusMenu(
-            preferences: preferences, computer: computer, stopKey: stopKey,
+            preferences: preferences, computer: computer, permissions: permissions, stopKey: stopKey,
             openPebble: { [weak self] in self?.openPebble() },
             openSettings: { [weak self] in self?.openSettings() })
 

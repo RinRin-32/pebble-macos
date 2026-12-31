@@ -8,9 +8,14 @@ struct MenuBarLook: Equatable {
     /// One click on it stops.
     let hasStopButton: Bool
 
-    init(isActive: Bool) {
-        symbol = isActive ? "cursorarrow.rays" : "oval.fill"
-        label = isActive ? "pebble is using this Mac" : "pebble"
+    /// The entry in the menu that leads to Settings.
+    let warning: String?
+
+    /// `missing`: what `SystemPermissions` says. It only matters when on.
+    init(isActive: Bool, isOn: Bool = true, missing: String? = nil) {
+        warning = isOn ? missing : nil
+        symbol = isActive ? "cursorarrow.rays" : warning != nil ? "exclamationmark.triangle" : "oval.fill"
+        label = isActive ? "pebble is using this Mac" : warning.map { "pebble: \($0)" } ?? "pebble"
         hasStopButton = isActive
     }
 }
@@ -23,16 +28,18 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private var stopItem: NSStatusItem?
     private let preferences: Preferences
     private let computer: ComputerUse
+    private let permissions: SystemPermissions
     private let stopKey: StopKey
     private let openPebble: () -> Void
     private let openSettings: () -> Void
 
     init(
-        preferences: Preferences, computer: ComputerUse, stopKey: StopKey,
+        preferences: Preferences, computer: ComputerUse, permissions: SystemPermissions, stopKey: StopKey,
         openPebble: @escaping () -> Void, openSettings: @escaping () -> Void
     ) {
         self.preferences = preferences
         self.computer = computer
+        self.permissions = permissions
         self.stopKey = stopKey
         self.openPebble = openPebble
         self.openSettings = openSettings
@@ -43,8 +50,12 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         keepUpdated { [weak self] in self?.updateIcons() }
     }
 
+    private var look: MenuBarLook {
+        MenuBarLook(isActive: !computer.active.isEmpty, isOn: computer.isOn, missing: permissions.warning)
+    }
+
     private func updateIcons() {
-        let look = MenuBarLook(isActive: !computer.active.isEmpty)
+        let look = look
         item.button?.image = NSImage(systemSymbolName: look.symbol, accessibilityDescription: look.label)
         item.button?.toolTip = look.label
         if !look.hasStopButton, let stopItem {
@@ -66,6 +77,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         add(menu, "Open pebble", #selector(open))
         menu.addItem(.separator())
         add(menu, "Computer use", #selector(toggle)).state = computer.isOn ? .on : .off
+        if let warning = look.warning { add(menu, "\(warning)…", #selector(settings)) }
         if computer.active.isEmpty {
             menu.addItem(withTitle: "No chat is using this Mac", action: nil, keyEquivalent: "")
         }
