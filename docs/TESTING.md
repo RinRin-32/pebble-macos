@@ -21,12 +21,12 @@ small servers on localhost.
 |---|---|
 | 1 off until switched on | `offByDefault`, `offUntilSwitchedOn`, `switchingOffAnswersEverything` |
 | 2 the Mac asks, blocked is never asked | `asking`, `browsers`, `noQuestionForWhatCanNeverBe`, `alwaysIsRememberedAndBlockedIsNeverAsked`, `damagedListsSwitchComputerUseOff`, `titlesArePlain`, `allowCountsOnlyAfterAMoment` |
-| 3 only the allowed app's window | `aCaptureWorksOnce`, `aChangeIsStaleAndNothingIsSent`, `findingTheWindow`, `onlyThePictureOfThisWindow`, `partsOfOtherProcessesAndFilePanels`, `shortcutsUseTheMenuButOnlyTheAppsOwn`, `contextMenusDoNotReachOtherApps` |
+| 3 only the allowed app's window | `aCaptureWorksOnce`, `aChangeIsStaleAndNothingIsSent`, `findingTheWindow`, `onlyThePictureOfThisWindow`, `partsOfOtherProcessesAndFilePanels`, `shortcutsUseTheMenuButOnlyTheAppsOwn`, `contextMenusDoNotReachOtherApps`, `whatChangesDuringTheSearchStopsTheClick`, `onlyTheAppsOwnWindowIsPhotographed`, `hiddenWindowsAreListedToo` |
 | 4 Stop | `stopHoldsForEveryChatUntilSwitchedOnAgain`, `stopWorksWithNothingListed`, `stopInTheMiddleOfALongText`, `stopWhileAskingBeatsTheAnswer`, `whatWasSeenBeforeAStopDoesNotCountAfterIt`, `theGateIsAskedBeforeEveryKindOfEvent`, `preferencesSurviveARestart` |
 | 5 visible while active | `theMenuBarShowsAnActiveChatWithStop`, `anEmptyIDIsNoRequest`, `aLostConnectionEndsTheChats` |
-| 6 locked screen | `aLockedScreen` |
-| 7 passwords | `passwordsAreNeverRead`, `fieldsThatDoNotSayWhatTheyAreHideTheirValue` |
-| 8 never pebble itself | `alwaysIsRememberedAndBlockedIsNeverAsked`, `pebblesPageIsBlocked`, `aPageThatAppearsBeforeTheClick`, `aWindowThatCannotBeSearchedIsNotUsed`, `anotherAddressStartsClean` |
+| 6 locked screen | `aLockedScreen`, `whenTheScreenCountsAsLocked` |
+| 7 passwords | `passwordsAreNeverRead`, `fieldsThatDoNotSayWhatTheyAreHideTheirValue`, `whatCannotBeReadIsNotMissing` |
+| 8 never pebble itself | `alwaysIsRememberedAndBlockedIsNeverAsked`, `pebblesPageIsBlocked`, `aPageThatAppearsBeforeTheClick`, `aWindowThatCannotBeSearchedIsNotUsed`, `pebbleBelowAnyElement`, `aPageThatAppearsWhileReading`, `developerToolsStayClosed`, `anotherAddressStartsClean` |
 | 9 https only | `accepts`, `refuses`, `neverFollowsARedirectWithTheCookie`, `cookieOfThisHostOnly` |
 
 ## By hand

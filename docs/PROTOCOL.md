@@ -46,7 +46,9 @@ asked first.
 The app sends the cookie and no `Origin` header; pebble refuses a handshake that
 has one, so no web page can pose as a device. HTTP 403 means not logged in.
 `hello` has to come within 10 seconds, then the app waits for `welcome`. Frames
-to pebble are at most 8 MB, frames to the app 256 KB. Pebble pings every 20 seconds and keeps checking the login.
+to pebble are at most 8 MB. Frames to the app are at most 256 KB, 16 levels deep
+and 5000 values: the app closes the connection over a larger one and ignores the
+others. Pebble pings every 20 seconds and keeps checking the login.
 The socket takes only `hello`, `status`, `result` and `stopped`: nothing sent on
 it can answer an approval.
 
