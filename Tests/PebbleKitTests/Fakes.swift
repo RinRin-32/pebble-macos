@@ -80,6 +80,54 @@ actor FakeWeb: Transport {
             url: request.url!, statusCode: status, httpVersion: nil, headerFields: headers)!
         return (Data(body.utf8), response)
     }
+
+    func open(_ request: URLRequest) async throws -> (AsyncThrowingStream<Data, any Error>, HTTPURLResponse) {
+        throw URLError(.unsupportedURL)
+    }
+}
+
+/// Streams from a script: one entry per connection, then nothing more comes.
+actor FakeStreams: Transport {
+    enum Line: Sendable {
+        case text(String)
+        case fail(URLError.Code)
+        case wait(@Sendable () async -> Void)
+    }
+    struct Connection: Sendable {
+        var status = 200
+        var type = "text/event-stream; charset=utf-8"
+        var lines: [Line] = []
+    }
+    private var script: [Connection]
+    private(set) var asked: [URLRequest] = []
+    private let answer: String
+    init(_ script: [Connection], answer: String = "{}") { (self.script, self.answer) = (script, answer) }
+
+    var resumed: [String?] { asked.map { $0.value(forHTTPHeaderField: "Last-Event-ID") } }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        (Data(answer.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+    }
+
+    func open(_ request: URLRequest) async throws -> (AsyncThrowingStream<Data, any Error>, HTTPURLResponse) {
+        asked.append(request)
+        let now = script.isEmpty ? Connection(status: 418) : script.removeFirst()
+        let response = HTTPURLResponse(
+            url: request.url!, statusCode: now.status, httpVersion: nil, headerFields: ["Content-Type": now.type])!
+        let pieces = AsyncThrowingStream<Data, any Error> { pieces in
+            Task {
+                for line in now.lines {
+                    switch line {
+                    case .text(let text): pieces.yield(Data(text.utf8))
+                    case .fail(let code): return pieces.finish(throwing: URLError(code))
+                    case .wait(let until): await until()
+                    }
+                }
+                pieces.finish()
+            }
+        }
+        return (pieces, response)
+    }
 }
 
 /// Holds an answer back until the test lets it go.
@@ -99,7 +147,8 @@ final class LocalServer: Sendable {
     private let listener: NWListener
     let requests = OSAllocatedUnfairLock(initialState: [String]())
 
-    init(_ answer: String) async throws {
+    /// `stays`: the connection is left open after the answer.
+    init(_ answer: String, stays: Bool = false) async throws {
         let parameters = NWParameters.tcp
         parameters.requiredInterfaceType = .loopback
         listener = try NWListener(using: parameters)
@@ -108,6 +157,7 @@ final class LocalServer: Sendable {
             connection.start(queue: queue)
             connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in
                 requests.withLock { $0.append(String(decoding: data ?? Data(), as: UTF8.self)) }
+                if stays { return connection.send(content: Data(answer.utf8), completion: .idempotent) }
                 connection.send(
                     content: Data(answer.utf8), isComplete: true,
                     completion: .contentProcessed { _ in connection.cancel() })

@@ -3,6 +3,8 @@ import Foundation
 /// Sends a request. The tests have one without a network.
 public protocol Transport: Sendable {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
+    /// The body comes in pieces, as pebble sends them.
+    func open(_ request: URLRequest) async throws -> (AsyncThrowingStream<Data, any Error>, HTTPURLResponse)
 }
 
 /// The real one. It goes to the address of the request or nowhere: a redirect is
@@ -25,6 +27,29 @@ public final class WebTransport: NSObject, Transport, URLSessionTaskDelegate {
         let (data, response) = try await session.data(for: request, delegate: self)
         guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         return (data, response)
+    }
+
+    public func open(_ request: URLRequest) async throws -> (AsyncThrowingStream<Data, any Error>, HTTPURLResponse) {
+        let (bytes, response) = try await session.bytes(for: request, delegate: self)
+        guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        let pieces = AsyncThrowingStream<Data, any Error> { pieces in
+            let reading = Task {
+                do {
+                    var line = Data()
+                    for try await byte in bytes {
+                        line.append(byte)
+                        guard byte == 10 || byte == 13 else { continue }
+                        pieces.yield(line)
+                        line = Data()
+                    }
+                    pieces.finish()
+                } catch {
+                    pieces.finish(throwing: error)
+                }
+            }
+            pieces.onTermination = { _ in reading.cancel() }
+        }
+        return (pieces, response)
     }
 
     public func urlSession(
