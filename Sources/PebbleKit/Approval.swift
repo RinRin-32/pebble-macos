@@ -127,6 +127,7 @@ extension Card {
 
 extension Card.Item {
     /// What the person approves: everything, with hidden characters made visible.
+    /// Credentials stay in it. A mark in their place could hide a command.
     public var text: String {
         let title = title.showingHidden
         return details.isEmpty ? title : title + "\n" + details.showingHidden

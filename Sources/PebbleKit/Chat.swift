@@ -32,13 +32,18 @@ public struct Chat: Equatable, Sendable {
         /// Names it for pebble.
         public let call: String
         public internal(set) var tool: String
-        public internal(set) var title: String
+        var title: String
         public internal(set) var state: State
-        public internal(set) var output = ""
+        var output = ""
         /// Why pebble warns about the output.
         public internal(set) var warning: String?
         /// The step of the agent that this one belongs to.
         public internal(set) var parent: String?
+
+        /// To show, without credentials. They can arrive in two pieces, so each
+        /// call goes through the whole text: ask once for each change.
+        public var shownTitle: String { title.hidingCredentials.showingHidden }
+        public var shownOutput: String { output.hidingCredentials.showingHidden }
     }
 
     public enum Note: Sendable {
