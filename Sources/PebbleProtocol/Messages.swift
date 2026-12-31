@@ -16,14 +16,21 @@ public enum Action: String, Codable, Sendable, CaseIterable {
     case reminderItems = "reminder_items"
     case reminderCreate = "reminder_create"
     case reminderComplete = "reminder_complete"
+    case locationGet = "location_get"
+    case placesSearch = "places_search"
+    case homeList = "home_list"
+    case homeSet = "home_set"
+    case homeScene = "home_scene"
 
     /// Whether the action changes something on the device.
     public var acts: Bool {
         switch self {
         case .click, .type, .key, .scroll, .calendarCreate, .calendarUpdate, .calendarDelete,
-            .reminderCreate, .reminderComplete: true
+            .reminderCreate, .reminderComplete, .homeSet, .homeScene:
+            true
         case .listApps, .observe, .end, .calendarList, .calendarEvents, .reminderLists,
-            .reminderItems: false
+            .reminderItems, .locationGet, .placesSearch, .homeList:
+            false
         }
     }
 }
