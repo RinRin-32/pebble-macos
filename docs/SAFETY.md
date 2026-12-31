@@ -5,7 +5,9 @@ tricked or wrong. Every rule here is enforced in this app, not trusted to the
 server.
 
 1. Computer use is **off** until switched on in the app.
-2. The first time a chat wants an app, the Mac asks: once, always, or no.
+2. The first time a chat wants an app, the Mac asks, with Touch ID: once,
+   always, or no. Sensitive actions take Touch ID every time, see
+   [APPROVALS.md](APPROVALS.md).
    `BlockedApps` can never be allowed: password managers, terminals, System
    Settings, automation tools. Banking apps are added by the person.
 3. A session sees and touches **only the window of the allowed app**. Never the
@@ -22,5 +24,5 @@ server.
    there. A browser window whose page address cannot be read is refused too.
 9. Only `https` pebble addresses, except `localhost`.
 
-Pebble adds its own layer: every click and keystroke waits for approval in the
-chat, and Smart Approvals never decide them.
+Pebble adds its own layer: its rules and its judge look at every action too, and
+the stricter side wins.
