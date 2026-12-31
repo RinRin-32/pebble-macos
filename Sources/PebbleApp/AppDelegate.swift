@@ -151,7 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // The sections reach up to the window's buttons.
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
-            window.setContentSize(NSSize(width: 860, height: 620))
+            window.setContentSize(NSSize(width: 896, height: 620))
             window.isReleasedWhenClosed = false
             window.center()
             settingsWindow = window

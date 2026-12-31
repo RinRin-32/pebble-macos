@@ -44,7 +44,7 @@ struct SettingsView: View {
             page.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .ignoresSafeArea()
-        .frame(minWidth: 750, minHeight: 480)
+        .frame(minWidth: 816, minHeight: 480)
         .task { await entries.refresh() }
     }
 
