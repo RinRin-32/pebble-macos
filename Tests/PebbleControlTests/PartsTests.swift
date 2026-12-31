@@ -114,3 +114,21 @@ func keysForTheMac(_ text: String) {
         #expect(try !KeyCombo(other).isSafeWithoutMenu, "\(other)")
     }
 }
+
+@Test(arguments: ["\u{3}", "\u{8}", "\u{1B}", "\u{7F}", "\u{85}", "\u{2028}", "\u{F700}", "\u{F728}", "\u{F8FF}"])
+func textThatIsReallyAKey(_ character: String) {
+    func code(_ action: Action, _ name: String, _ value: String) -> ErrorCode? {
+        do { _ = try Command(action, .object(["capture_id": .string("c"), name: .string(value)])) } catch {
+            return (error as? DeviceError)?.code
+        }
+        return nil
+    }
+    #expect(code(.type, "text", "ab\(character)c") == .failed)
+    #expect(code(.key, "keys", character) == .failed)
+    #expect(code(.key, "keys", "cmd+\(character)") == .failed)
+}
+
+@Test func ordinaryTextIsText() {
+    for text in ["a\nb\r\nc\td", "héllo 👍🏽", "日本語", "\u{E000}", "a\u{200D}b"] { #expect(!TextChunks.holdsKeys(text)) }
+    for key in ["\n", "\t", "\u{A0}"] { #expect(throws: DeviceError.self) { try KeyCombo(key) } }
+}

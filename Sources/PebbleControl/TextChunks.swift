@@ -8,6 +8,17 @@ enum TextChunks {
     /// The most UTF-16 units one keyboard event can carry.
     static let limit = 20
 
+    /// Characters that apps take as a key, not as text: return, delete and
+    /// escape have one, and so have arrows and function keys (U+F700 on).
+    /// Line breaks and tab are handled as what they are.
+    static func holdsKeys(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            if ["\n", "\r", "\t"].contains(scalar) { return false }
+            let kinds: Set<Unicode.GeneralCategory> = [.control, .lineSeparator, .paragraphSeparator]
+            return kinds.contains(scalar.properties.generalCategory) || (0xF700...0xF8FF).contains(scalar.value)
+        }
+    }
+
     static func split(_ text: String) -> [String] {
         var chunks: [String] = []
         var chunk = ""

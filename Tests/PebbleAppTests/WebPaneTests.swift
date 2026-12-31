@@ -1,0 +1,174 @@
+import AppKit
+import Foundation
+import Network
+import Testing
+import WebKit
+import os
+
+@testable import PebbleApp
+
+/// A few pages on localhost.
+final class PageServer: Sendable {
+    private let listener: NWListener
+    static let home = """
+        <title>home</title><a id=out href="https://example.invalid/">out</a>
+        <a id=new target=_blank href="/second">new</a><a id=file href="/file">file</a>
+        <a id=outnew target=_blank href="https://example.invalid/new">out</a>
+        """
+
+    init(port: NWEndpoint.Port = .any) async throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredInterfaceType = .loopback
+        parameters.allowLocalEndpointReuse = true
+        listener = try NWListener(using: parameters, on: port)
+        let queue = DispatchQueue(label: "pages")
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: queue)
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in
+                let path =
+                    String(decoding: data ?? Data(), as: UTF8.self).split(separator: " ").dropFirst().first ?? "/"
+                var status = "200 OK"
+                var headers = "Content-Type: text/html\r\n"
+                var body = Self.home
+                switch path {
+                case "/second": body = "<title>second</title>"
+                case "/file":
+                    headers = "Content-Type: text/plain\r\nContent-Disposition: attachment; filename=\"note.txt\"\r\n"
+                    body = "a file"
+                case "/down": status = "502 Bad Gateway"
+                default: headers += "Set-Cookie: turnstone_auth_console=t; Path=/; HttpOnly\r\n"
+                }
+                let text =
+                    "HTTP/1.1 \(status)\r\n\(headers)Content-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+                connection.send(
+                    content: Data(text.utf8), isComplete: true,
+                    completion: .contentProcessed { _ in connection.cancel() })
+            }
+        }
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            listener.stateUpdateHandler = { if case .ready = $0 { done.resume() } }
+            listener.start(queue: queue)
+        }
+    }
+
+    /// Returns when the port is free.
+    func stop() async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            listener.stateUpdateHandler = { if case .cancelled = $0 { done.resume() } }
+            listener.cancel()
+        }
+    }
+    var port: NWEndpoint.Port { listener.port! }
+    var address: PebbleAddress { PebbleAddress("http://localhost:\(port.rawValue)")! }
+}
+
+@MainActor @Suite(.serialized)
+struct WebPaneTests {
+    final class Opened { var urls: [String] = [] }
+    let opened = Opened()
+
+    func pane(_ address: PebbleAddress) -> WebPane {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let pane = WebPane(address: address, configuration: configuration)
+        pane.openInBrowser = { [opened] in opened.urls.append($0.absoluteString) }
+        return pane
+    }
+
+    /// `real`: a person clicked. Otherwise a script did.
+    func click(_ id: String, in pane: WebPane, real: Bool = true) {
+        if real { (pane.webView as? ClickNotingWebView)?.noteClick() }
+        pane.webView.evaluateJavaScript("document.getElementById('\(id)').click()", completionHandler: nil)
+    }
+
+    @Test func linksToOtherSitesLeaveTheWindow() async throws {
+        let server = try await PageServer()
+        let pane = pane(server.address)
+        pane.load()
+        #expect(await eventually { pane.webView.title == "home" })
+        let cookies = await pane.webView.configuration.websiteDataStore.httpCookieStore.allCookies()
+        let login = try #require(cookies.first { $0.name == DeviceConnection.cookieName })
+        #expect(login.value == "t" && server.address.ownsCookie(domain: login.domain, secure: login.isSecure))
+
+        click("out", in: pane)
+        #expect(await eventually { opened.urls == ["https://example.invalid/"] })
+        click("outnew", in: pane)
+        #expect(await eventually { opened.urls.count == 2 })
+        #expect(pane.webView.title == "home" && pane.children.isEmpty)
+
+        click("new", in: pane)
+        #expect(await eventually { pane.children.values.first?.pane.webView.title == "second" })
+        pane.children.values.first?.window.close()
+        #expect(pane.children.isEmpty)
+        await server.stop()
+    }
+
+    @Test func scriptsOpenTheBrowserOnlyAfterAClick() async throws {
+        let server = try await PageServer()
+        let pane = pane(server.address)
+        pane.load()
+        #expect(await eventually { pane.webView.title == "home" })
+        click("out", in: pane, real: false)
+        // Answered after the click above was decided.
+        pane.webView.load(URLRequest(url: server.address.url.appending(path: "second")))
+        #expect(await eventually { pane.webView.title == "second" })
+        #expect(opened.urls.isEmpty)
+        await server.stop()
+    }
+
+    @Test func windowsTakeOneClickEachAndStayFew() async throws {
+        let server = try await PageServer()
+        let pane = pane(server.address)
+        pane.load()
+        #expect(await eventually { pane.webView.title == "home" })
+        #expect(!pane.webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically)
+        // `window.open` says at once whether it was refused.
+        func opens(afterClick: Bool) async throws -> Bool {
+            if afterClick { (pane.webView as? ClickNotingWebView)?.noteClick() }
+            return try await pane.webView.evaluateJavaScript("window.open('/second') !== null") as? Bool ?? false
+        }
+        #expect(try await !opens(afterClick: false))
+        for _ in 1...WebPane.mostChildren {
+            #expect(try await opens(afterClick: true))
+            #expect(try await !opens(afterClick: false))
+        }
+        #expect(try await !opens(afterClick: true))
+        #expect(pane.children.count == WebPane.mostChildren)
+        for child in pane.children.values { child.window.close() }
+        await server.stop()
+    }
+
+    @Test func savesADownload() async throws {
+        let server = try await PageServer()
+        let pane = pane(server.address)
+        let target = FileManager.default.temporaryDirectory.appending(path: "pebble-test-\(UUID().uuidString).txt")
+        try Data("old".utf8).write(to: target)
+        defer { try? FileManager.default.removeItem(at: target) }
+        var suggested = ""
+        pane.chooseDestination = {
+            suggested = $0
+            return target
+        }
+        pane.load()
+        #expect(await eventually { pane.webView.title == "home" })
+        click("file", in: pane)
+        #expect(await eventually { (try? String(contentsOf: target, encoding: .utf8)) == "a file" })
+        #expect(suggested == "note.txt" && pane.problem == nil)
+        await server.stop()
+    }
+
+    @Test func saysWhenPebbleIsAwayAndRetries() async throws {
+        var server = try await PageServer()
+        let port = server.port
+        let pane = pane(server.address)
+        await server.stop()
+        pane.load()
+        #expect(await eventually { pane.problem != nil })
+        server = try await PageServer(port: port)
+        pane.reload()
+        #expect(await eventually { pane.problem == nil && pane.webView.title == "home" })
+        pane.webView.load(URLRequest(url: server.address.url.appending(path: "down")))
+        #expect(await eventually { pane.problem?.contains("502") == true })
+        await server.stop()
+    }
+}
