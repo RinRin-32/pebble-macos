@@ -3,12 +3,15 @@
 holds a key, a token, or an address that is nobody's business.
 
 This repo is public. Deleting a line later does not help: rewrite the commit.
-`--self-test` plants one value of each kind and checks that it is found.
+`--self-test` only plants values, also in the history of a small temporary repo,
+and checks that they are found. That also runs before every real check.
 """
 
+import os
 import re
 import subprocess
 import sys
+import tempfile
 
 PATTERNS = {
     "private key": r"-----BEGIN [A-Z ]*PRIVATE KEY",
@@ -48,27 +51,62 @@ def kinds(line):
     ]
 
 
-def git(*arguments):
-    done = subprocess.run(["git", *arguments], check=True, capture_output=True)
+def git(*arguments, folder="."):
+    done = subprocess.run(["git", "-C", folder, *arguments], check=True, capture_output=True)
     return done.stdout.decode(errors="replace")
 
 
-def findings():
-    for name in filter(None, git("ls-files", "-z").split("\0")):
-        with open(name, "rb") as file:
+def findings(folder="."):
+    for name in filter(None, git("ls-files", "-z", folder=folder).split("\0")):
+        with open(os.path.join(folder, name), "rb") as file:
             for number, line in enumerate(file.read().decode(errors="replace").splitlines(), 1):
                 for kind in kinds(line):
                     yield f"{name}:{number}: {kind}"
+    # Every commit, also those whose lines a later one takes out again.
     commit = name = ""
-    log = ["log", "-p", "-m", "--first-parent", "--no-color", "--format=commit %h", "origin/main..HEAD"]
-    for line in git(*log).splitlines():
+    in_header = True
+    log = ["log", "-p", "-m", "--no-color", "--format=commit %h", "origin/main..HEAD"]
+    for line in git(*log, folder=folder).splitlines():
         if line.startswith("commit "):
             commit = line.split()[1]
-        elif line.startswith("+++ "):
+        elif line.startswith("diff "):
+            in_header = True
+        elif line.startswith("@@"):
+            in_header = False
+        elif in_header and line.startswith("+++ "):
             name = line[6:]
-        elif line.startswith("+"):
+        elif not in_header and line.startswith("+"):
             for kind in kinds(line[1:]):
                 yield f"{name} in {commit}: {kind}"
+
+
+def test_history():
+    """A value that was added and removed again, behind a merge like CI's."""
+    secret = PLANTED["GitHub token"]
+    with tempfile.TemporaryDirectory() as folder:
+
+        def run(*arguments):
+            identity = ["-c", "user.name=test", "-c", "user.email=a@b.test", "-c", "commit.gpgsign=false"]
+            git(*identity, *arguments, folder=folder)
+
+        def commit(name, text):
+            with open(os.path.join(folder, name), "w") as file:
+                file.write(text)
+            run("add", "-A")
+            run("commit", "-qm", "x")
+
+        run("init", "-q", "-b", "main")
+        commit("a", "clean\n")
+        run("update-ref", "refs/remotes/origin/main", "HEAD")
+        run("switch", "-qc", "work")
+        commit("b", "clean\n")
+        assert not list(findings(folder))
+        commit("b", f"clean\n++ {secret}\n")
+        commit("b", "clean\n")
+        run("switch", "-q", "main")
+        run("merge", "-q", "--no-ff", "-m", "x", "work")
+        found = list(findings(folder))
+        assert len(found) == 1 and found[0].startswith("b in "), f"history: {found}"
 
 
 def self_test():
@@ -83,6 +121,7 @@ def self_test():
 
 if __name__ == "__main__":
     self_test()
+    test_history()
     if "--self-test" not in sys.argv:
         # Place and kind only: the log of a public repo is public too.
         found = sorted(set(findings()))
