@@ -21,7 +21,7 @@ small servers on localhost.
 |---|---|
 | 1 off until switched on | `offByDefault`, `offUntilSwitchedOn`, `switchingOffAnswersEverything` |
 | 2 the Mac asks with Touch ID, blocked is never asked | `ApprovalTests`, `AppListTests`, `TouchIDTests`, `theCertificateHasToConfirmTheTeam`, `theSigner`, `theFourSettings`, `anotherAppUnderTheSameIdIsAskedAbout`, `theProcessCountsNotOnlyTheFile`, `theListDoesNotShowTheSettings`, `asking`, `browsers`, `noQuestionForWhatCanNeverBe`, `alwaysIsRememberedAndBlockedIsNeverAsked`, `damagedListsSwitchComputerUseOff`, `titlesArePlain`, `allowCountsOnlyAfterAMoment` |
-| 2 sensitive actions take a touch | `LevelTests`, `textThatIsReallyAKey`, `afterANoNobodyIsAskedForAWhile`, `theLevelSentWithTheActionCounts`, `sensitiveActionsTakeATouchEveryTime`, `afterTheTouchEverythingIsCheckedAgain`, `aTouchDoesNotLast`, `checkingDoesNothing`, `theStricterSideWins` |
+| 2 sensitive actions take a touch | `LevelTests`, `textThatIsReallyAKey`, `afterANoNobodyIsAskedForAWhile`, `theLevelSentWithTheActionCounts`, `sensitiveActionsTakeATouchEveryTime`, `afterTheTouchEverythingIsCheckedAgain`, `aTouchDoesNotLast`, `checkingDoesNothing`, `theStricterSideWins`, `withoutATouchNothingSensitiveHappens` |
 | 3 only the allowed app's window | `aCaptureWorksOnce`, `aChangeIsStaleAndNothingIsSent`, `findingTheWindow`, `onlyThePictureOfThisWindow`, `partsOfOtherProcessesAndFilePanels`, `shortcutsUseTheMenuButOnlyTheAppsOwn`, `contextMenusDoNotReachOtherApps`, `whatChangesDuringTheSearchStopsTheClick`, `onlyTheAppsOwnWindowIsPhotographed`, `hiddenWindowsAreListedToo`, `openingFollowsTheRulesOfTheApp`, `aStopBeforeOrAfterOpening`, `onlyTheAppThatWasMeantIsOpened`, `aMenuEntryThatChangesBeforeItIsUsed` |
 | 4 Stop | `stopHoldsForEveryChatUntilSwitchedOnAgain`, `stopWorksWithNothingListed`, `stopInTheMiddleOfALongText`, `stopWhileAskingBeatsTheAnswer`, `whatWasSeenBeforeAStopDoesNotCountAfterIt`, `theGateIsAskedBeforeEveryKindOfEvent`, `preferencesSurviveARestart` |
 | 5 visible while active | `theMenuBarShowsAnActiveChatWithStop`, `anEmptyIDIsNoRequest`, `aLostConnectionEndsTheChats` |
@@ -65,11 +65,11 @@ touching any app.
 10. Without `PEBBLE_DEMO_CONTROL`, with both permissions granted, and only on
     Calculator: `observe` shows its window. `swift run pebble-try` does the same
     without the app.
-11. An Electron app that shows no private content: allow it and look, its
+11. `swift run pebble-try`, then `open`, with Calculator closed: it starts, and the
+    app in front stays in front.
+12. An Electron app that shows no private content: allow it and look, its
     elements are listed. A click by ref works in the background, `cmd+alt+i` is
     refused. Open its developer tools yourself and look: `blocked`.
-12. Start a long text into a test app and lock the screen: the text stops, the
+13. Start a long text into a test app and lock the screen: the text stops, the
     answer is `locked`, and so is a look. After unlocking a new look works, and
     nothing was typed in between.
-13. `swift run pebble-try`, then `open`, with Calculator closed: it starts, and the
-    app in front stays in front.

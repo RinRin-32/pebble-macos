@@ -13,8 +13,8 @@ configuration="${PEBBLE_CONFIGURATION:-release}"
 identity="${PEBBLE_SIGN_IDENTITY:--}"
 app="dist/pebble.app"
 
-swift build -c "$configuration" --product PebbleApp
-bin="$(swift build -c "$configuration" --product PebbleApp --show-bin-path)"
+swift build -c "$configuration" --product PebbleApp -Xswiftc -warnings-as-errors
+bin="$(swift build -c "$configuration" --product PebbleApp -Xswiftc -warnings-as-errors --show-bin-path)"
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
