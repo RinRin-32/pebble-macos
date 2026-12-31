@@ -27,10 +27,10 @@ func keysForTheMac(_ text: String) {
     #expect(try parse(.observe, ["app": .string("x")]) == .observe(app: "x", screenshot: false))
     #expect(
         try parse(.click, ["capture_id": .string("c"), "x": .int(3), "y": .double(4.5)])
-            == .act(.click(.point(x: 3, y: 4.5), button: .left, count: 1), capture: "c"))
+            == .act(.click(.point(x: 3, y: 4.5), button: .left, count: 1), capture: "c", screenshot: nil))
     #expect(
-        try parse(.scroll, ["capture_id": .string("c"), "direction": .string("down"), "new": .bool(true)])
-            == .act(.scroll(ref: nil, .down, amount: 3), capture: "c"))
+        try parse(.scroll, ["capture_id": .string("c"), "direction": .string("down"), "new": .bool(true), "screenshot": .bool(false)])
+            == .act(.scroll(ref: nil, .down, amount: 3), capture: "c", screenshot: false))
     let wrong: [(Action, [String: JSONValue])] = [
         (.observe, [:]), (.click, ["capture_id": .string("c")]), (.click, ["ref": .string("e1")]),
         (.click, ["capture_id": .string("c"), "ref": .string("e1"), "x": .int(1), "y": .int(1)]),

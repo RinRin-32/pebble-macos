@@ -97,6 +97,10 @@ extension Result where Success == JSONValue, Failure == DeviceError {
     // The answer to an action is a new look, with a picture if the last had one.
     #expect(try next.get()["screenshot"]?.string == "AQID")
     #expect(next.id != look.id)
+    // Unless the action says otherwise.
+    let plain = await control.handle(
+        request(.key, ["capture_id": next.id, "keys": .string("a"), "screenshot": .bool(false)]))
+    #expect(try plain.get()["screenshot"] == nil)
 }
 
 @Test func aCaptureWorksOnce() async {

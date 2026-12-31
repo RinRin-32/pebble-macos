@@ -61,12 +61,12 @@ public final class Controller<D: Desktop>: DeviceControl {
         case .observe(let app, let screenshot):
             try await askIfNeeded(app, request)
             return try await look(app, screenshot: screenshot, request)
-        case .act(let act, let capture):
+        case .act(let act, let capture, let screenshot):
             // Used up from here on, also when the action fails.
             guard let last = await looks.take(capture, chat: request.session.id) else {
                 throw DeviceError(.stale, "This capture_id was used or is not the latest. Look again.")
             }
-            return try await perform(act, last, request)
+            return try await perform(act, last, screenshot: screenshot ?? last.screenshot, request)
         }
     }
 
@@ -107,8 +107,10 @@ public final class Controller<D: Desktop>: DeviceControl {
         return try view.json(captureID: id, app: app)
     }
 
-    private func perform(_ act: Act, _ last: Look<D.Target>, _ request: DeviceRequest) async throws -> JSONValue {
-        try check(request, app: last.app, screenshot: last.screenshot)
+    private func perform(
+        _ act: Act, _ last: Look<D.Target>, screenshot: Bool, _ request: DeviceRequest
+    ) async throws -> JSONValue {
+        try check(request, app: last.app, screenshot: screenshot)
         let steps = try await desktop.plan(act, on: last.target)
         for (sent, step) in steps.enumerated() {
             do {
@@ -124,7 +126,7 @@ public final class Controller<D: Desktop>: DeviceControl {
         }
         do {
             try await Task.sleep(for: settle)
-            return try await look(last.app, screenshot: last.screenshot, request)
+            return try await look(last.app, screenshot: screenshot, request)
         } catch let error as DeviceError {
             throw DeviceError(error.code, "The action was done, but looking again failed: \(error.message)")
         }

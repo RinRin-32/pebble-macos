@@ -21,7 +21,8 @@ public enum Act: Equatable, Sendable {
 enum Command: Equatable {
     case listApps
     case observe(app: String, screenshot: Bool)
-    case act(Act, capture: String)
+    /// `screenshot`: whether to answer with a picture; nil is as in the last look.
+    case act(Act, capture: String, screenshot: Bool?)
     case end
 
     init(_ action: Action, _ json: JSONValue) throws {
@@ -48,15 +49,20 @@ enum Command: Equatable {
             }
             let count = params.count ?? 1
             guard (1...3).contains(count) else { throw DeviceError(.failed, "count is 1 to 3.") }
-            self = .act(.click(place, button: button, count: count), capture: try need(params.capture_id, "capture_id"))
+            self = .act(
+                .click(place, button: button, count: count),
+                capture: try need(params.capture_id, "capture_id"),
+                screenshot: params.screenshot)
         case .type:
             self = .act(
                 .type(try need(params.text, "text"), ref: params.ref),
-                capture: try need(params.capture_id, "capture_id"))
+                capture: try need(params.capture_id, "capture_id"),
+                screenshot: params.screenshot)
         case .key:
             self = .act(
                 .key(try KeyCombo(try need(params.keys, "keys"))),
-                capture: try need(params.capture_id, "capture_id"))
+                capture: try need(params.capture_id, "capture_id"),
+                screenshot: params.screenshot)
         case .scroll:
             guard let direction = Direction(rawValue: try need(params.direction, "direction")) else {
                 throw DeviceError(.failed, "direction is up, down, left or right.")
@@ -65,7 +71,8 @@ enum Command: Equatable {
             guard (1...50).contains(amount) else { throw DeviceError(.failed, "amount is 1 to 50.") }
             self = .act(
                 .scroll(ref: params.ref, direction, amount: amount),
-                capture: try need(params.capture_id, "capture_id"))
+                capture: try need(params.capture_id, "capture_id"),
+                screenshot: params.screenshot)
         default: throw DeviceError(.unsupported, "A Mac does not do \(action.rawValue).")
         }
     }
