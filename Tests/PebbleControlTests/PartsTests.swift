@@ -101,6 +101,11 @@ func keysForTheMac(_ text: String) {
     // What cannot be read counts as one.
     #expect(Reading.isSecure(["AXRole": "AXTextField", "AXSubrole": Unreadable()]))
     #expect(Reading.isSecure(["AXRole": Unreadable()]))
+    for role in ["AXGroup", "AXUnknown", "AXMenuButton", "AXCheckBox"] {
+        #expect(Reading.isSecure(["AXRole": role, "AXSubrole": Unreadable()]), "\(role)")
+    }
+    #expect(Reading.isSecure(["AXRole": "AXButton", "AXSubrole": "AXSecureTextField"]))
+    #expect(!Reading.isSecure(["AXRole": "AXButton", "AXSubrole": Unreadable()]))
     #expect(Reading.isSecure([:]))
 }
 

@@ -307,8 +307,10 @@ public final class Controller<D: Desktop>: DeviceControl {
                         try event()
                     }
                 }
-            } catch let error as DeviceError where sent > 0 {
-                throw DeviceError(error.code, "\(error.message) Part of the action was already done.")
+            } catch let error where sent > 0 {
+                // Not the code of what ended it: `denied` would read as "not done".
+                let why = (error as? DeviceError ?? Self.cancelled).message
+                throw DeviceError(.failed, "\(why) Part of the action was already done.")
             }
         }
         do {

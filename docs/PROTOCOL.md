@@ -126,7 +126,8 @@ for a window if it has none. The app waits up to 10 seconds for the window, then
 answers `failed`; a later `observe` may still work.
 All acting requests take `level` and `reason` (see above).
 When `click`, `type`, `key` or `scroll` was done and only the look afterwards
-fails, the answer is always `failed`, whatever the reason; the message says so.
+fails, or it ended halfway, the answer is always `failed`, whatever the reason;
+the message says so.
 Control characters in `text`, except line breaks and tab, and U+F700 to U+F8FF
 are `failed`: apps take them as keys.
 `click`, `type`, `key` and `scroll` take `screenshot` (bool) as well; without it

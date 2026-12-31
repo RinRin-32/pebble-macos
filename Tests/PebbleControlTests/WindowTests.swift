@@ -178,6 +178,24 @@ private func click(_ x: Double, _ y: Double) -> Act { .click(.point(x: x, y: y),
     #expect(!field.read.contains("AXValue"))
 }
 
+/// As "Mode" in Calculator.
+@Test func aButtonWithoutASubroleHidesItsValue() async throws {
+    let inside = FakeNode("AXStaticText", nil, at(12, 12), value: "SECRET")
+    let mode = FakeNode("AXButton", "Mode", at(10, 10), value: "SECRET", actions: press, [inside])
+    let nameless = FakeNode("AXButton", nil, at(60, 60), value: "SECRET", actions: press)
+    for button in [mode, nameless] { button["AXSubrole"] = Unreadable() }
+    let desktop = WindowDesktop(system: FakeSystem([mode, nameless]))
+    let (view, target) = try await desktop.look()
+    #expect(view.elements.map(\.role) == ["button", "button"])
+    #expect(view.elements.map(\.value) == [nil, nil])
+    // Also not as the label on the card.
+    for ref in ["e1", "e2"] {
+        let plan = try await desktop.plan(.click(.ref(ref), button: .left, count: 1), on: target)
+        #expect(plan.facts.parts.first?.secure == false && plan.facts.parts.first?.label.contains("SECRET") == false)
+    }
+    #expect([mode, nameless, inside].allSatisfy { !$0.read.contains("AXValue") })
+}
+
 @Test func buttonsArePressedInTheBackground() async throws {
     let button = FakeNode("AXButton", "Seven", at(10, 10), actions: press)
     let mac = FakeSystem([button])
