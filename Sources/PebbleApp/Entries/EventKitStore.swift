@@ -122,14 +122,13 @@ actor EventKitStore: EntryStore {
         return await withCheckedContinuation { continuation in
             store.fetchReminders(matching: predicate) { found in
                 // Last finished first, or first due first.
-                // One that was deleted meanwhile has no list any more.
-                let sorted = (found ?? []).filter { $0.calendar != nil }.sorted {
+                let sorted = (found ?? []).sorted {
                     done
                         ? ($0.completionDate ?? .distantPast) > ($1.completionDate ?? .distantPast)
                         : ($0.dueDateComponents?.date ?? .distantFuture)
                             < ($1.dueDateComponents?.date ?? .distantFuture)
                 }
-                continuation.resume(returning: sorted.map(Reminder.init))
+                continuation.resume(returning: sorted.compactMap(Reminder.init))
             }
         }
     }
@@ -152,22 +151,27 @@ actor EventKitStore: EntryStore {
         try check()
         try Task.checkCancellation()
         try orReset { try store.save(new, commit: true) }
-        return Reminder(new)
+        return try saved(new)
     }
 
     func updateReminder(_ id: String, _ check: @Sendable (Reminder) throws -> Reminder) throws -> Reminder {
-        guard let reminder = store.calendarItem(withIdentifier: id) as? EKReminder, reminder.calendar != nil else {
+        guard let reminder = store.calendarItem(withIdentifier: id) as? EKReminder, let old = Reminder(reminder) else {
             throw DeviceError.gone
         }
         do {
-            reminder.isCompleted = try check(Reminder(reminder)).done
+            reminder.isCompleted = try check(old).done
             try Task.checkCancellation()
             try store.save(reminder, commit: true)
         } catch {
             reminder.rollback()
             throw Self.refusal(error)
         }
-        return Reminder(reminder)
+        return try saved(reminder)
+    }
+
+    private func saved(_ reminder: EKReminder) throws -> Reminder {
+        guard let saved = Reminder(reminder) else { throw DeviceError.maybeSaved }
+        return saved
     }
 
     private func calendars(_ kind: EntryKind, _ ids: Set<String>) -> [EKCalendar] {
@@ -233,7 +237,10 @@ extension EKEvent {
 }
 
 extension Reminder {
-    fileprivate init(_ reminder: EKReminder) {
+    /// Nil without a list: it was deleted meanwhile. Reads the list only once,
+    /// as it can be lost at any moment.
+    fileprivate init?(_ reminder: EKReminder) {
+        guard let list = reminder.calendar else { return nil }
         let due = reminder.dueDateComponents.flatMap { parts -> When? in
             guard let year = parts.year, let month = parts.month, let day = parts.day else { return nil }
             guard parts.hour != nil else { return .day(Day(year: year, month: month, day: day)) }
@@ -242,7 +249,7 @@ extension Reminder {
             return calendar.date(from: parts).map { .time($0.wholeSecond) }
         }
         self.init(
-            id: reminder.calendarItemIdentifier, listID: reminder.calendar.calendarIdentifier,
+            id: reminder.calendarItemIdentifier, listID: list.calendarIdentifier,
             title: reminder.title ?? "", due: due, done: reminder.isCompleted,
             notes: reminder.notes.flatMap { $0.isEmpty ? nil : $0 })
     }

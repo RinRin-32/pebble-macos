@@ -140,11 +140,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func openSettings() {
         if settingsWindow == nil {
+            let typedAddress = TypedAddress()
             let window = NSWindow(
                 contentViewController: NSHostingController(
                     rootView: SettingsView(
                         preferences: preferences, computer: computer, entries: entries, connection: connection,
                         permissions: permissions, hasStopKey: stopKey?.isRegistered ?? false,
+                        typedAddress: typedAddress,
                         saveAddress: { [weak self] in self?.save($0) })))
             window.title = "Settings"
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
@@ -154,6 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.setContentSize(NSSize(width: 896, height: 620))
             window.isReleasedWhenClosed = false
             window.center()
+            typedAddress.forget(whenCloses: window)
             settingsWindow = window
         }
         settingsWindow?.makeKeyAndOrderFront(nil)

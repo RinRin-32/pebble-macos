@@ -102,7 +102,7 @@ struct EntryService: Sendable {
                 try mustBeUnlocked()
                 guard lists.contains(where: { $0.id == reminder.listID }) else { throw DeviceError.gone }
                 guard reminder.title == title, due == nil || due == .some(reminder.due) else {
-                    throw DeviceError.changed
+                    throw title.isShortened ? DeviceError.shortened : DeviceError.changed
                 }
                 try mustWrite(reminder.listID, lists)
                 var reminder = reminder
@@ -179,7 +179,10 @@ struct EntryService: Sendable {
         guard event.title == expect.title, event.start == expect.start,
             expect.notes == nil || expect.notes == event.notes ?? "",
             expect.location == nil || expect.location == event.location ?? ""
-        else { throw DeviceError.changed }
+        else {
+            throw [expect.title, expect.notes, expect.location].contains { $0?.isShortened == true }
+                ? DeviceError.shortened : DeviceError.changed
+        }
         try mustWrite(event.calendarID, lists)
         if event.hasOthers {
             throw DeviceError(.denied, "Other people are in this event and would get mail. Change it in Calendar.")
@@ -384,10 +387,12 @@ extension JSONValue {
 
 extension String {
     /// Between two scalars, not characters: one character can be of any length.
+    private static let mark = "… (shortened)"
+    fileprivate var isShortened: Bool { hasSuffix(Self.mark) }
     fileprivate func shortened(to bytes: Int) -> String {
         guard utf8.count > bytes else { return self }
         var end = utf8.index(startIndex, offsetBy: bytes)
         while end.samePosition(in: unicodeScalars) == nil { end = utf8.index(before: end) }
-        return String(unicodeScalars[..<end]) + "… (shortened)"
+        return String(unicodeScalars[..<end]) + Self.mark
     }
 }

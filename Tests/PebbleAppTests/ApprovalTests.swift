@@ -119,6 +119,25 @@ struct ApprovalTests {
         #expect(touch.reasons.count == 2)
     }
 
+    /// Removed in Settings, or set to less, while the question or the touch waits.
+    @Test(arguments: [AccessAnswer.once, .always], [nil, .allowed] as [AppAccess?])
+    func lessAccessDuringTheQuestionStays(_ answer: AccessAnswer, _ less: AppAccess?) async {
+        computer.receive(request("1", app: app.bundleID))
+        #expect(await eventually { !computer.active.isEmpty })
+        for duringTheTouch in [true, false] {
+            touch.meanwhile = {}
+            await computer.setAccess(.onItsOwn, [app])
+            let lower = { @MainActor [computer, app] in _ = await computer.setAccess(less, [app]) }
+            computer.askPerson = { _, _, _ in
+                if !duringTheTouch { await lower() }
+                return .init(answer, onItsOwn: true)
+            }
+            if duringTheTouch { touch.meanwhile = lower }
+            #expect(await closures.ask(app, chat) == .no)
+            #expect(preferences.access(app.bundleID) == less && computer.onItsOwn.isEmpty)
+        }
+    }
+
     @Test func lessAccessDuringTheTouchFromTheMenuStays() async {
         computer.receive(request("1", app: app.bundleID))
         #expect(await eventually { !computer.active.isEmpty })
