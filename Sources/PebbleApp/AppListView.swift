@@ -17,23 +17,9 @@ struct AppRow: View {
     let computer: ComputerUse
 
     var body: some View {
-        HStack {
+        SettingsRow(title: entry.app.name, note: note, warning: warning) {
             AppLabel(app: entry.app)
-            VStack(alignment: .leading) {
-                Text(entry.app.name)
-                if let refusal = computer.refusal(entry.app) {
-                    Text(refusal).font(.caption).foregroundStyle(.secondary)
-                } else if entry.access != .never, let reason = computer.leftOut[entry.id.lowercased()] {
-                    Text(reason).font(.caption).foregroundStyle(.orange)
-                } else if entry.access != .never, entry.signer == nil {
-                    Text("Not signed, so the Mac asks each time").font(.caption).foregroundStyle(.secondary)
-                }
-                if let date = entry.lastUsed {
-                    Text("Last used \(date, format: .relative(presentation: .named))")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Spacer()
+        } control: {
             Picker("Access for \(entry.app.name)", selection: access) {
                 ForEach(AppAccess.allCases.reversed(), id: \.self) { Text($0.title).tag($0) }
             }
@@ -45,6 +31,21 @@ struct AppRow: View {
             .help("Remove, so the Mac asks again")
             .accessibilityLabel("Remove \(entry.app.name)")
         }
+    }
+
+    private var note: String? {
+        let used = entry.lastUsed.map {
+            "Last used \($0.formatted(.relative(presentation: .named).locale(Locale(identifier: "en"))))"
+        }
+        if let refusal = computer.refusal(entry.app) { return refusal }
+        let isUnsigned = entry.access != .never && entry.signer == nil && warning == nil
+        let lines = [isUnsigned ? "Not signed, so the Mac asks each time" : nil, used].compactMap { $0 }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
+
+    private var warning: String? {
+        guard entry.access != .never, computer.refusal(entry.app) == nil else { return nil }
+        return computer.leftOut[entry.id.lowercased()]
     }
 
     private var access: Binding<AppAccess> {
