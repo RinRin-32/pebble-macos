@@ -113,6 +113,14 @@ in the app are visible.
 `expect` is what the person saw when approving; a mismatch is `stale`. Updating
 or deleting a repeating event touches that one occurrence only.
 
+Details both sides rely on:
+
+- `end` of an all-day event is its last day: a one-day event has `start` = `end`.
+- In an update a missing field stays as it is, an empty string clears it, and a
+  new `start` without `end` keeps the length.
+- iOS sends `permissions` with `calendar`, `reminders` and `changes` (bool). With
+  `changes` false, a change is answered `denied`.
+
 ## Actions: location (iOS)
 
 | Action | Params | Data |
