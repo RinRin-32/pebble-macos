@@ -59,8 +59,8 @@ struct SettingsView: View {
             Section {
                 if preferences.apps.isEmpty { Text("None yet").foregroundStyle(.secondary) }
                 ForEach(preferences.apps) { AppRow(entry: $0, computer: computer) }
-                if computer.isOn, !computer.unconfirmed.isEmpty {
-                    LabeledContent("Not confirmed since the start: the Mac asks about these apps.") {
+                if computer.isOn, computer.needsConfirmation {
+                    LabeledContent("Not confirmed since the start, so the Mac asks about each app.") {
                         Button("Confirm…") { Task { await computer.confirmSaved() } }
                     }
                     .foregroundStyle(.orange)

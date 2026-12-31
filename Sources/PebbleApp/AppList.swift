@@ -34,6 +34,12 @@ struct AppEntry: Codable, Equatable, Identifiable {
     var id: String { app.bundleID }
 }
 
+/// What a touch confirmed since the start.
+struct ConfirmedAccess: Equatable {
+    var access: AppAccess
+    var signer: String
+}
+
 /// An app on this Mac that can be added.
 struct InstalledApp: Equatable, Identifiable {
     var app: AppInfo

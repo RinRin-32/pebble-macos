@@ -44,7 +44,10 @@ Settings has a list of apps, so they can be set up before an agent asks:
   after a change of the address, the saved "Allowed" and "on its own" do not
   count yet: another program could have written them into the file. The first
   request shows them in one window, with the address, and one touch confirms
-  them all. After a no or no answer the Mac asks about each app. "Never", Stop
+  them all. It lists only apps that are still signed by the same. "On" by itself
+  takes that touch too when it was on at the start, also with nothing saved.
+  After a no or no answer the Mac asks about each app, and does not list the
+  installed ones until something was confirmed. "Never", Stop
   and "off" always count. Who never uses computer use is never asked.
 - Each entry shows when it was last used. The list stays on this Mac: pebble can
   neither read nor change it. It gets the names of the apps that can be used at

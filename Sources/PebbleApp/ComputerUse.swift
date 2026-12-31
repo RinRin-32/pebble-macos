@@ -19,12 +19,21 @@ struct SavedApps: Equatable {
         /// Name and id of the installed app, not from the file.
         var app: AppInfo
         var isOnItsOwn: Bool
-        /// The other pebble it was allowed for.
-        var otherAddress: String?
+        /// When it was not allowed for this address.
+        var note: String?
         var id: String { app.bundleID }
     }
     var address: String
+    /// Empty when only computer use itself has to be confirmed.
     var items: [Item]
+
+    var title: String {
+        switch items.count {
+        case 0: "Let pebble use apps on this Mac?"
+        case 1: "Let pebble use this app again?"
+        default: "Let pebble use these \(items.count) apps again?"
+        }
+    }
 }
 
 /// Runs pebble's requests one at a time, and holds the switch, Stop and the
@@ -54,10 +63,14 @@ final class ComputerUse {
     /// Chats that may do routine things in an app without asking. Not stored.
     private(set) var onItsOwn: Set<OnItsOwn> = []
 
-    /// Apps whose saved access counts, by small letters: a touch confirmed it
-    /// since the start. Another program can write into the file we load, so
+    /// The access that counts, by bundle id in small letters: a touch confirmed
+    /// it since the start. Another program can write into the file we load, so
     /// what stands there does not count by itself.
-    private(set) var confirmed: Set<String> = []
+    private(set) var confirmed: [String: ConfirmedAccess] = [:]
+    /// Saved with another signer than the installed app has. Asked about.
+    private var changedApps: Set<String> = []
+    /// "On" from the file takes a touch. Switched on here, the person did it.
+    private(set) var isOnConfirmed = false
     @ObservationIgnored private var hasShownSaved = false
 
     @ObservationIgnored private let preferences: Preferences
@@ -118,14 +131,18 @@ final class ComputerUse {
     var isOn: Bool { preferences.computerUse && !preferences.isStopped }
 
     private func forgetConfirmed() {
-        confirmed = []
+        confirmed = [:]
+        changedApps = []
         hasShownSaved = false
     }
 
     /// Switching on is also what undoes Stop. It gives nothing back by itself:
     /// the saved apps take a touch at the next request.
     func setOn(_ on: Bool) {
-        if on != isOn { forgetConfirmed() }
+        if on != isOn {
+            forgetConfirmed()
+            isOnConfirmed = on
+        }
         preferences.computerUse = on
         preferences.isStopped = false
         if on { preferences.acceptLists() } else { onItsOwn = [] }
@@ -189,37 +206,45 @@ final class ComputerUse {
     /// a signer is asked about anyway.
     var unconfirmed: [AppEntry] {
         preferences.apps.filter {
-            $0.access != .never && $0.signer != nil && !confirmed.contains($0.id.lowercased())
-                && refusal($0.app) == nil
+            $0.access != .never && $0.signer != nil && confirmed[$0.id.lowercased()] == nil
+                && !changedApps.contains($0.id.lowercased()) && refusal($0.app) == nil
         }
     }
+
+    var needsConfirmation: Bool { !isOnConfirmed || !unconfirmed.isEmpty }
 
     /// One window with the saved apps, one touch for all. After a no they stay
     /// in the list, and the Mac asks about each.
     func confirmSaved() async {
         hasShownSaved = true
-        let entries = unconfirmed
         let address = preferences.address
+        for entry in unconfirmed where signer(entry.id) != entry.signer { changedApps.insert(entry.id.lowercased()) }
+        let entries = unconfirmed
         let items = entries.compactMap { entry in
             installed(entry.id).map {
                 SavedApps.Item(
                     app: $0, isOnItsOwn: entry.access == .onItsOwn,
-                    otherAddress: entry.address == address?.originText ? nil : entry.address)
+                    note: entry.address == address?.originText
+                        ? nil : entry.address.map { "Was allowed for \($0)" } ?? "Not known for which address")
             }
         }
-        guard let address, !items.isEmpty else { return }
+        guard let address, !items.isEmpty || !isOnConfirmed else { return }
         func isStillRight() -> Bool { !Task.isCancelled && mayRun() == nil && preferences.address == address }
         guard isStillRight(), await showSaved(SavedApps(address: address.originText, items: items)), isStillRight(),
-            await authenticator.confirm("let \(address.originText) use the apps in this list again"), isStillRight()
+            await authenticator.confirm(
+                "let \(address.originText) use \(items.isEmpty ? "apps on this Mac" : "the apps in this list again")"),
+            isStillRight()
         else { return }
+        isOnConfirmed = true
         let shown = Set(items.map { $0.id.lowercased() })
         for old in entries where shown.contains(old.id.lowercased()) {
             // Only as it was shown: it may have been changed meanwhile.
             guard let i = preferences.apps.firstIndex(where: { $0.app.isSame(as: old.app) }),
-                preferences.apps[i].access == old.access, preferences.apps[i].signer == old.signer
+                preferences.apps[i].access == old.access, preferences.apps[i].signer == old.signer,
+                let signer = old.signer
             else { continue }
             preferences.apps[i].address = address.originText
-            confirmed.insert(old.id.lowercased())
+            confirmed[old.id.lowercased()] = ConfirmedAccess(access: old.access, signer: signer)
         }
         push()
     }
@@ -234,13 +259,15 @@ final class ComputerUse {
         if AppAccess.rank(access) < AppAccess.rank(.onItsOwn) {
             onItsOwn = onItsOwn.filter { $0.app != app.bundleID.lowercased() }
         }
-        if access == nil || access == .never { confirmed.remove(app.bundleID.lowercased()) }
+        let id = app.bundleID.lowercased()
+        if access == nil || access == .never { confirmed[id] = nil }
         guard let access else { return }
         entry.access = access
         if let signer {
             entry.signer = signer
             entry.address = preferences.address?.originText
-            if access != .never { confirmed.insert(app.bundleID.lowercased()) }
+            changedApps.remove(id)
+            confirmed[id] = access == .never ? nil : signer.map { ConfirmedAccess(access: access, signer: $0) }
         }
         preferences.apps.append(entry)
         preferences.apps.sort { $0.app.name.localizedStandardCompare($1.app.name) == .orderedAscending }
@@ -278,6 +305,7 @@ final class ComputerUse {
         let own = choice.onItsOwn ? ", and do routine things there on its own" : ""
         // Stop, the switch or the list may have changed meanwhile.
         guard await authenticator.confirm("let \(often) \(app.name)\(own)"), mayUse(app, chat) else { return .no }
+        isOnConfirmed = true
         if choice.answer == .always {
             // Also when the list says "on its own": that was not the question.
             set(.allowed, app, confirmed: signer)
@@ -346,10 +374,15 @@ final class ComputerUse {
             running = job
             if !job.isOwnEnd { note(job.request) }
             job.task = Task { [weak self] in
-                if let self, !hasShownSaved, job.request.action != .end { await confirmSaved() }
+                if let self, !hasShownSaved, needsConfirmation, job.request.action != .end { await confirmSaved() }
                 // Answered meanwhile, by Stop or a timeout.
                 guard !Task.isCancelled || job.isOwnEnd else {
                     self?.finished(job, .failure(Self.stopped))
+                    return
+                }
+                // Other requests take a touch themselves, for the app.
+                if let self, !isOnConfirmed, job.request.action == .listApps {
+                    finished(job, .failure(DeviceError(.denied, "The person did not confirm computer use on the Mac.")))
                     return
                 }
                 let result = await control.handle(job.request)
