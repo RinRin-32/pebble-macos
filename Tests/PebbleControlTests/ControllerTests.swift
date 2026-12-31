@@ -634,6 +634,35 @@ private final class Counter: @unchecked Sendable {
     #expect(try await list(settings(enabled: true, blocked: ["com.apple.Calculator"])) == .object(["apps": .array([])]))
 }
 
+/// Otherwise pebble would take a click that happened for one that did not.
+@Test func afterTheActionAFailedLookIsAlwaysFailed() async {
+    let mac = FakeMac()
+    let control = controller(mac)
+    let changes: [(ErrorCode, @Sendable () -> Void)] = [
+        (.off, { control.update(settings(allowed: [app])) }),
+        (.denied, { control.update(settings(enabled: true)) }),
+        (.blocked, { control.update(settings(enabled: true, allowed: [app], blocked: [app])) }),
+        (.locked, { mac.isLocked = true }),
+        (.permission, { mac.permissions = Permissions(screen: true, accessibility: false) }),
+        (.failed, { mac.windowAfter = 1 }),
+    ]
+    for (i, (code, change)) in changes.enumerated() {
+        control.update(settings(enabled: true, allowed: [app]))
+        (mac.isLocked, mac.windowAfter) = (false, 0)
+        mac.permissions = Permissions(screen: true, accessibility: true)
+        let look = await control.look()
+        mac.onEvent = { _ in change() }
+        guard case .failure(let error) = await control.type("x", look) else {
+            Issue.record("No failure for \(code)")
+            continue
+        }
+        #expect(error.code == .failed && error.message.hasPrefix("The action was done"))
+        #expect(mac.events.count == i + 1)
+        // The next request gets the real reason.
+        if code != .failed { #expect(await control.look().code == code) }
+    }
+}
+
 @Test func theProcessCountsNotOnlyTheFile() async {
     let mac = FakeMac()
     mac.windowOf = "team:OTHER"
