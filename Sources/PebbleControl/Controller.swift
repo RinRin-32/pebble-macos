@@ -1,0 +1,239 @@
+import Foundation
+import PebbleProtocol
+
+/// Carries out pebble's requests on this Mac, as far as the rules allow.
+public final class Controller<D: Desktop>: DeviceControl {
+    private let desktop: D
+    private let ask: AskAccess
+    private let rules = Locked(Rules())
+    private let looks = Looks<D.Target>()
+    /// How long an app gets to show the effect of an action.
+    private let settle: Duration
+
+    public init(desktop: D, settle: Duration = .milliseconds(300), ask: @escaping AskAccess) {
+        self.desktop = desktop
+        self.settle = settle
+        self.ask = ask
+    }
+
+    /// Events are sent while the same lock is held, so this waits for one
+    /// that is under way, and none follows it.
+    public func update(_ settings: ControlSettings) {
+        rules.with { $0.update(settings) }
+    }
+
+    public func handle(_ request: DeviceRequest) async -> Result<JSONValue, DeviceError> {
+        do {
+            return .success(try await run(request))
+        } catch let error as DeviceError {
+            return .failure(error)
+        } catch is CancellationError {
+            return .failure(Self.cancelled)
+        } catch {
+            return .failure(DeviceError(.failed, "Something went wrong on the Mac."))
+        }
+    }
+
+    private func run(_ request: DeviceRequest) async throws -> JSONValue {
+        let command = try Command(request.action, request.params)
+        let chat = request.session
+        // What the chat may do is tied to this moment, before any waiting.
+        let turn = Turn(request: request, generation: rules.with { $0.generation(chat: chat.id) })
+        if command == .end {
+            rules.with { $0.end(chat: chat.id) }
+            await looks.forget(chat: chat.id)
+            return .object([:])
+        }
+        try await looks.begin()
+        do {
+            let result = try await run(command, turn)
+            await looks.finish()
+            return result
+        } catch {
+            await looks.finish()
+            throw error
+        }
+    }
+
+    private func run(_ command: Command, _ turn: Turn) async throws -> JSONValue {
+        try check(turn)
+        switch command {
+        case .end: return .object([:])
+        case .listApps: return try await listApps(turn)
+        case .observe(let app, let screenshot):
+            try await askIfNeeded(app, turn)
+            return try await look(app, screenshot: screenshot, turn)
+        case .act(let act, let capture, let screenshot):
+            // Used up from here on, also when the action fails.
+            guard let last = await looks.take(capture, chat: turn.chat.id),
+                last.generation == turn.generation
+            else {
+                throw DeviceError(
+                    .stale, "This capture_id was used, is not the latest, or is from before a Stop. Look again.")
+            }
+            return try await perform(act, last, screenshot: screenshot ?? last.screenshot, turn)
+        }
+    }
+
+    private func listApps(_ turn: Turn) async throws -> JSONValue {
+        let apps = await desktop.apps()
+        try check(turn)
+        let rules = rules.with { $0 }
+        return .object([
+            "apps": .array(
+                apps.map { app -> JSONValue in
+                    let id = app.info.bundleID
+                    let access = desktop.isBrowser(id) ? .blocked : rules.access(id, chat: turn.chat.id)
+                    return .object([
+                        "bundle_id": .string(id), "name": .string(app.info.name),
+                        "running": .bool(app.running),
+                        "access": .string(access.rawValue),
+                    ])
+                })
+        ])
+    }
+
+    private func askIfNeeded(_ app: String, _ turn: Turn) async throws {
+        if desktop.isBrowser(app) {
+            throw DeviceError(.blocked, "Browsers on the Mac are never used. Use pebble's own browser.")
+        }
+        let chat = turn.chat
+        guard rules.with({ $0.shouldAsk(chat: chat.id, app: app) }) else { return }
+        try rules.with { try $0.check(permissions: desktop.permissions, screenshot: false) }
+        // Only apps that exist: the question must not carry a name pebble made up.
+        guard let info = await desktop.apps().first(where: { $0.info.bundleID.lowercased() == app.lowercased() })?.info
+        else { throw DeviceError(.failed, "There is no such app on this Mac.") }
+        let answer = await ask(info, chat)
+        // Stop, a timeout or a locked screen while asking beat the answer.
+        try rules.with {
+            try check($0, turn)
+            $0.record(answer, chat: chat.id, app: app)
+        }
+    }
+
+    private func look(_ app: String, screenshot: Bool, _ turn: Turn) async throws -> JSONValue {
+        let pebble = rules.with { $0.settings.pebbleOrigin }
+        try check(turn, app: app, pebble: pebble, screenshot: screenshot)
+        let (view, target) = try await desktop.look(at: app, screenshot: screenshot, pebble: pebble)
+        // Nothing seen leaves the Mac if it was stopped meanwhile.
+        try check(turn, app: app, pebble: pebble, screenshot: screenshot)
+        let id = UUID().uuidString.lowercased()
+        let look = Look(
+            id: id, app: app, screenshot: screenshot, pebble: pebble, generation: turn.generation, target: target)
+        await looks.keep(look, chat: turn.chat.id)
+        return try view.json(captureID: id, app: app)
+    }
+
+    private func perform(
+        _ act: Act, _ last: Look<D.Target>, screenshot: Bool, _ turn: Turn
+    ) async throws -> JSONValue {
+        try check(turn, app: last.app, pebble: last.pebble, screenshot: screenshot)
+        let (steps, note) = try await desktop.plan(act, on: last.target)
+        for (sent, step) in steps.enumerated() {
+            do {
+                try await desktop.send(step, to: last.target) { event in
+                    try self.rules.with { rules in
+                        try self.check(rules, turn, app: last.app, pebble: last.pebble)
+                        try event()
+                    }
+                }
+            } catch let error as DeviceError where sent > 0 {
+                throw DeviceError(error.code, "\(error.message) Part of the action was already done.")
+            }
+        }
+        do {
+            try await Task.sleep(for: settle)
+            let next = try await look(last.app, screenshot: screenshot, turn)
+            guard let note, case .object(var data) = next else { return next }
+            data["note"] = .string(note)
+            return .object(data)
+        } catch let error as DeviceError {
+            throw DeviceError(error.code, "The action was done, but looking again failed: \(error.message)")
+        }
+    }
+
+    private func check(_ turn: Turn, app: String? = nil, pebble: String? = nil, screenshot: Bool = false) throws {
+        try rules.with { try check($0, turn, app: app, pebble: pebble, screenshot: screenshot) }
+    }
+
+    /// The order of docs/PROTOCOL.md: the person's switches, the Mac, the app.
+    /// `pebble` is the address that the window was checked against.
+    private func check(
+        _ rules: Rules, _ turn: Turn, app: String? = nil, pebble: String? = nil, screenshot: Bool = false
+    ) throws {
+        try rules.check(chat: turn.chat.id, locked: desktop.isLocked)
+        if Task.isCancelled { throw Self.cancelled }
+        if ContinuousClock.now >= turn.request.deadline { throw DeviceError(.timeout, "This took too long.") }
+        guard rules.generation(chat: turn.chat.id) == turn.generation else {
+            throw DeviceError(.stale, "This chat was stopped or ended meanwhile. Look again.")
+        }
+        guard let app else { return }
+        try rules.check(permissions: desktop.permissions, screenshot: screenshot)
+        try rules.check(chat: turn.chat.id, app: app)
+        guard rules.settings.pebbleOrigin == pebble else {
+            throw DeviceError(.stale, "The address of pebble changed. Look again.")
+        }
+    }
+
+    private static var cancelled: DeviceError { DeviceError(.failed, "Cancelled.") }
+}
+
+/// A request, and the generation of its chat when it came.
+private struct Turn {
+    let request: DeviceRequest
+    let generation: Int
+    var chat: ChatSession { request.session }
+}
+
+struct Look<Target: Sendable>: Sendable {
+    let id: String
+    let app: String
+    let screenshot: Bool
+    /// The address the window was checked against.
+    let pebble: String?
+    let generation: Int
+    let target: Target
+}
+
+/// The latest look of each chat, and the turn of the one request that runs.
+private actor Looks<Target: Sendable> {
+    private var latest: [String: Look<Target>] = [:]
+    private var busy = false
+
+    /// The app sends one request at a time. A second one is a mistake, and is refused.
+    func begin() throws {
+        if busy { throw DeviceError(.failed, "The Mac is still busy with another request.") }
+        busy = true
+    }
+
+    func finish() { busy = false }
+    func keep(_ look: Look<Target>, chat: String) { latest[chat] = look }
+    func forget(chat: String) { latest[chat] = nil }
+
+    func take(_ id: String, chat: String) -> Look<Target>? {
+        guard latest[chat]?.id == id else { return nil }
+        return latest.removeValue(forKey: chat)
+    }
+}
+
+private final class Locked<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value
+    init(_ value: Value) { self.value = value }
+    func with<T>(_ body: (inout Value) throws -> T) rethrows -> T {
+        try lock.withLock { try body(&value) }
+    }
+}
+
+extension View {
+    func json(captureID: String, app: String) throws -> JSONValue {
+        var data: [String: JSONValue] = [
+            "capture_id": .string(captureID), "app": .string(app), "window": .string(window),
+            "width": .int(width), "height": .int(height),
+            "elements": try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(elements)),
+            "more": .bool(more),
+        ]
+        if let jpeg { data["screenshot"] = .string(jpeg.base64EncodedString()) }
+        return .object(data)
+    }
+}
