@@ -14,6 +14,10 @@ public protocol Desktop: Sendable {
     func isBrowser(_ bundleID: String) -> Bool
     func apps() async -> [InstalledApp]
 
+    /// Whether this app is pebble, also under another name. Such an app is
+    /// never used: an agent could approve its own requests in it.
+    func isPebble(_ app: String) async -> Bool
+
     /// Who signed this app: the running one, or the one that would be opened.
     func signer(of app: String) async -> String?
     /// Who signed the process that was looked at.

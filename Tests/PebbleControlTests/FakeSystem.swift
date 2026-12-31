@@ -97,11 +97,14 @@ final class FakeSystem: MacSystem, @unchecked Sendable {
     func apps() -> [InstalledApp] { [] }
     var signers: [pid_t: String] = [7: team]
     var askedForSigner = 0
-    func signer(bundleID: String) -> String? { "file" }
+    func signer(bundleID: String) -> String? { fileSigner }
     func signer(of pid: pid_t) -> String? {
         askedForSigner += 1
         return signers[pid]
     }
+    var ownPid: pid_t = 99
+    var ownSigner: String? = "team:PEBBLE"
+    var fileSigner = "file"
     func open(bundleID: String) -> Bool {
         if installed { opened.append(bundleID) }
         return installed
