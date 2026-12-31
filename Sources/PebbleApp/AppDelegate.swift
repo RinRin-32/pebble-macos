@@ -90,7 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func save(_ address: PebbleAddress) {
         guard address != preferences.address else { return }
         // The old page must not write anything back.
-        pane?.webView.stopLoading()
+        pane?.close()
         pane = nil
         window.contentView = nil
         Task {
@@ -128,7 +128,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 contentViewController: NSHostingController(
                     rootView: SettingsView(
                         preferences: preferences, computer: computer, connection: connection,
-                        permissions: permissions, saveAddress: { [weak self] in self?.save($0) })))
+                        permissions: permissions, hasStopKey: stopKey?.isRegistered ?? false,
+                        saveAddress: { [weak self] in self?.save($0) })))
             window.title = "Settings"
             window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false

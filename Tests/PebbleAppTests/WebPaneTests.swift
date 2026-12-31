@@ -13,6 +13,7 @@ final class PageServer: Sendable {
     static let home = """
         <title>home</title><a id=out href="https://example.invalid/">out</a>
         <a id=new target=_blank href="/second">new</a><a id=file href="/file">file</a>
+        <a id=filenew target=_blank href="/file">file</a>
         <a id=outnew target=_blank href="https://example.invalid/new">out</a>
         """
 
@@ -134,7 +135,13 @@ struct WebPaneTests {
         }
         #expect(try await !opens(afterClick: true))
         #expect(pane.children.count == WebPane.mostChildren)
-        for child in pane.children.values { child.window.close() }
+        click("outnew", in: pane)
+        #expect(await eventually { opened.urls == ["https://example.invalid/new"] })
+        #expect(pane.children.count == WebPane.mostChildren)
+
+        let windows = pane.children.values.map(\.window)
+        pane.close()
+        #expect(pane.children.isEmpty && windows.allSatisfy { !$0.isVisible })
         await server.stop()
     }
 
@@ -155,6 +162,49 @@ struct WebPaneTests {
         #expect(await eventually { (try? String(contentsOf: target, encoding: .utf8)) == "a file" })
         #expect(suggested == "note.txt" && pane.problem == nil)
         await server.stop()
+    }
+
+    @Test func aDownloadOutlivesItsWindow() async throws {
+        let server = try await PageServer()
+        let pane = pane(server.address)
+        let target = FileManager.default.temporaryDirectory.appending(path: "pebble-test-\(UUID().uuidString).txt")
+        defer { try? FileManager.default.removeItem(at: target) }
+        // The window closes while the person still chooses the place.
+        pane.chooseDestination = { [weak pane] _ in
+            for child in pane?.children.values.map(\.window) ?? [] { child.close() }
+            return target
+        }
+        pane.load()
+        #expect(await eventually { pane.webView.title == "home" })
+        click("filenew", in: pane)
+        #expect(await eventually { (try? String(contentsOf: target, encoding: .utf8)) == "a file" })
+        #expect(pane.children.isEmpty)
+        await server.stop()
+    }
+
+    @Test func dialogsAndWindowsNameTheSite() async throws {
+        let server = try await PageServer()
+        let pane = pane(server.address)
+        var shown: [String] = []
+        pane.showDialog = {
+            shown = [$0.messageText, $0.informativeText]
+            return .alertFirstButtonReturn
+        }
+        pane.load()
+        #expect(await eventually { pane.webView.title == "home" })
+        #expect(try await pane.webView.evaluateJavaScript("confirm('Sure?')") as? Bool == true)
+        #expect(shown == ["localhost", "Sure?"])
+        await server.stop()
+
+        let address = server.address
+        #expect(address.windowTitle(for: address.url) == "pebble")
+        #expect(address.windowTitle(for: URL(string: "about:blank")) == "pebble")
+        #expect(address.windowTitle(for: URL(string: "https://login.example.com/a")) == "login.example.com")
+    }
+
+    @Test func theShortcutIsOnlyPromisedWhenItWorks() {
+        #expect(StopKey.hint(isRegistered: true).contains("press"))
+        #expect(StopKey.hint(isRegistered: false).contains("menu bar"))
     }
 
     @Test func saysWhenPebbleIsAwayAndRetries() async throws {
