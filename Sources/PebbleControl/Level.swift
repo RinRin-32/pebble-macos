@@ -96,10 +96,13 @@ enum Judge {
         // Any other button in a dialog may be the one that confirms.
         if part.inDialog { return .sensitive }
         if harmless.contains(app), !part.label.isEmpty { return .routine }
-        if part.isTab || Words.isHarmless(part.label) && pressable.contains(part.role) { return .routine }
+        if part.isTab && !part.inPage || Words.isHarmless(part.label) && pressable.contains(part.role) {
+            return .routine
+        }
         // A web page gives any role to anything; an app of the Mac does not.
         if part.inPage { return .sensitive }
-        return opening.contains(part.role) || part.inRow && selecting.contains(part.role) ? .routine : .sensitive
+        return opening.contains(part.role) || part.inRow && selecting.contains(part.role) && !part.label.isEmpty
+            ? .routine : .sensitive
     }
 
     private static func type(_ text: String, _ facts: Facts, _ app: String) -> Level {
@@ -115,7 +118,7 @@ enum Judge {
     private static func key(_ combo: KeyCombo, _ facts: Facts, _ app: String) -> Level {
         let field = facts.parts.first
         let finder = app == "com.apple.finder"
-        if let menu = facts.menu, Words.isSensitive(menu) || finder && Words.opens(menu) { return .sensitive }
+        if let menu = facts.menu, Words.isSensitiveEntry(menu) || finder && Words.opens(menu) { return .sensitive }
         let shortcut = !combo.modifiers.isDisjoint(with: [.command, .control, .option])
         let writing = field.map(isText) ?? false
         let calm = harmless.contains(app) && !facts.dialog
@@ -123,7 +126,10 @@ enum Judge {
         case "return":
             if shortcut { return .sensitive }
             if calm || field.map(isArea) == true && editors.contains(app) { return .routine }
-            if let button = facts.defaultButton {
+            // The button gets it only if nothing else takes the key: a text
+            // field may send, and a web page does what it likes.
+            let isFree = field.map { !writing && !$0.inPage } ?? !facts.pages
+            if isFree, let button = facts.defaultButton {
                 return press(.init(role: "AXButton", label: button, inDialog: facts.dialog), app)
             }
             return field?.isSearch == true && !facts.dialog ? .routine : .sensitive
@@ -139,7 +145,10 @@ enum Judge {
         }
         // These open what is selected.
         if finder, combo.modifiers.contains(.command), ["o", "down"].contains(combo.key) { return .sensitive }
-        if let menu = facts.menu, Words.isHarmless(menu) { return .routine }
+        // An app can put anything on a usual shortcut, so its name decides.
+        if let menu = facts.menu {
+            return Words.isHarmlessEntry(menu) || writing && Words.marksText(menu) ? .routine : .sensitive
+        }
         let main = combo.modifiers.subtracting(.shift)
         if main == .command {
             return editing.contains(combo.key) || writing && marking.contains(combo.key) ? .routine : .sensitive
@@ -171,8 +180,9 @@ enum Judge {
     private static let opening: Set<String> = [
         "AXDisclosureTriangle", "AXPopUpButton", "AXMenuButton", "AXMenuBarItem", "AXScrollBar", "AXRow",
     ]
-    /// In a row of a list a click on these selects the row.
-    private static let selecting: Set<String> = ["AXStaticText", "AXCell", "AXImage"]
+    /// In a row of a list a click on these selects the row, if they have a
+    /// name. Not pictures: they are often buttons.
+    private static let selecting: Set<String> = ["AXStaticText", "AXCell"]
 
     private static func isText(_ part: Facts.Part) -> Bool { Reading.textRoles.contains(part.role) && !part.secure }
     /// A text area of the Mac, not of a web page.
@@ -263,6 +273,30 @@ enum Words {
 
     static func isWayOut(_ label: String) -> Bool { wayOut.contains(plain(label)) }
     static func isHarmless(_ label: String) -> Bool { harmless.contains(plain(label)) || isWayOut(label) }
+
+    /// Menu entries that are harmless, besides those that are as buttons.
+    private static let entries: Set<String> = [
+        "save", "close window", "close tab", "bigger", "smaller", "make text bigger", "make text smaller",
+        "use selection for find", "jump to selection", "new finder window", "new viewer window",
+        "保存", "ウインドウを閉じる", "タブを閉じる", "次を検索", "前を検索", "大きく", "小さく", "選択部分を検索に使用",
+    ]
+
+    /// "取り消す" is undo in a menu, but holds the word for erasing. On a button
+    /// it may cancel an order, so there it stays sensitive.
+    static func isSensitiveEntry(_ title: String) -> Bool {
+        let (words, undo) = (plain(title), "取り消す")
+        return isSensitive(words.hasPrefix(undo) ? String(words.dropFirst(undo.count)) : words)
+    }
+
+    /// "Undo Typing" says what it takes back.
+    static func isHarmlessEntry(_ title: String) -> Bool {
+        let words = plain(title)
+        return isHarmless(title) || entries.contains(words)
+            || ["undo ", "redo ", "取り消す ", "やり直す "].contains(where: words.hasPrefix)
+    }
+
+    /// Cutting takes away what is selected, so only in text.
+    static func marksText(_ title: String) -> Bool { ["cut", "カット"].contains(plain(title)) }
 
     /// In the Finder this can start any app or script.
     static func opens(_ label: String) -> Bool {

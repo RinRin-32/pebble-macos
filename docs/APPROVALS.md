@@ -73,6 +73,8 @@ sensitive**, also a button with a name it does not know, or without one.
   dialog only Cancel and the like.
 - **Sensitive by name**, wherever it stands: sending, buying, deleting, sharing,
   signing in, allowing and so on. The names are known in English and Japanese.
+- **Shortcuts** go by the name of their menu entry, whatever the keys: an entry
+  with an unknown name is sensitive.
 - **Keys:** moving, copying, undo and typing in a text field are routine. Return
   is sensitive except in a search field and in Notes and TextEdit, since
   messengers send on it. So is a line break that goes out as a key.
@@ -84,5 +86,6 @@ sensitive**, also a button with a name it does not know, or without one.
 ## Limits
 
 Names decide, and an app or web page can give a dangerous button a harmless one,
-such as Back. That is why "on its own" is per app and off by default. In other
+such as Back. A web page can also call anything a text field, and a click into one
+is routine. That is why "on its own" is per app and off by default. In other
 languages than English and Japanese nearly every button takes a touch.
