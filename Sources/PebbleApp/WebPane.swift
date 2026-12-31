@@ -29,6 +29,8 @@ final class WebPane: NSObject {
     fileprivate var closeWindow: () -> Void = {}
     /// The first pane saves what its windows download: they may close before.
     private weak var opener: WebPane?
+    /// Of the window: whose page it shows.
+    private(set) var title = "pebble" { didSet { view.window?.title = title } }
     /// Shows a dialog of the page. Without a window it counts as cancelled.
     lazy var showDialog: @MainActor (NSAlert) async -> NSApplication.ModalResponse = { [weak self] alert in
         guard let window = self?.view.window else { return .cancel }
@@ -93,6 +95,15 @@ final class WebPane: NSObject {
                 settings: { [weak self] in self?.openSettings() }))
         fill(view, with: page)
         cover = page
+    }
+
+    private func siteName(of frame: WKFrameInfo) -> String {
+        let origin = frame.securityOrigin
+        guard !origin.host.isEmpty else { return "Unknown site" }
+        var site = URLComponents()
+        (site.scheme, site.host) = (origin.protocol, origin.host)
+        if origin.port != 0 { site.port = origin.port }
+        return address.windowTitle(for: site.url) ?? origin.host
     }
 
     /// Named after the site that asks: a sign-in page is not pebble.
@@ -174,7 +185,8 @@ extension WebPane: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         show(problem: nil)
-        view.window?.title = address.windowTitle(for: webView.url)
+        // An empty page keeps the name of the site that opened it.
+        if let site = address.windowTitle(for: webView.url) { title = site }
     }
 
     func webView(
@@ -226,8 +238,8 @@ extension WebPane: WKUIDelegate {
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.title = address.windowTitle(for: url)
         window.contentView = pane.view
+        pane.title = address.windowTitle(for: url) ?? siteName(of: action.sourceFrame)
         window.delegate = self
         window.center()
         window.makeKeyAndOrderFront(nil)

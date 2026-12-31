@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fails when a tracked file, or a line added since origin/main, looks like it
+"""Fails when a tracked file, or a line or message added since origin/main, looks like it
 holds a key, a token, or an address that is nobody's business.
 
 This repo is public. Deleting a line later does not help: rewrite the commit.
@@ -59,14 +59,14 @@ def git(*arguments, folder="."):
 def findings(folder="."):
     for name in filter(None, git("ls-files", "-z", folder=folder).split("\0")):
         with open(os.path.join(folder, name), "rb") as file:
-            for number, line in enumerate(file.read().decode(errors="replace").splitlines(), 1):
+            for number, line in enumerate(file.read().decode(errors="replace").split("\n"), 1):
                 for kind in kinds(line):
                     yield f"{name}:{number}: {kind}"
     # Every commit, also those whose lines a later one takes out again.
     commit = name = ""
     in_header = True
     log = ["log", "-p", "-m", "--no-color", "--format=commit %h", "origin/main..HEAD"]
-    for line in git(*log, folder=folder).splitlines():
+    for line in git(*log, folder=folder).split("\n"):
         if line.startswith("commit "):
             commit = line.split()[1]
         elif line.startswith("diff "):
@@ -78,6 +78,11 @@ def findings(folder="."):
         elif not in_header and line.startswith("+"):
             for kind in kinds(line[1:]):
                 yield f"{name} in {commit}: {kind}"
+    messages = git("log", "-z", "--format=%h%n%B", "origin/main..HEAD", folder=folder)
+    for message in filter(None, messages.split("\0")):
+        commit, _, text = message.partition("\n")
+        for kind in kinds(text):
+            yield f"message of {commit}: {kind}"
 
 
 def test_history():
@@ -89,11 +94,11 @@ def test_history():
             identity = ["-c", "user.name=test", "-c", "user.email=a@b.test", "-c", "commit.gpgsign=false"]
             git(*identity, *arguments, folder=folder)
 
-        def commit(name, text):
+        def commit(name, text, message="x"):
             with open(os.path.join(folder, name), "w") as file:
                 file.write(text)
             run("add", "-A")
-            run("commit", "-qm", "x")
+            run("commit", "-qm", message)
 
         run("init", "-q", "-b", "main")
         commit("a", "clean\n")
@@ -102,11 +107,15 @@ def test_history():
         commit("b", "clean\n")
         assert not list(findings(folder))
         commit("b", f"clean\n++ {secret}\n")
-        commit("b", "clean\n")
+        # Not a new line for git, only for Python.
+        commit("c", f"clean\u2028{secret}\n")
+        run("rm", "-q", "c")
+        commit("b", "clean\n", f"Fix\n\nUse {secret}")
         run("switch", "-q", "main")
         run("merge", "-q", "--no-ff", "-m", "x", "work")
         found = list(findings(folder))
-        assert len(found) == 1 and found[0].startswith("b in "), f"history: {found}"
+        places = sorted(place.split(" ")[0] for place in found)
+        assert places == ["b", "c", "message"], f"history: {found}"
 
 
 def self_test():
