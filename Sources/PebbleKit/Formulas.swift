@@ -27,6 +27,7 @@ struct Formulas {
             return
         }
         var openAt: Int?
+        var missing: [String: String.Index] = [:]
         var place = source.startIndex
         var isLineStart = true
         while place < source.endIndex {
@@ -41,7 +42,7 @@ struct Formulas {
             switch source[place] {
             case "`": end = Self.endOfCode(rest)
             case "\\", "$":
-                guard let (formula, after) = Self.formula(rest) else {
+                guard let (formula, after) = Self.formula(rest, &missing) else {
                     let begins = rest.hasPrefix("$$") || rest.hasPrefix("\\[")
                     if begins, openAt == nil, rest.utf8.count < Self.longest { openAt = text.utf8.count }
                     // `\\` and `\$` are two characters that belong together.
@@ -87,16 +88,29 @@ struct Formulas {
         return pieces
     }
 
-    private static func formula(_ rest: Substring) -> (Formula, after: String.Index)? {
+    /// `missing`: up to where an end was searched in vain. Without it, many
+    /// beginnings without an end would each search the whole text again.
+    private static func formula(
+        _ rest: Substring, _ missing: inout [String: String.Index]
+    ) -> (Formula, after: String.Index)? {
         let kinds = [("$$", "$$", true), ("\\[", "\\]", true), ("\\(", "\\)", false)]
         guard let (_, end, isOwnLine) = kinds.first(where: { rest.hasPrefix($0.0) }) else { return nil }
-        var inside = rest.dropFirst(2)
-        if !isOwnLine { inside = inside.prefix { $0 != "\n" } }
-        guard let close = inside.range(of: end) else { return nil }
-        let tex = inside[..<close.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !tex.isEmpty else { return nil }
-        let source = String(rest[..<close.upperBound])
-        return (Formula(tex: tex, isOwnLine: isOwnLine, source: source), close.upperBound)
+        if let missing = missing[end], rest.startIndex < missing { return nil }
+        let (bytes, mark) = (rest.utf8, Array(end.utf8))
+        let begin = bytes.index(bytes.startIndex, offsetBy: 2)
+        var place = begin
+        while place < bytes.endIndex, isOwnLine || bytes[place] != UInt8(ascii: "\n") {
+            guard bytes[place...].starts(with: mark) else {
+                place = bytes.index(after: place)
+                continue
+            }
+            let after = bytes.index(place, offsetBy: 2)
+            let tex = rest[begin..<place].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !tex.isEmpty else { return nil }
+            return (Formula(tex: tex, isOwnLine: isOwnLine, source: String(rest[..<after])), after)
+        }
+        missing[end] = place
+        return nil
     }
 
     /// A block between ``` or ~~~, also behind a list point or `>`.

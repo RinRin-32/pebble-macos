@@ -103,6 +103,45 @@ import Testing
 
     /// Apple's reader alone ends the app here. The small stack is the one of a
     /// thread in the background.
+    /// The text of a link must not say that it goes somewhere else.
+    @Test(arguments: [
+        ("[https://bank.test](https://evil.test/x)", "https://bank.test<https://evil.test/x> (evil.test)"),
+        ("[bank.test/login](https://evil.test)", "bank.test/login<https://evil.test> (evil.test)"),
+        (
+            "[Log in at **Bank.test**](https://evil.test)",
+            "Log in at <https://evil.test>**Bank.test**<https://evil.test> (evil.test)"
+        ),
+        ("[`bank.test`](https://evil.test)", "`bank.test`<https://evil.test> (evil.test)"),
+        ("[bank\u{200B}.test](https://evil.test)", "bank\u{200B}.test<https://evil.test> (evil.test)"),
+        ("[bank。test](https://evil.test)", "bank。test<https://evil.test> (evil.test)"),
+        ("[evil.test.bank.test](https://evil.test)", "evil.test.bank.test<https://evil.test> (evil.test)"),
+        ("[https://localhost](https://evil.test)", "https://localhost<https://evil.test> (evil.test)"),
+        ("[192.0.2.1](https://evil.test)", "192.0.2.1<https://evil.test> (evil.test)"),
+        ("[Bank](https://bank.test@evil.test/)", "Bank<https://bank.test@evil.test/> (evil.test)"),
+        ("<https://bank.test@evil.test/>", "https://bank.test@evil.test/<https://bank.test@evil.test/> (evil.test)"),
+        // Nothing to say here.
+        ("[Bank](https://evil.test)", "Bank<https://evil.test>"),
+        (
+            "<https://tea.test:8080/a/b.html?c=d.e>",
+            "https://tea.test:8080/a/b.html?c=d.e<https://tea.test:8080/a/b.html?c=d.e>"
+        ),
+        ("[WWW.Tea.test, 1.5 litres](https://tea.test/x)", "WWW.Tea.test, 1.5 litres<https://tea.test/x>"),
+        ("[a](file:///\u{202E}x)", "a (file:///⟨202E⟩x)"),
+    ]) func aLinkShowsWhereItGoes(_ text: String, _ shown: String) { #expect(read(text) == [shown]) }
+
+    /// Each took minutes when every beginning searched its end anew.
+    @Test(arguments: ["\\(", "\\[", "\\( a ", "$$\n\\[ a\n", "\\(a\\) ", "$$ \\[ \\( `a\n"])
+    func manyBeginningsTakeNoTime(_ part: String) {
+        let text = String(repeating: part, count: 60_000 / part.utf8.count)
+        let time = ContinuousClock().measure { _ = Formulas(text) }
+        #expect(time < .seconds(5))
+    }
+
+    @Test func anEndIsSearchedAgainInTheNextLine() {
+        #expect(read("\\(a\n\\(b\\)") == ["(a\n`b`"])
+        #expect(read("\\(a `\n` \\(b\\)") == ["(a ` ` `b`"])
+    }
+
     @Test(arguments: [">", "- ", "*a **b ", "![", "~~a *b "]) func deepTextDoesNoHarm(_ part: String) async {
         for count in [59, 400, 20000] {
             let text =

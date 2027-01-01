@@ -220,12 +220,34 @@ struct MarkdownReader {
         let address = formulas.original(link.destination ?? "")
         let inside = pieces(link, style)
         guard let url = Self.webAddress(address) else {
-            return inside + (address.isEmpty ? [] : [.text(Self.styled(" (\(address))", style))])
+            return inside + (address.isEmpty ? [] : [.text(Self.styled(" (\(address.showingHidden))", style))])
         }
-        return inside.map { piece in
+        let words = inside.map { if case .text(let text) = $0 { String(text.characters) } else { "" } }.joined()
+        let linked = inside.map { piece -> Piece in
             guard case .text(var text) = piece else { return piece }
             text.link = url
             return .text(text)
+        }
+        guard let host = url.host(), url.user() != nil || Self.names(words, otherThan: host) else { return linked }
+        return linked + [.text(Self.styled(" (\(host))", style))]
+    }
+
+    /// Whether a text has an address in it that is not at this host. It would
+    /// say that the link goes somewhere else than it does.
+    private static func names(_ text: String, otherThan host: String) -> Bool {
+        func plain(_ host: some StringProtocol) -> String {
+            let host = host.lowercased()
+            return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        }
+        // What cannot be seen must not keep an address from being found.
+        let seen = String(
+            String.UnicodeScalarView(text.unicodeScalars.filter { $0.properties.generalCategory != .format }))
+        return seen.split(whereSeparator: \.isWhitespace).contains { word in
+            let scheme = word.range(of: "://")
+            let place = word[(scheme?.upperBound ?? word.startIndex)...].prefix { !"/?#\\".contains($0) }
+            if scheme != nil, plain(place.replacing(#/:\d*$/#, with: "")) != plain(host) { return true }
+            let hosts = #/([\p{L}\p{N}\-]+[.。．｡])+\p{L}[\p{L}\p{N}\-]+|\d+(\.\d+){3}/#
+            return place.matches(of: hosts).contains { plain($0.0) != plain(host) }
         }
     }
 
