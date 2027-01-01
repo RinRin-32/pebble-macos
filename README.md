@@ -43,4 +43,6 @@ PEBBLE_SIGN_IDENTITY="Apple Development: …" scripts/bundle.sh
 - [Safety rules](docs/SAFETY.md)
 - [Testing](docs/TESTING.md)
 
-Licensed under [Apache-2.0](LICENSE).
+Licensed under [Apache-2.0](LICENSE). Inside are Apple's
+[swift-markdown](https://github.com/swiftlang/swift-markdown) (Apache-2.0) and
+[swift-cmark](https://github.com/swiftlang/swift-cmark) (BSD-2-Clause and others).

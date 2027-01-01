@@ -20,6 +20,10 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin/PebbleApp" "$app/Contents/MacOS/pebble"
 cp scripts/Info.plist "$app/Contents/Info.plist"
+# The libraries inside want their licences to come along.
+for file in swift-markdown/LICENSE.txt swift-markdown/NOTICE.txt swift-cmark/COPYING; do
+    cp ".build/checkouts/$file" "$app/Contents/Resources/${file/\//-}"
+done
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
