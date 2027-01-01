@@ -9,6 +9,8 @@ import os
 /// Whose login is kept. The test changes it while something runs.
 final class Logins: LoginStore {
     private let login: OSAllocatedUnfairLock<Login?>
+    /// Like a login that macOS gives only after a question.
+    let isRefused = OSAllocatedUnfairLock(initialState: false)
     init(_ person: String?) { login = OSAllocatedUnfairLock(initialState: person.map(Self.login)) }
     static func token(_ person: String) -> String {
         let now = Int(Date.now.timeIntervalSince1970)
@@ -18,7 +20,10 @@ final class Logins: LoginStore {
     static func login(_ person: String) -> Login {
         Login(token: token(person), userID: person, permissions: nil, received: .now)!
     }
-    func login(for address: PebbleAddress) throws -> Login? { login.withLock { $0 } }
+    func login(for address: PebbleAddress) throws -> Login? {
+        if isRefused.withLock({ $0 }) { throw LoginLocked() }
+        return login.withLock { $0 }
+    }
     func save(_ new: Login, for address: PebbleAddress) throws { login.withLock { $0 = new } }
     func update(_ new: Login, for address: PebbleAddress) throws -> Bool { true }
     func removeAll() throws { login.withLock { $0 = nil } }
@@ -325,6 +330,20 @@ actor ChatPebble: Transport {
         var kept = KeptLogin(store: logins)
         kept.follow(webLogin: web.map(Logins.token), at: address)
         #expect(try logins.login(for: address)?.userID == stays)
+    }
+
+    /// A refusal counts as no login. Logging out needs no reading.
+    @Test func aLoginThatMacOSDoesNotGive() throws {
+        let (logins, address) = (Logins("sam"), PebbleAddress("https://pebble.example")!)
+        logins.isRefused.withLock { $0 = true }
+        var kept = KeptLogin(store: logins)
+        kept.follow(webLogin: Logins.token("kim"), at: address)
+        logins.isRefused.withLock { $0 = false }
+        #expect(try logins.login(for: address)?.userID == "sam")
+        logins.isRefused.withLock { $0 = true }
+        kept.follow(webLogin: nil, at: address)
+        logins.isRefused.withLock { $0 = false }
+        #expect(try logins.login(for: address) == nil)
     }
 
     @Test func aHugeFileIsNotRead() {

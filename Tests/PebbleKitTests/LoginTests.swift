@@ -126,6 +126,16 @@ private func answer(_ name: String, issued: Date = start, user: String = "sam") 
         }
     }
 
+    #if os(macOS)
+        /// No question of macOS comes up, and afterwards it may ask again.
+        @Test func theKeychainCanBeReadWithoutAQuestion() {
+            func isAllowed() -> Bool { KeychainLogins.questions.areAllowed() }
+            #expect(isAllowed() && KeychainLogins(service: "test").quietly(isAllowed))
+            #expect(!KeychainLogins(service: "test", mayAsk: false).quietly(isAllowed))
+            #expect(isAllowed())
+        }
+    #endif
+
     @Test func whatTheKeychainIsAskedFor() throws {
         let keychain = KeychainLogins(service: "test")
         let entry = keychain.entry(home)

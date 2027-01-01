@@ -303,7 +303,7 @@ final class Chats {
             }
             last = .some(person)
         } catch {
-            // Tried again the next time.
+            // macOS does not give it: as if there was none. Tried again the next time.
         }
     }
 }
