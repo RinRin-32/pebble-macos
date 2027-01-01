@@ -38,6 +38,7 @@ public final class LiveChat {
         var waits = Waits()
         // Opened again after pebble said that the chat is not open.
         var isSecondTry = false
+        connection = .connecting
         while !Task.isCancelled {
             var problem: PebbleError
             do throws(PebbleError) {
@@ -72,16 +73,18 @@ public final class LiveChat {
             case .ended(let problem): return problem
             case .event(let event):
                 // Meanwhile the next events wait, so none of them gets lost.
-                if chat.take(event) == .loadHistory { _ = try await loadHistory() }
+                if chat.take(event) == .loadHistory { _ = try await loadHistory(isListening: true) }
             }
         }
         return .cancelled
     }
 
     /// Returns where the events go on.
-    private func loadHistory() async throws(PebbleError) -> Int? {
+    private func loadHistory(isListening: Bool = false) async throws(PebbleError) -> Int? {
         let history: JSONValue = try await client.json(path + ["history"], query: ["limit": "500"])
-        chat.load(history)
+        // Another `run` may have begun, and have a newer one.
+        if Task.isCancelled { throw .cancelled }
+        chat.load(history, isListening: isListening)
         return history["cursor"]?.int
     }
 
