@@ -88,16 +88,31 @@ struct ApprovalRuleTests {
             return card.alwaysLabels
         }
         for tool in ["bash", "write_file", "edit_file"] { #expect(labels(tool) == ["x"]) }
-        for tool in ["mcp__shell__run", "task_agent", "web_fetch"] {
+        for tool in ["mcp__shell__run", "web_fetch", "browser"] {
             #expect(labels(tool) == [])
-            #expect(labels(tool, #","exact":true"#) == ["x"])
-            #expect(labels(tool, #","complete":true"#) == ["x"])
+            // Pebble does not say with it that nothing is missing.
+            #expect(labels(tool, #","exact":true"#) == [])
+            #expect(labels(tool, #","exact":true,"complete":true"#) == ["x"])
+        }
+        // The call is all there, and what it starts does more.
+        for tool in [
+            "task_agent", "dispatch_agent", "skills", "use_prompt", "spawn_workstream", "spawn_batch",
+            "send_to_workstream", "watch", "setup_env", "publish_work",
+        ] {
+            #expect(labels(tool) == [] && labels(tool, #","complete":true"#) == [])
         }
         #expect(labels("bash", #","complete":false"#) == [])
         // One of them is enough.
         let two = open(
             request(item(), #"{"call_id":"b","func_name":"web_fetch","header":"h","needs_approval":true}"#))
         #expect(two.alwaysLabels == [])
+    }
+
+    /// The words of the card: shortened, or only the beginning of more.
+    @Test(arguments: [("task_agent", "", false), ("task_agent", #","complete":true"#, true), ("bash", "", true)])
+    func whetherTheTextIsWhole(_ tool: String, _ more: String, _ isWhole: Bool) {
+        let json = #"{"call_id":"a","func_name":"\#(tool)","header":"h","needs_approval":true\#(more)}"#
+        #expect(card(request(json)).items[0].hasWholeText == isWhole)
     }
 
     /// A new field on the card itself could change what a yes means, too.
