@@ -11,6 +11,8 @@ public struct ListedChat: Identifiable, Equatable, Sendable {
     public let isCoordinator: Bool
     public internal(set) var title: String
     public let project: String
+    /// Who answers there, `chat` or `engineer` for example.
+    public let persona: String
     public let updated: Date?
     /// Nil: not open on pebble.
     public internal(set) var activity: Chat.Activity?
@@ -22,12 +24,14 @@ public struct ListedChat: Identifiable, Equatable, Sendable {
         isCoordinator = data["kind"]?.string == "coordinator"
         title = data["title"]?.string ?? ""
         project = data["project_id"]?.string ?? ""
+        persona = data["persona"]?.string ?? ""
         // Without a time zone: it is UTC.
         updated = (data["updated"]?.string).flatMap { try? Date(String($0.prefix(19)) + "Z", strategy: .iso8601) }
     }
 
-    init(id: String, node: String, isCoordinator: Bool, project: String) {
-        (self.id, self.node, self.isCoordinator, self.project) = (id, node, isCoordinator, project)
+    init(id: String, node: String, isCoordinator: Bool, project: String, persona: String) {
+        (self.id, self.node, self.isCoordinator) = (id, node, isCoordinator)
+        (self.project, self.persona) = (project, persona)
         (title, updated) = ("", nil)
     }
 }
@@ -125,19 +129,22 @@ public final class ChatList {
     /// event about it can be late.
     ///
     /// It approves like pebble's setting says. Another mode only through `LiveChat`.
-    public func make(model: String? = nil, project: String? = nil, isCoordinator: Bool = false) async throws
-        -> ListedChat
-    {
+    /// Without a persona, pebble takes its usual one.
+    public func make(
+        model: String? = nil, project: String? = nil, persona: String? = nil, isCoordinator: Bool = false
+    ) async throws -> ListedChat {
         let path = ["v1", "api"] + (isCoordinator ? [] : ["cluster"]) + ["workstreams", "new"]
         var body: [String: String] = [:]
         body["model"] = model
         body["project_id"] = project
+        body["persona"] = persona
         let answer: JSONValue = try await client.json(path, method: "POST", json: body)
         guard let id = answer[isCoordinator ? "ws_id" : "correlation_id"]?.string, !id.isEmpty else {
             throw PebbleError.notPebble
         }
         new.insert(id)
         return ListedChat(
-            id: id, node: answer["target_node"]?.string ?? "", isCoordinator: isCoordinator, project: project ?? "")
+            id: id, node: answer["target_node"]?.string ?? "", isCoordinator: isCoordinator, project: project ?? "",
+            persona: persona ?? "")
     }
 }

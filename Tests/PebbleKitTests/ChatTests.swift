@@ -205,6 +205,31 @@ struct ChatEventTests {
         Dictionary(zip(chat.plain, chat.entries.map(\.id)), uniquingKeysWith: { first, _ in first })
     }
 
+    private let look =
+        #"{"role":"user","content":"Look","attachments":[{"attachment_id":"f","kind":"text","filename":"a.txt"}]}"#
+
+    @Test func theHistoryBringsTheFiles() {
+        var chat = Chat()
+        chat.load(rows(look))
+        guard case .message(let message)? = chat.entries.first?.content else { return #expect(Bool(false)) }
+        #expect(message.text == "Look" && message.files.map(\.name) == ["a.txt"] && message.files[0].kind == "text")
+    }
+
+    /// The answer to `send` got lost. The history says whether it arrived.
+    @Test func aMessageIsFoundWithoutTheFileThatPebbleDropped() {
+        func file(_ name: String) -> Chat.File {
+            Chat.File(.object(["kind": .string("text"), "filename": .string(name)]))
+        }
+        let without = #"{"role":"user","content":"Look"}"#
+        for (history, name, hasArrived) in [(look, "a.txt", true), (without, "a.txt", true), (look, "b.txt", false)] {
+            var chat = Chat()
+            chat.load(rows(""))
+            chat.send("Look", files: [file(name)])
+            chat.load(rows(history))
+            #expect((chat.sending == nil) == hasArrived)
+        }
+    }
+
     /// The phone loads again at each return. The chat must not jump.
     @Test func loadingAgainKeepsThePlace() {
         var chat = Chat()

@@ -44,6 +44,12 @@ server.
    Developer tools inside apps, and the shortcuts and menu entries that open
    them, are refused.
    File panels and parts of other processes in a window are refused too.
+   Pebble's own window can show approval cards. This app, copies of it under
+   another name with the same signature and its own process are refused when an
+   app is asked for, when windows are listed and before each event. A card in the
+   app can be approved only with a click or key made by a person, or through
+   VoiceOver while it is on. A program with accessibility rights can imitate
+   VoiceOver; the block of pebble's own app is what stops agents.
 9. Only `https` pebble addresses, except this Mac itself: `localhost`,
    `127.0.0.1` and `::1`. A login kept by `PebbleKit` is in the login keychain,
    never in iCloud, and the password is not kept. Known limit: the entry can move

@@ -95,7 +95,7 @@ struct SettingsView: View {
                 address: Binding(
                     get: { typedAddress.text ?? preferences.address?.url.absoluteString ?? "" },
                     set: { typedAddress.text = $0 }),
-                connection: connection, saveAddress: saveAddress)
+                preferences: preferences, connection: connection, saveAddress: saveAddress)
         case .computer:
             ComputerSettings(
                 preferences: preferences, computer: computer, permissions: permissions, hasStopKey: hasStopKey)
@@ -107,6 +107,7 @@ struct SettingsView: View {
 
 private struct GeneralSettings: View {
     @Binding var address: String
+    let preferences: Preferences
     let connection: DeviceConnection
     let saveAddress: (PebbleAddress) -> Void
 
@@ -128,6 +129,12 @@ private struct GeneralSettings: View {
                     }
                 } label: {
                     RowText(title: "Connection", note: connection.state.text)
+                }
+            }
+            Section {
+                Toggle(isOn: Binding(get: { preferences.nativeChats }, set: { preferences.nativeChats = $0 })) {
+                    Text("Native chats")
+                    Text("New and not finished. You log in once more. Off shows pebble's web page.")
                 }
             }
         }

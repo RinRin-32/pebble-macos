@@ -155,8 +155,10 @@ public final class LiveChat {
 
     /// After an error the text belongs back into the box. With `mayHaveArrived`
     /// the person should look first, before sending it again.
+    ///
+    /// `userID`: who wrote it. It is never sent in the name of somebody else.
     @discardableResult
-    public func send(_ text: String, _ attachments: [Attachment] = []) async throws -> Sent {
+    public func send(_ text: String, _ attachments: [Attachment] = [], as userID: String? = nil) async throws -> Sent {
         guard chat.hasLoaded else { throw Problem.notReady }
         guard !chat.isSending else { throw Problem.busy }
         // As pebble does it, so that it is found again in the history.
@@ -167,7 +169,7 @@ public final class LiveChat {
             let body = JSONValue.object([
                 "message": .string(text), "attachment_ids": .array(attachments.map { .string($0.id) }),
             ])
-            let answer: JSONValue = try await client.json(path + ["send"], method: "POST", json: body)
+            let answer: JSONValue = try await client.json(path + ["send"], method: "POST", json: body, as: userID)
             // HTTP 200 also for what did not work: only `status` counts.
             switch answer["status"]?.string {
             case "ok":
@@ -203,9 +205,9 @@ public final class LiveChat {
 
     /// Gives pebble a file for the next message. What it does not take, it says
     /// in the error.
-    public func attach(_ data: Data, name: String, type: String) async throws -> Attachment {
+    public func attach(_ data: Data, name: String, type: String, as userID: String? = nil) async throws -> Attachment {
         let form = FileForm(name: name, type: type, data: data)
-        let answer = JSONValue(try await client.fetch(path + ["attachments"], method: "POST", form: form))
+        let answer = JSONValue(try await client.fetch(path + ["attachments"], method: "POST", form: form, as: userID))
         guard let attachment = answer.flatMap({ Attachment($0) }) else { throw PebbleError.notPebble }
         return attachment
     }

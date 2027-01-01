@@ -335,6 +335,19 @@ private func answer(_ name: String, issued: Date = start, user: String = "sam") 
         #expect(await client.login?.userID == "robin")
     }
 
+    /// Written by Sam, and Kim has logged in before it went out.
+    @Test func whatSomebodyElseWroteIsNotSent() async throws {
+        let web = FakeWeb { _ in (200, #"{"status":"ok"}"#, [:]) }
+        let client = PebbleClient(
+            address: home, store: MemoryLogins(login("old", user: "kim")), transport: web, now: { start })
+        await #expect(throws: PebbleError.signedOut) {
+            _ = try await client.data(["v1", "send"], method: "POST", json: ["message": "private"], as: "sam")
+        }
+        #expect(await web.asked.isEmpty)
+        _ = try await client.data(["v1", "send"], method: "POST", json: ["message": "mine"], as: "kim")
+        #expect(await web.asked.count == 1)
+    }
+
     @Test func aMessageThatWaitedForARenewalNeither() async throws {
         let web = web("/v1/api/auth/refresh", (200, answer("new")))
         let client = client(web, now: start + 4000)
