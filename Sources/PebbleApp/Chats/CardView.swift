@@ -12,6 +12,10 @@ struct CardView: View {
     @State private var showsMore = false
     @State private var note = ""
     @State private var problem: String?
+    @State private var wasEarly = false
+    @State private var isWindowVisible = false
+    /// How often the window came on the screen.
+    @State private var looks = 0
 
     var body: some View {
         GroupBox {
@@ -22,7 +26,9 @@ struct CardView: View {
                     Image(systemName: "hand.raised.fill").foregroundStyle(Color.chatOrange)
                 }
                 ForEach(Array(card.card.items.enumerated()), id: \.offset) { place, item in
-                    CardItemView(item: item, screen: screen) { live.showedAll(item.text, of: place, in: card.id) }
+                    CardItemView(item: item, screen: isWindowVisible ? screen : .null, looks: looks) {
+                        live.showedAll(item.text, of: place, in: card.id)
+                    }
                 }
                 if card.card.isJudging {
                     Label("Pebble is still judging the risk…", systemImage: "gauge.with.dots.needle.33percent")
@@ -34,15 +40,31 @@ struct CardView: View {
             }
             .padding(8).frame(maxWidth: .infinity, alignment: .leading)
         }
-        // At another place a click that was on its way must not hit it.
-        .onGeometryChange(for: CGPoint.self) {
-            $0.frame(in: .global).origin
+        // At another place a click that was on its way must not hit it. The buttons
+        // also move when the card gets longer or shorter.
+        .onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .global)
         } action: { _ in
             live.appeared(card.id)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             live.appeared(card.id)
         }
+        .background(
+            WindowWatch {
+                guard $0 != isWindowVisible else { return }
+                isWindowVisible = $0
+                // Behind a closed window nobody reads.
+                if $0 {
+                    looks += 1
+                    live.appeared(card.id)
+                } else {
+                    live.disappeared(card.id)
+                }
+            } cameToFront: {
+                live.appeared(card.id)
+            }
+        )
         .accessibilityElement(children: .contain).accessibilityLabel("Pebble asks for your approval")
     }
 
@@ -57,11 +79,16 @@ struct CardView: View {
     private var buttons: some View {
         HStack {
             if card.isSending { ProgressView().controlSize(.small).accessibilityLabel("Sending") }
+            // Beside the buttons, so that they stay where they are.
+            if wasEarly {
+                Text(Words.obstacle(.tooEarly) ?? "").font(.callout).foregroundStyle(.secondary)
+                    .lineLimit(1).minimumScaleFactor(0.6)
+            }
             Spacer()
             Button(showsMore ? "Less" : "More…") { showsMore.toggle() }
-            Button("Deny") { answer(.no) }.disabled(card.obstacle(to: .no, by: person) != nil)
+            PersonButton("Deny") { answer(.no, $0) }.disabled(card.obstacle(to: .no, by: person) != nil)
             // No key of its own: Return while typing must not approve.
-            Button("Approve") { answer(.once) }.buttonStyle(.borderedProminent)
+            PersonButton("Approve") { answer(.once, $0) }.buttonStyle(.borderedProminent)
                 .disabled(card.obstacle(to: .once, by: person) != nil)
         }
     }
@@ -76,20 +103,18 @@ struct CardView: View {
                     Text("From now on, do not ask in this chat about: \(card.alwaysLabels.joined(separator: ", "))")
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    Button("Always approve") { answer(.always) }
+                    PersonButton("Always approve") { answer(.always, $0) }
                         .disabled(card.obstacle(to: .always, by: person) != nil)
                 }
             }
         }
     }
 
-    private func answer(_ decision: Decision) {
-        // Right now: later another event is the current one.
-        let press = Press.now()
-        problem = nil
+    private func answer(_ decision: Decision, _ press: Press) {
+        (problem, wasEarly) = (nil, false)
         Task {
-            do { try await live.answer(card.id, decision, note: note, press: press) } catch {
-                problem = Words.problem(error)
+            do { try await live.answer(card.id, decision, note: note, press: press, as: person) } catch {
+                if error as? Obstacle == .tooEarly { wasEarly = true } else { problem = Words.problem(error) }
             }
         }
     }
@@ -98,9 +123,13 @@ struct CardView: View {
 struct CardItemView: View {
     let item: Card.Item
     let screen: CGRect
+    /// Goes up when everything has to be seen again.
+    let looks: Int
     let showedAll: () -> Void
     @State private var window = CGRect.zero
     @State private var end = CGRect.zero
+    @State private var length: CGFloat = 0
+    private static let most: CGFloat = 220
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -113,25 +142,10 @@ struct CardItemView: View {
                 )
                 .fontWeight(.semibold).foregroundStyle(isHigh ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(verbatim: item.text).font(.body.monospaced()).textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Color.clear.frame(height: 1)
-                        .onGeometryChange(for: CGRect.self) {
-                            $0.frame(in: .global)
-                        } action: {
-                            end = $0
-                        }
-                }
-                .padding(10)
-            }
-            .frame(maxHeight: 220).fixedSize(horizontal: false, vertical: true)
-            .background(.background.opacity(0.6), in: .rect(cornerRadius: 8))
-            .onGeometryChange(for: CGRect.self) {
-                $0.frame(in: .global)
-            } action: {
-                window = $0
+            ScrollViewReader { scroll in
+                text
+                // For those who listen or use only keys.
+                if length > Self.most { Button("Show the end") { scroll.scrollTo("end") }.controlSize(.small) }
             }
             if let summary = item.verdict?.summary, !summary.isEmpty {
                 Text(verbatim: summary.showingHidden).foregroundStyle(.secondary)
@@ -143,6 +157,31 @@ struct CardItemView: View {
         }
         .onChange(of: isEndSeen, initial: true) { if isEndSeen { showedAll() } }
         .onChange(of: item.text) { if isEndSeen { showedAll() } }
+        .onChange(of: looks) { if isEndSeen { showedAll() } }
+    }
+
+    private var text: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(verbatim: item.text).font(.body.monospaced()).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Color.clear.frame(height: 1).id("end")
+                    .onGeometryChange(for: CGRect.self) {
+                        $0.frame(in: .global)
+                    } action: {
+                        end = $0
+                    }
+            }
+            .padding(10)
+            .onGeometryChange(for: CGFloat.self, of: \.size.height) { length = $0 }
+        }
+        .frame(maxHeight: Self.most).fixedSize(horizontal: false, vertical: true)
+        .background(.background.opacity(0.6), in: .rect(cornerRadius: 8))
+        .onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .global)
+        } action: {
+            window = $0
+        }
     }
 
     private var isEndSeen: Bool { CardItemView.isSeen(end, in: window, on: screen) }

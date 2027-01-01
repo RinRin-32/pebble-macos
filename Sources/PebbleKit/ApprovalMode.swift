@@ -10,6 +10,12 @@ public struct ApprovalMode: Equatable, Sendable {
         case neverAsks
         /// Could not be read. It may be approving everything.
         case unknown
+
+        /// More could run without a question. Not known is the worst.
+        public func asksLess(than other: Kind) -> Bool {
+            let order: [Kind] = [.ask, .auto, .fullAccess, .neverAsks, .unknown]
+            return order.firstIndex(of: self)! > order.firstIndex(of: other)!
+        }
     }
     public let kind: Kind
     /// What this person may change it to.

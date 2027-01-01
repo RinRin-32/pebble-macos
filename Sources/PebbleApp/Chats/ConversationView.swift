@@ -50,7 +50,7 @@ struct ConversationView: View {
             .frame(maxWidth: 700).padding(.horizontal, 24).padding(.bottom, 16)
             .frame(maxWidth: .infinity).background(.background)
         }
-        .toolbar { ModeButton(live: live, wasSet: chats.askingWasSet) }
+        .toolbar { ModeButton(live: live, person: chats.userID, wasSet: chats.askingWasSet) }
         .task { await live.run() }
         .task {
             // Pebble does not tell when the mode changes.

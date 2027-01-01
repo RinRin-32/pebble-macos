@@ -32,14 +32,18 @@ struct ChatsView: View {
             SideMenu(chats: chats, search: $search, openSettings: openSettings)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 250, max: 360)
         } detail: {
-            if let live = chats.live {
-                ConversationView(chats: chats, live: live)
-                    .id(live.id)
-                    .navigationTitle(chats.shown?.shownTitle ?? "New chat")
-                    .navigationSubtitle(live.chat.model ?? "")
-            } else {
-                StartPage(chats: chats).navigationTitle("New chat").navigationSubtitle("")
+            Group {
+                if let live = chats.live {
+                    ConversationView(chats: chats, live: live)
+                        .id(live.id)
+                        .navigationTitle(chats.shown?.shownTitle ?? "New chat")
+                        .navigationSubtitle(live.chat.model ?? "")
+                } else {
+                    StartPage(chats: chats).navigationTitle("New chat").navigationSubtitle("")
+                }
             }
+            // Otherwise a long warning makes it higher than the window.
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         }
         .searchable(text: $search, placement: .sidebar, prompt: "Search chats")
         .task(id: chats.userID) { await chats.list.run() }

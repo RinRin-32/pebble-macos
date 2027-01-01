@@ -26,6 +26,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Nil while pebble's page is shown.
     private var chats: Chats?
     private var showsNative: Bool?
+    private static let logins = KeychainLogins(service: Preferences.ownBundleID)
+    private lazy var keptLogin = KeptLogin(store: Self.logins)
     private var settingsWindow: NSWindow?
 
     private lazy var window: NSWindow = {
@@ -119,8 +121,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showChats(_ address: PebbleAddress) {
-        let store = KeychainLogins(service: Preferences.ownBundleID)
-        let chats = Chats(client: PebbleClient(address: address, store: store))
+        let chats = Chats(client: PebbleClient(address: address, store: Self.logins))
+        chats.personChanged = { [weak self] in
+            self?.pane?.close()
+            self?.pane = nil
+        }
         chats.loginChanged = { await Self.give($0, to: WKWebsiteDataStore.default().httpCookieStore, for: address) }
         self.chats = chats
         let content = NSHostingController(
@@ -157,6 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func show(native: Bool) {
         guard native != showsNative else { return }
         showsNative = native
+        keptLogin = KeptLogin(store: Self.logins)
         let frame = window.frame
         clearWindow()
         showPebble()
@@ -187,6 +193,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     && ($0.expiresDate ?? .distantFuture) > .now
             }
             connection.update(address: address, cookie: login?.value)
+            if let chats {
+                chats.follow(webLogin: login?.value)
+            } else if !preferences.nativeChats, let address {
+                keptLogin.follow(webLogin: login?.value, at: address)
+            }
         }
     }
 

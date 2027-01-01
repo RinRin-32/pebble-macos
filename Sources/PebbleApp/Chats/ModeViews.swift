@@ -5,6 +5,7 @@ import SwiftUI
 /// pressed them.
 struct ModeButton: View {
     let live: LiveChat
+    let person: String?
     var wasSet: () -> Void = {}
     @State private var isOpen = false
     @State private var asksForFull = false
@@ -27,8 +28,8 @@ struct ModeButton: View {
                         if live.mode?.kind == kind {
                             Image(systemName: "checkmark").accessibilityLabel("In use")
                         } else if kind == .ask || live.mode?.allowed.contains(kind) == true {
-                            Button(kind == .fullAccess ? "Use…" : "Use") {
-                                if kind == .fullAccess { asksForFull = true } else { set(kind) }
+                            PersonButton(kind == .fullAccess ? "Use…" : "Use") {
+                                if kind == .fullAccess { asksForFull = true } else { set(kind, $0) }
                             }
                         }
                     }
@@ -42,7 +43,9 @@ struct ModeButton: View {
                     HStack {
                         Spacer()
                         Button("Cancel") { asksForFull = false }
-                        Button("Give full access", role: .destructive) { set(.fullAccess, hasConfirmed: true) }
+                        PersonButton("Give full access", role: .destructive) {
+                            set(.fullAccess, $0, hasConfirmed: true)
+                        }
                     }
                 }
                 if let problem { Text(problem).font(.callout).foregroundStyle(.red) }
@@ -52,11 +55,10 @@ struct ModeButton: View {
         }
     }
 
-    private func set(_ kind: ApprovalMode.Kind, hasConfirmed: Bool = false) {
-        let press = Press.now()
+    private func set(_ kind: ApprovalMode.Kind, _ press: Press, hasConfirmed: Bool = false) {
         Task {
             do {
-                try await live.setMode(kind, press: press, hasConfirmed: hasConfirmed)
+                try await live.setMode(kind, press: press, hasConfirmed: hasConfirmed, as: person)
                 wasSet()
                 isOpen = false
             } catch { problem = Words.problem(error) }
@@ -119,7 +121,7 @@ struct StartMenus: View {
                         if chats.nextAsking == kind {
                             Image(systemName: "checkmark").accessibilityLabel("In use")
                         } else {
-                            Button("Use") { choose(kind) }
+                            PersonButton("Use") { choose(kind, $0) }
                         }
                     }
                 }
@@ -134,9 +136,9 @@ struct StartMenus: View {
         }
     }
 
-    private func choose(_ kind: ApprovalMode.Kind) {
+    private func choose(_ kind: ApprovalMode.Kind, _ press: Press) {
         do {
-            try chats.choose(kind, press: Press.now())
+            try chats.choose(kind, press: press)
             showsAsking = false
         } catch { problem = Words.problem(error) }
     }

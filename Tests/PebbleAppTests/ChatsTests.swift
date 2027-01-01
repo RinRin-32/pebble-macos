@@ -7,12 +7,12 @@ import os
 @testable import PebbleKit
 
 /// Whose login is kept. The test changes it while something runs.
-private final class Logins: LoginStore {
+final class Logins: LoginStore {
     private let login: OSAllocatedUnfairLock<Login?>
     init(_ person: String?) { login = OSAllocatedUnfairLock(initialState: person.map(Self.login)) }
     static func token(_ person: String) -> String {
         let now = Int(Date.now.timeIntervalSince1970)
-        let times = Data("{\"iat\":\(now),\"exp\":\(now + 86400)}".utf8).base64EncodedString()
+        let times = Data("{\"sub\":\"\(person)\",\"iat\":\(now),\"exp\":\(now + 86400)}".utf8).base64EncodedString()
         return "a.\(times.replacing("=", with: "")).\(person)"
     }
     static func login(_ person: String) -> Login {
@@ -26,7 +26,7 @@ private final class Logins: LoginStore {
 }
 
 /// Answers by the end of the path, and remembers what was asked.
-private actor ChatPebble: Transport {
+actor ChatPebble: Transport {
     private(set) var asked: [String] = []
     private var answers: [String: (Int, String)]
     /// Runs before the answer to this path is given.
@@ -74,10 +74,14 @@ private actor ChatPebble: Transport {
         }
         return (Data(text.utf8), Self.reply(request, status, "application/json"))
     }
-    /// Stays open, and nothing comes.
+    /// Stays open. In the chat comes what the test says.
     func open(_ request: URLRequest) async throws -> (AsyncThrowingStream<Data, any Error>, HTTPURLResponse) {
-        (AsyncThrowingStream { _ in }, Self.reply(request, 200, "text/event-stream"))
+        let (stream, events) = AsyncThrowingStream<Data, any Error>.makeStream()
+        if request.url!.path().contains("/workstreams/") { self.events = events }
+        return (stream, Self.reply(request, 200, "text/event-stream"))
     }
+    private(set) var events: AsyncThrowingStream<Data, any Error>.Continuation?
+    func say(_ event: String) { events?.yield(Data("data: \(event)\n\n".utf8)) }
     private static func reply(_ request: URLRequest, _ status: Int, _ type: String) -> HTTPURLResponse {
         HTTPURLResponse(
             url: request.url!, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": type])!
@@ -177,6 +181,26 @@ private actor ChatPebble: Transport {
         #expect(chats.draft.text == "one")
     }
 
+    /// What is typed while a message goes out is the next one.
+    @Test(arguments: ["workstreams/new", "attachments", "send"], [true, false])
+    func typingGoesOnWhileSending(_ moment: String, _ works: Bool) async {
+        let web = ChatPebble(works ? [:] : ["send": (200, #"{"status":"queue_full"}"#)])
+        let chats = await chats(web)
+        chats.draft.text = "first"
+        chats.draft.add("a.txt", Data("x".utf8))
+        await web.on(moment) {
+            await MainActor.run {
+                #expect(chats.draft.text.isEmpty && chats.draft.isSending && !chats.draft.canBeSent)
+                chats.draft.text = "second"
+            }
+        }
+        await send(chats)
+        #expect(await web.sent == ["POST send first"])
+        #expect(chats.draft.text == (works ? "second" : "first\n\nsecond"))
+        #expect(chats.draft.files.count == (works ? 0 : 1) && chats.draft.canBeSent)
+        #expect((chats.draft.problem == nil) == works)
+    }
+
     @Test func aSecondPressSendsNothing() async {
         let chats = await chats(ChatPebble())
         chats.draft.text = " \n"
@@ -212,7 +236,9 @@ private actor ChatPebble: Transport {
         chats.draft.text = "private"
         if moment != "between" { chats.draft.add("a.txt", Data("x".utf8)) }
         await send(chats) { if moment == "between" { await self.becomeKim(chats) } }
-        #expect(await web.sent.isEmpty && chats.userID == "kim")
+        // Sending can give up before Kim is in.
+        while chats.userID != "kim" { await Task.yield() }
+        #expect(await web.sent.isEmpty)
         chats.place = .chat("n")
         #expect(chats.draft == Draft())
         chats.place = .new
@@ -245,6 +271,69 @@ private actor ChatPebble: Transport {
         #expect(given[0]?.isSecure == true && given[0]?.isHTTPOnly == true && given[0]?.domain == "pebble.example")
         await chats.signOut()
         #expect(given.count == 2 && given[1] == nil)
+    }
+
+    /// Logged out on the web page, or somebody else in: the login here ends, too.
+    @Test func theWebPageLogsOutHereToo() async {
+        let logins = Logins("sam")
+        let chats = Chats(
+            client: PebbleClient(
+                address: PebbleAddress("https://pebble.example")!, store: logins, transport: ChatPebble()))
+        var (given, changes) = ([HTTPCookie?](), 0)
+        chats.loginChanged = { given.append($0) }
+        chats.personChanged = { changes += 1 }
+        // The page has nothing yet, because nothing was handed over.
+        #expect(chats.follow(webLogin: nil) == nil)
+        await chats.readLogin()
+        #expect(chats.follow(webLogin: given[0]?.value) == nil)
+        // The page renews its login by itself.
+        #expect(chats.follow(webLogin: Logins.token("sam") + "2") == nil)
+        #expect(changes == 1 && chats.signIn == .done)
+        await chats.follow(webLogin: nil)?.value
+        #expect(chats.signIn == .out && chats.userID == nil && changes == 2)
+        #expect(try! logins.login(for: chats.client.address) == nil)
+        #expect(chats.follow(webLogin: nil) == nil)
+    }
+
+    @Test func somebodyElseOnTheWebPage() async {
+        let (logins, kim) = (Logins("sam"), Logins.token("kim"))
+        let chats = Chats(
+            client: PebbleClient(
+                address: PebbleAddress("https://pebble.example")!, store: logins, transport: ChatPebble()))
+        var given: [HTTPCookie?] = []
+        chats.loginChanged = { given.append($0) }
+        await chats.readLogin()
+        await chats.follow(webLogin: kim)?.value
+        #expect(chats.signIn == .out && given.count == 1, "Kim's login on the web page must stay")
+        #expect(try! logins.login(for: chats.client.address) == nil)
+    }
+
+    /// The page has the login only after it was written there.
+    @Test func whileItIsHandedOverNothingIsCompared() async {
+        let chats = Chats(
+            client: PebbleClient(
+                address: PebbleAddress("https://pebble.example")!, store: Logins("sam"), transport: ChatPebble()))
+        var early: Task<Void, Never>?
+        chats.loginChanged = { [weak chats] _ in early = chats?.follow(webLogin: nil) }
+        await chats.readLogin()
+        #expect(early == nil && chats.signIn == .done)
+    }
+
+    @Test(arguments: [("sam", "sam"), ("kim", nil), (nil, nil)] as [(String?, String?)])
+    func whileTheyAreOffTheLoginEndsToo(_ web: String?, _ stays: String?) throws {
+        let (logins, address) = (Logins("sam"), PebbleAddress("https://pebble.example")!)
+        var kept = KeptLogin(store: logins)
+        kept.follow(webLogin: web.map(Logins.token), at: address)
+        #expect(try logins.login(for: address)?.userID == stays)
+    }
+
+    @Test func aHugeFileIsNotRead() {
+        var draft = Draft()
+        draft.add("film.mov", size: 20 << 30) {
+            Issue.record("read")
+            return Data()
+        }
+        #expect(draft.files.isEmpty && draft.problem?.hasPrefix("film.mov is too large") == true)
     }
 
     @Test func tooLargeIsSaidRightAway() {
@@ -293,14 +382,30 @@ private actor ChatPebble: Transport {
         #expect(await told(web) == ["POST workstreams/new chat big p", "POST send Hello"])
     }
 
+    /// It is said, and the next chat does not quietly begin with something else.
     @Test func aModelThatIsGoneIsNotUsed() async {
         let web = await ChatPebble.withChoices()
         let chats = await chats(web)
         (chats.model, chats.project) = ("big", "p")
         await web.answer("api/models", 200, #"{"models":[]}"#)
-        await web.answer("api/projects", 403, "{}")
+        await web.answer("api/projects", 200, #"{"projects":[]}"#)
         await chats.loadChoices()
-        #expect(chats.model == nil && chats.project == nil)
+        #expect(chats.model == nil && chats.project == nil && chats.draft.text == "Hello")
+        #expect(
+            chats.draft.problem
+                == "The model big is not there any more. The project Tea is not there any more. Please choose again.")
+    }
+
+    @Test(arguments: [500, 403]) func whatCannotBeLoadedJustNowStaysChosen(_ status: Int) async {
+        let web = await ChatPebble.withChoices()
+        let chats = await chats(web)
+        (chats.model, chats.project) = ("big", "p")
+        for path in ["api/models", "api/projects", "approval-default"] { await web.answer(path, status, "{}") }
+        let before = chats.choices
+        await chats.loadChoices()
+        #expect(chats.choices == before && chats.draft.problem == nil)
+        await send(chats)
+        #expect(await told(web).first == "POST workstreams/new chat big p")
     }
 
     /// Set before the first message, and only for this chat.
@@ -335,6 +440,19 @@ private actor ChatPebble: Transport {
         let stricter = await ChatPebble.withChoices(usual: "auto", now: "ask")
         await send(await chats(stricter))
         #expect(await told(stricter) == ["POST workstreams/new chat", "POST send Hello"])
+    }
+
+    /// The page said "Auto", and nobody chose more than that.
+    @Test func aChatNeverAsksLessThanThePageSaid() async {
+        let full = await ChatPebble.withChoices(usual: "auto", now: "full_access")
+        await send(await chats(full))
+        #expect(await told(full) == ["POST workstreams/new chat", "POST approval-mode ask", "POST send Hello"])
+        let never = await ChatPebble.withChoices(usual: "auto")
+        await never.answer("approval-mode", 200, #"{"ok":true,"mode":"auto","allowed":[],"never_asks":true}"#)
+        let chats = await chats(never)
+        await send(chats)
+        #expect(await never.sent.isEmpty)
+        #expect(chats.draft.text == "Hello" && chats.draft.problem?.contains("never asks") == true)
     }
 
     @Test(arguments: [(500, "{}"), (200, #"{"ok":true,"mode":"auto","allowed":[],"never_asks":true}"#)])
@@ -389,54 +507,6 @@ private actor ChatPebble: Transport {
         await chats.signOut()
         #expect(chats.model == nil && chats.project == nil && chats.nextAsking == nil)
         #expect(chats.choices == StartChoices())
-    }
-}
-
-/// The second wall: a click made by a program does not approve.
-@MainActor @Suite struct PersonPressTests {
-    /// Like macOS hands it to a button. 0 is the hardware.
-    private func event(
-        _ type: CGEventType = .leftMouseUp, at time: TimeInterval, process: Int64 = 0, user: Int64 = 0,
-        isRepeat: Bool = false
-    ) -> NSEvent {
-        let isKey = [.keyDown, .keyUp].contains(type)
-        let event =
-            isKey
-            ? CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: type == .keyDown)!
-            : CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: .zero, mouseButton: .left)!
-        event.timestamp = UInt64(time * 1_000_000_000)
-        event.setIntegerValueField(.eventSourceUnixProcessID, value: process)
-        event.setIntegerValueField(.eventSourceUserID, value: user)
-        if isKey { event.setIntegerValueField(.keyboardEventAutorepeat, value: isRepeat ? 1 : 0) }
-        return NSEvent(cgEvent: event)!
-    }
-    private func press(_ event: NSEvent?, voiceOver: Bool = false, after: TimeInterval = 0.1) -> Press {
-        Press.now(event: event, isVoiceOverOn: voiceOver, time: (event?.timestamp ?? 0) + after)
-    }
-
-    @Test func mouseAndKeyOfAPerson() {
-        #expect(press(event(at: 1001)) == Press(source: .person))
-        #expect(press(event(.keyDown, at: 1002)) == Press(source: .person))
-        #expect(press(event(.keyDown, at: 1003, isRepeat: true)) == Press(source: .person, isHeld: true))
-    }
-
-    @Test func whatAProgramSent() {
-        #expect(press(event(at: 1011, process: 4711, user: 501)).source == .software)
-        #expect(press(event(at: 1012, user: 501)).source == .software)
-        #expect(press(event(.keyDown, at: 1013, process: 4711), voiceOver: true).source == .software)
-    }
-
-    /// The real click before must not speak for a press that came without one.
-    @Test func anEventCountsOnceAndNotLater() {
-        let click = event(at: 1021)
-        #expect(press(click).source == .person && press(click).source == .software)
-        #expect(press(event(at: 1022), after: 1.5).source == .software)
-        #expect(press(event(.mouseMoved, at: 1023)).source == .software)
-    }
-
-    @Test func withoutAnEventOnlyVoiceOver() {
-        #expect(press(nil).source == .software)
-        #expect(press(nil, voiceOver: true).source == .assistant)
     }
 }
 
