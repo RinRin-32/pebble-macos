@@ -29,6 +29,7 @@ public struct Card: Identifiable, Equatable, Sendable {
 
     /// What pebble's judge thinks of it.
     public struct Verdict: Equatable, Sendable {
+        /// `low`, `medium`, `high` or `critical`.
         public let risk: String
         public let advice: String
         public let summary: String
@@ -36,7 +37,11 @@ public struct Card: Identifiable, Equatable, Sendable {
 
         init?(_ data: JSONValue?) {
             guard let data, let risk = data["risk_level"]?.string else { return nil }
-            self.risk = risk
+            // The advice comes from one rule. Another one that fits can see more risk.
+            let order = ["low", "medium", "high", "critical"]
+            func rank(_ risk: String) -> Int { order.firstIndex(of: risk) ?? -1 }
+            let highest = data["highest_risk"]?.string ?? ""
+            self.risk = rank(highest) > rank(risk) ? highest : risk
             advice = data["recommendation"]?.string ?? ""
             summary = data["intent_summary"]?.string ?? ""
             reasoning = data["reasoning"]?.string ?? ""

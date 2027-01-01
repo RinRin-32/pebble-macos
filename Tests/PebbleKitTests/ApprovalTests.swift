@@ -139,6 +139,16 @@ struct ApprovalRuleTests {
         #expect(card.shown.isEmpty && card.shownAt == nil)
     }
 
+    /// Pebble sends it only when it is above the risk of the rule that is shown.
+    @Test(arguments: [
+        (#""critical""#, "critical"), (#""low""#, "medium"), (#""""#, "medium"), (#""new""#, "medium"), ("7", "medium"),
+    ]) func theHigherRiskIsShownAndLocksNothing(_ highest: String, _ shown: String) {
+        let verdict = #","heuristic_verdict":{"risk_level":"medium","highest_risk":\#(highest)}"#
+        let card = open(request(item(verdict)))
+        #expect(card.card.items[0].verdict?.risk == shown)
+        #expect(card.obstacle(to: .once, by: "sam", click, at: 1) == nil && card.alwaysLabels == ["bash"])
+    }
+
     @Test func nothingIsHiddenInTheText() {
         #expect("a\u{202E}b\u{200B}c\rd\u{A0}e".showingHidden == "a⟨202E⟩b⟨200B⟩c⟨D⟩d⟨A0⟩e")
         #expect("\u{1B}[2mls\u{1B}[0m\n\tü é 你 👍🏽 ❤️".showingHidden == "ls\n\tü é 你 👍🏽 ❤️")
