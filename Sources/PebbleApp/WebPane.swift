@@ -30,6 +30,10 @@ final class WebPane: NSObject {
     private(set) var hasDrawn = false {
         didSet { webView.alphaValue = hasDrawn ? 1 : 0 }
     }
+    /// A white page changes no colour, and it may wait long for a picture. So this
+    /// long after it arrived we look whether it has drawn something, and again.
+    var showsAfter = Duration.seconds(0.5)
+    private(set) var showsSoon: Task<Void, Never>?
     /// Windows the page opened, until they are closed.
     static let mostChildren = 3
     private(set) var children: [ObjectIdentifier: (window: NSWindow, pane: WebPane)] = [:]
@@ -94,6 +98,7 @@ final class WebPane: NSObject {
             child.window.close()
         }
         webView.stopLoading()
+        showsSoon?.cancel()
         (watches, dressed) = ([], nil)
     }
 
@@ -106,6 +111,28 @@ final class WebPane: NSObject {
     private func pageChangedColor() {
         if hasArrived { hasDrawn = true }
         updateWindow()
+    }
+
+    /// Not while a style sheet is on its way: WebKit would show white until then.
+    func hasPainted() async -> Bool {
+        let look = "performance.getEntriesByType('paint').length > 0"
+        return (try? await webView.evaluateJavaScript(look, contentWorld: .defaultClient)) as? Bool ?? false
+    }
+
+    /// Only for the page that is there now: the next one ends this.
+    private func showSoon() {
+        showsSoon?.cancel()
+        showsSoon = Task { [weak self, showsAfter] in
+            // After ten looks it is shown in any case.
+            for _ in 1...10 {
+                try? await Task.sleep(for: showsAfter)
+                guard !Task.isCancelled, let self else { return }
+                if await hasPainted() { break }
+            }
+            guard !Task.isCancelled, let self else { return }
+            hasDrawn = true
+            updateWindow()
+        }
     }
 
     private func updateWindow() {
@@ -129,6 +156,7 @@ final class WebPane: NSObject {
         webView.isHidden = problem != nil
         updateWindow()
         guard let problem else { return }
+        showsSoon?.cancel()
         let page = NSHostingView(
             rootView: ProblemPage(
                 host: address.host, problem: problem, retry: { [weak self] in self?.retry() },
@@ -254,11 +282,13 @@ extension WebPane: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         hasArrived = true
         show(problem: nil)
+        showSoon()
         // An empty page keeps the name of the site that opened it.
         if let site = address.windowTitle(for: webView.url) { title = site }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        showsSoon?.cancel()
         hasDrawn = true
         updateWindow()
     }
