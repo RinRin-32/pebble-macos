@@ -35,6 +35,7 @@ with pebble's own history. Never record from a pebble that somebody uses.
 | 9 https only | `accepts`, `refuses`, `tellsWhatIsWrong`, `neverFollowsARedirectWithTheCookie`, `cookieOfThisHostOnly` |
 | the login of `PebbleKit` | `sendsTheLoginToPebbleOnly`, `doesNotFollowARedirect`, `aCookieIsNeverSentBack`, `anIdStaysOneStepOfThePath`, `aLoginBelongsToOneAddress`, `whatTheKeychainIsAskedFor`, `theTokenIsNeverPrinted`, `aLateRenewalDoesNotLogInAgain`, `saysWhenTheKeychainKeepsTheLogin`, `aLoginOfSomebodyElseDoesNotStayBehind`, `LateAnswerTests`, `nothingComesAfterSigningOut`, `aStreamNeverGoesOnAsSomebodyElse` |
 | 8 approving in the app itself | `ApprovalRuleTests`, `ApprovalTests` of `PebbleKit`, `PersonPressTests`, `ChatWindowTests`, `whatCannotBeSeenHasToBeReadAgain`, `theEndCountsOnlyWhereItCanBeSeen`, `theNativeChatsAreOffAtFirst` |
+| a new chat asks as the start page said | `StartTests`, `aChangeThatDidNotHappenIsAnError`, `theOlderAnswerIsBetterThanNone` |
 | nobody writes as somebody else in the native chats | `neverSentInTheNameOfSomebodyElse`, `anAnswerIsNeverThatOfSomebodyElse`, `whatSomebodyElseWroteIsNotSent`, `whatFailsIsNotSaidToTheNextPerson`, `nothingOfOnePersonIsShownToTheNext`, `theLoginIsHandedOnOnce` |
 | 4 Stop and the calendar | `worksWithComputerUseOffAndStopped`, `stopEndsReadingAtOnce`, `stopRefusesWhatIsWaitingFirst`, `switchingComputerUseOffLeavesItAlone` |
 | 10 calendar and reminders off at first | `offAtFirstAndMacOSIsNotAsked`, `macOSAsksWhenOneIsSwitchedOn`, `everythingIsOffAtFirst`, `oneSwitchDoesNotOpenTheOther`, `onlyPickedCalendarsAreVisible`, `nothingPickedIsNotAll`, `anUnknownCalendarIsNotAll`, `theAppConnectsTheRules`, `offersOnlyWhatIsOnAndAllowed`, `anotherAddressStartsClean` |
@@ -113,3 +114,6 @@ touching any app.
     it may be refused, and the card then says why. Close the window, let a card come
     and open it again: "Approve" waits a moment. With VoiceOver, "Show the end"
     leads to the end of a long text.
+18. The start page of the native chats: pick a model, a project and "Auto", and send.
+    The chat has all three, and the next one asks as usual again. "Use" works with
+    a click, with Tab and the space bar, and with VoiceOver.

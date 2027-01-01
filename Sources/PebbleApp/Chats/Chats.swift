@@ -26,6 +26,17 @@ final class Chats {
     private(set) var live: LiveChat?
     /// How the next chat starts.
     var mode = StartMode.chat
+    private(set) var choices = StartChoices()
+    /// Of the next chats. Nil: pebble's usual one.
+    var model: StartChoices.Model.ID?
+    var project: StartChoices.Project.ID?
+    /// How a chat should ask, until pebble has taken it. Without a press it is
+    /// only what the start page showed.
+    private struct Asking {
+        let kind: ApprovalMode.Kind
+        var press: Press?
+    }
+    private var asking: [Place: Asking] = [:]
     /// Pebble's page instead, for what is not native yet.
     var showsWebPage = false
     private var drafts: [Place: Draft] = [:]
@@ -95,7 +106,71 @@ final class Chats {
         personChanged()
         (drafts, made, live, name) = ([:], [:], nil, nil)
         (place, showsWebPage, list) = (.new, false, ChatList(client: client))
+        (choices, model, project, asking) = (StartChoices(), nil, nil, [:])
     }
+
+    // MARK: The next chat
+
+    func loadChoices() async {
+        let person = userID
+        let new = await client.startChoices(before: choices)
+        guard person == userID else { return }
+        // What is gone cannot be chosen any more. That is said, because the next chat
+        // would begin in another way than the person wanted.
+        var gone: [String] = []
+        if let model, !new.models.contains(where: { $0.id == model }) {
+            gone.append("The model \(model.showingHidden)")
+            self.model = nil
+        }
+        if let project, !new.projects.contains(where: { $0.id == project }) {
+            gone.append("The project \((choices.projects.first { $0.id == project }?.name ?? project).showingHidden)")
+            self.project = nil
+        }
+        choices = new
+        if !gone.isEmpty {
+            drafts[.new, default: Draft()].problem =
+                gone.map { $0 + " is not there any more." }.joined(separator: " ") + " Please choose again."
+        }
+    }
+
+    /// The model without a choice.
+    var usualModel: String? { mode == .coordinator ? choices.usualCoordinatorModel : choices.usualModel }
+    /// How the next chat asks. Nil: not known.
+    var nextAsking: ApprovalMode.Kind? { asking[.new]?.kind ?? choices.usualMode }
+
+    /// For the next chat only. Full access is given in the chat itself.
+    func choose(_ kind: ApprovalMode.Kind, press: Press) throws(Obstacle) {
+        if kind != .ask {
+            guard kind == .auto else { throw .noAlways }
+            if press.isHeld { throw .heldKey }
+            if press.source == .software { throw .notAPerson }
+        }
+        asking[.new] = Asking(kind: kind, press: press)
+    }
+
+    /// The person has set it in the chat itself.
+    func askingWasSet() { asking[place] = nil }
+
+    /// Before the first message, so that nothing runs in another way than the
+    /// start page said.
+    private func settleAsking(_ chat: LiveChat, _ place: Place, as person: String?) async throws {
+        guard let wish = asking[place] else { return }
+        await chat.refreshMode()
+        guard let now = chat.mode, now.kind != .unknown else { throw Problem.askingNotKnown }
+        // Nothing can change that in the chat.
+        guard now.kind != .neverAsks else { throw Problem.neverAsks }
+        if now.kind != wish.kind {
+            if let press = wish.press {
+                try await chat.setMode(wish.kind, press: press, as: person)
+            } else if now.kind.asksLess(than: wish.kind) {
+                // Nobody chose anything, so only asking is sure to be right.
+                try await chat.setMode(.ask, press: Press(source: .software), as: person)
+            }
+        }
+        asking[place] = nil
+    }
+
+    enum Problem: Error { case askingNotKnown, neverAsks }
 
     // MARK: The chat that is shown
 
@@ -126,7 +201,10 @@ final class Chats {
         do {
             let chat: LiveChat
             if place == .new {
-                let new = try await list.make(persona: mode.persona, isCoordinator: mode == .coordinator)
+                let new = try await list.make(
+                    model: model, project: project, persona: mode.persona, isCoordinator: mode == .coordinator)
+                asking[.chat(new.id)] = asking[.new] ?? choices.usualMode.map { Asking(kind: $0) }
+                asking[.new] = nil
                 made[new.id] = new
                 target = .chat(new.id)
                 (drafts[target], drafts[place]) = (drafts[place], nil)
@@ -142,6 +220,7 @@ final class Chats {
             } else {
                 throw LiveChat.Problem.notReady
             }
+            try await settleAsking(chat, target, as: person)
             var files: [Attachment] = []
             for file in draft.files {
                 files.append(try await chat.attach(file.data, name: file.name, type: file.type, as: person))
@@ -310,6 +389,9 @@ enum Words {
             case .notReady: "The chat is not loaded yet. Try again in a moment."
             case .busy: "Pebble is still working on something else here."
             }
+        case Chats.Problem.askingNotKnown:
+            "Pebble does not say whether this chat asks before it acts, so nothing was sent."
+        case Chats.Problem.neverAsks: "This pebble never asks before it acts, so nothing was sent."
         case let obstacle as Obstacle: self.obstacle(obstacle) ?? "Pebble did not take the answer."
         case let problem as PebbleError:
             switch problem {

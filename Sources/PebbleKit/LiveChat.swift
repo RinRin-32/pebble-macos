@@ -327,8 +327,8 @@ public final class LiveChat {
         modeRequest += 1
         let mine = modeRequest
         let answer = try? await client.fetch(path + ["approval-mode"])
-        // A newer question or a change is on its way.
-        guard mine == modeRequest else { return }
+        // A newer question or a change is on its way. Until then this is better than nothing.
+        guard mine == modeRequest || mode == nil else { return }
         mode = answer.flatMap { JSONValue($0) }.map { ApprovalMode($0) } ?? .unknown
     }
 
@@ -350,7 +350,11 @@ public final class LiveChat {
             let answer = JSONValue(
                 try await client.fetch(
                     path + ["approval-mode"], method: "POST", json: ["mode": kind.rawValue], as: userID))
-            if mine == modeRequest { mode = answer.map { ApprovalMode($0) } ?? .unknown }
+            let new = answer.map { ApprovalMode($0) } ?? .unknown
+            if mine == modeRequest { mode = new }
+            guard new.kind == kind else {
+                throw PebbleError.refused(status: 200, message: "Pebble did not change how this chat asks.")
+            }
         } catch {
             // It may have changed or not. Show what pebble says, not what was wished.
             await refreshMode()
