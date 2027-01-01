@@ -8,6 +8,7 @@ import Testing
     "dev.zed.Zed", "com.raycast.macos", "com.runningwithcrayons.Alfred", "com.apple.ScreenSharing",
     "com.parallels.desktop.console", "dev.warp.Warp-Preview", "co.zeit.hyper",
     "com.stairways.keyboardmaestro.engine", "com.hegenberg.BetterTouchTool", "in.sinew.Enpass-Desktop",
+    "com.apple.iphonesimulator", "com.apple.dt.Devices", "com.apple.AccessibilityInspector",
 ])
 func blocked(_ id: String) { #expect(BlockedApps.contains(id)) }
 
