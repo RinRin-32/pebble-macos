@@ -200,7 +200,6 @@ public struct Chat: Equatable, Sendable {
         }
         activity = new
         cards.removeAll { unconfirmed.contains($0.id) }
-        unconfirmed = []
         if isBusy { return .goOn }
         endAnswer()
         (isStopping, cards) = (false, [])

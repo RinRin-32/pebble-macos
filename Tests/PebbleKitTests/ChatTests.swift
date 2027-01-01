@@ -397,6 +397,15 @@ struct ChatEventTests {
         #expect(chat.chat == before && chat.connection == .connecting)
     }
 
+    /// Loaded while listening, the history can lack the running turn. At its end it is loaded again.
+    @Test func whatTheHistoryLeavesOutComesAtTheEnd() async {
+        let lines = [#"{"type":"replay_truncated"}"#, #"{"type":"state_change","state":"idle"}"#]
+        let web = FakeStreams(
+            [Connection(lines: lines.map { .text("data: \($0)\n\n") })], reply: pebble(cursor: "0"))
+        await chat(web).run()
+        #expect(await web.told.filter { $0 == "GET history" }.count == 3)
+    }
+
     /// Pebble closes chats nobody uses. Opening it once more is enough, or never.
     @Test func opensAgainOnceWhenTheChatIsNotOpen() async {
         let ping = Connection(lines: [
