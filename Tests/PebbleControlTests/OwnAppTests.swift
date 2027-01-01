@@ -83,6 +83,7 @@ struct OwnAppTests {
     /// would stand for every app of macOS.
     @Test func theRealOneKnowsItself() {
         #expect(RealMac().ownPid == getpid())
-        #expect(RealMac().ownSigner != "apple")
+        #expect(RealMac.nameable("apple") == nil && RealMac.nameable("team:A") == "team:A")
+        #expect(RealMac().ownSigner == RealMac.nameable(AppSigner.of(process: getpid())))
     }
 }

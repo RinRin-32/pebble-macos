@@ -20,13 +20,15 @@ public enum BlockedApps {
         // Automation and launchers
         "com.apple.scripteditor2", "com.apple.automator", "com.apple.shortcuts", "com.apple.spotlight",
         "com.raycast.macos", "at.obdev.launchbar", "com.blacktree.quicksilver",
-        "org.hammerspoon.hammerspoon",
+        "org.hammerspoon.hammerspoon", "com.apple.accessibilityinspector",
         // Editors and tools that run commands
         "com.vscodium", "com.visualstudio.code.oss", "com.todesktop.230313mzl4w4u92", "com.exafunction.windsurf",
         "com.panic.nova", "org.gnu.emacs", "org.vim.macvim", "com.neovide.neovide", "com.macromates.textmate",
         "com.barebones.bbedit", "com.coteditor.coteditor", "com.docker.docker", "com.anthropic.claudefordesktop",
         // Other computers and phones
         "com.apple.screensharing", "com.apple.remotedesktop", "com.apple.screencontinuity",
+        // The Simulator, now Device Hub (`com.apple.dt.`): pebble can run in it.
+        "com.apple.iphonesimulator",
         "com.philandro.anydesk", "com.carriez.rustdesk", "tv.parsec.www", "dev.kdrag0n.macvirt",
     ]
     static let prefixes = [

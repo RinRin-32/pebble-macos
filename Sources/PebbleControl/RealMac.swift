@@ -3,7 +3,8 @@ import PebbleProtocol
 import ScreenCaptureKit
 
 public struct RealMac: MacSystem {
-    public init() {}
+    /// Who signed this app is read now: an update can replace it while it runs.
+    public init() { _ = Self.own }
 
     /// Also true while another user is at the screen, or when it cannot be told.
     public var isLocked: Bool { Self.isLocked(CGSessionCopyCurrentDictionary() as? [String: Any]) }
@@ -47,7 +48,9 @@ public struct RealMac: MacSystem {
 
     public var ownPid: pid_t { getpid() }
     public var ownSigner: String? { Self.own }
-    private static let own = AppSigner.of(process: getpid()).flatMap { $0 == "apple" ? nil : $0 }
+    private static let own = nameable(AppSigner.of(process: getpid()))
+    /// Many apps are signed by Apple, so that says nothing about this one.
+    static func nameable(_ signer: String?) -> String? { signer == "apple" ? nil : signer }
 
     /// Where the running app lies, or the one macOS would open.
     private static func place(of bundleID: String) -> URL? {
