@@ -77,6 +77,37 @@ struct ApprovalRuleTests {
     }
 
     /// Pebble would take an answer without a name for its oldest card.
+    @Test func alwaysIsOnlyForWhatIsWhole() {
+        func labels(_ tool: String, _ more: String = "") -> [String] {
+            let json =
+                #"{"call_id":"a","func_name":"\#(tool)","header":"h","approval_label":"x","needs_approval":true\#(more)}"#
+            let card = open(request(json))
+            #expect(card.obstacle(to: .once, by: "sam") == nil)
+            #expect(card.obstacle(to: .always, by: "sam") == (card.alwaysLabels.isEmpty ? .noAlways : nil))
+            #expect(card.card.items[0].isComplete == !card.alwaysLabels.isEmpty)
+            return card.alwaysLabels
+        }
+        for tool in ["bash", "write_file", "edit_file"] { #expect(labels(tool) == ["x"]) }
+        for tool in ["mcp__shell__run", "task_agent", "web_fetch"] {
+            #expect(labels(tool) == [])
+            #expect(labels(tool, #","exact":true"#) == ["x"])
+            #expect(labels(tool, #","complete":true"#) == ["x"])
+        }
+        #expect(labels("bash", #","complete":false"#) == [])
+        // One of them is enough.
+        let two = open(
+            request(item(), #"{"call_id":"b","func_name":"web_fetch","header":"h","needs_approval":true}"#))
+        #expect(two.alwaysLabels == [])
+    }
+
+    /// A new field on the card itself could change what a yes means, too.
+    @Test func aNewFieldOnTheCardCanOnlyBeRefused() {
+        let known = request(item()).dropLast() + #","judge_pending":true,"parent_call_id":"p","ws_id":"w"}"#
+        #expect(open(String(known)).obstacle(to: .once, by: "sam") == nil)
+        let new = open(request(item()).dropLast() + #","for_all":true}"#)
+        #expect(new.obstacle(to: .once, by: "sam") == .unknownKind && new.obstacle(to: .no, by: "sam") == nil)
+    }
+
     @Test func aCardWithoutANameCannotBeAnswered() {
         #expect(open(request(item(), id: "")).obstacle(to: .no, by: "sam") == .unknownKind)
     }
@@ -250,6 +281,39 @@ struct ApprovalRuleTests {
         #expect(chat.cards[0].shownAt == 5)
     }
 
+    /// After a loss the same card comes again. What was read counts, because the
+    /// view stays and does not tell it once more.
+    @Test func afterALossTheCardCanBeAnswered() async throws {
+        let connected = #"{"type":"connected"}"#
+        let (first, second) = (Gate(), Gate())
+        func lines(_ gate: Gate) -> [FakeStreams.Line] {
+            [.text("id: 3\ndata: \(connected)\n\ndata: \(request(item()))\n\n"), .wait { await gate.wait() }]
+        }
+        let web = FakeStreams(
+            [.init(lines: lines(first)), .init(lines: lines(second))],
+            reply: {
+                $0.url!.lastPathComponent == "approve"
+                    ? (200, #"{"status":"ok","cycle_id":"c"}"#) : (200, #"{"messages":[]}"#)
+            })
+        let client = PebbleClient(
+            address: home, store: MemoryLogins(login("old")), transport: web, now: { start }, sleep: { _ in })
+        let chat = LiveChat(client: client, node: "n", id: "c1", time: { [clock] in clock.now })
+        let running = Task { await chat.run() }
+        while chat.cards.isEmpty { await Task.yield() }
+        chat.appeared("c")
+        chat.showedAll("⚙ bash: ls", of: 0, in: "c")
+        let before = chat.cards
+        clock.now = 5
+        first.open()
+        await second.isReached()
+        while chat.connection != .connected { await Task.yield() }
+        #expect(chat.cards == before && chat.cards[0].shownAt == 0)
+        try await chat.answer("c", .once, press: click)
+        second.open()
+        await running.value
+        #expect(await approvals(web).count == 1)
+    }
+
     @Test func theTextOfAnotherCardDoesNotCount() async {
         let web = FakeStreams(
             [.init(lines: [.text("data: \(request(item()))\n\n")])],
@@ -270,10 +334,54 @@ struct ApprovalRuleTests {
         let web = FakeStreams([], answer: "{}")
         let client = PebbleClient(
             address: home, store: MemoryLogins(login("old")), transport: web, now: { start }, sleep: { _ in })
-        for last in ["approve", "Approve", "approval-mode"] {
+        for last in ["approve", "Approve", "approval-mode", "approval-default", "full-access", "trust"] {
             await #expect(throws: PebbleError.self) { try await client.data(["v1", last], method: "POST") }
         }
+        for path in [["v1", "w/approve"], ["v1", "approve/"]] {
+            await #expect(throws: PebbleError.self) { try await client.data(path, method: "POST") }
+        }
+        await #expect(throws: PebbleError.self) {
+            try await client.data(["v1", "new"], method: "POST", json: ["auto_approve": true])
+        }
         #expect(await web.told.isEmpty)
+    }
+
+    /// Who is signed in takes a moment to find out. The moment of the press and
+    /// the card that was pressed count, not what came meanwhile.
+    @Test(arguments: [false, true]) func whatCountsIsThePress(_ changes: Bool) async throws {
+        let (asked, next) = (Gate(), Gate())
+        let web = FakeStreams(
+            [
+                .init(lines: [
+                    .text("data: \(request(item()))\n\n"), .wait { await next.wait() },
+                    .text("data: \(request(item(header: changes ? "⚙ bash: rm" : "⚙ bash: ls")))\n\n"),
+                ])
+            ],
+            reply: {
+                $0.url!.lastPathComponent == "approve"
+                    ? (200, #"{"status":"ok","cycle_id":"c"}"#) : (200, #"{"messages":[]}"#)
+            })
+        let client = PebbleClient(
+            address: home, store: MemoryLogins(login("old")), transport: web, now: { start }, sleep: { _ in })
+        let chat = LiveChat(client: client, node: "n", id: "c1", time: { [clock] in clock.now }) {
+            await asked.wait()
+            return "sam"
+        }
+        let running = Task { await chat.run() }
+        while chat.cards.isEmpty { await Task.yield() }
+        chat.appeared("c")
+        chat.showedAll("⚙ bash: ls", of: 0, in: "c")
+        clock.now = changes ? 1 : 0.5
+        let pressed = Task { try await chat.answer("c", .once, press: click) }
+        await asked.isReached()
+        next.open()
+        await running.value
+        // By now it was there for long enough, and the other text was read.
+        if changes { chat.showedAll("⚙ bash: rm", of: 0, in: "c") }
+        clock.now = 9
+        asked.open()
+        await #expect(throws: changes ? Obstacle.gone : .tooEarly) { try await pressed.value }
+        #expect(await approvals(web).isEmpty)
     }
 
     // MARK: Mode

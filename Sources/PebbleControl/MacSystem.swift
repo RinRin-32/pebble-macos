@@ -13,6 +13,10 @@ public protocol MacSystem: Sendable {
     func signer(bundleID: String) -> String?
     /// Who signed the app that runs.
     func signer(of pid: pid_t) -> String?
+    /// The process this code runs in, and who signed it. Nil when that says
+    /// nothing about pebble: not signed, or a tool of macOS.
+    var ownPid: pid_t { get }
+    var ownSigner: String? { get }
     /// Starts the app behind the others. False if there is no such app.
     func open(bundleID: String) -> Bool
     func process(bundleID: String) -> MacProcess?

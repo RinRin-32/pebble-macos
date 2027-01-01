@@ -14,8 +14,9 @@ public struct Card: Identifiable, Equatable, Sendable {
         /// What "always" would allow.
         public let label: String
         public let isAsked: Bool
-        /// The person approves this very text: nothing in it may be hidden or cut.
-        public let isExact: Bool
+        /// Title and details are known to be all that will run. If not, the card
+        /// says so, and there is no "always".
+        public let isComplete: Bool
         /// "Always" does not count for this one.
         public let isAskedEveryTime: Bool
         /// The only person who may answer, by user id.
@@ -42,6 +43,11 @@ public struct Card: Identifiable, Equatable, Sendable {
         }
     }
 
+    /// Whole also without the field `complete`.
+    private static let whole: Set = ["bash", "write_file", "edit_file"]
+
+    /// Every field of the card itself was one we know, as with the items.
+    let isUnderstood: Bool
     /// Names the card for pebble (`cycle_id`). Empty if pebble did not say.
     public let id: String
     public internal(set) var items: [Item]
@@ -51,12 +57,22 @@ public struct Card: Identifiable, Equatable, Sendable {
     init(_ data: JSONValue) {
         id = data["cycle_id"]?.string ?? ""
         isJudging = data["judge_pending"]?.bool == true
+        if case .object(let fields) = data {
+            let known: Set = [
+                "type", "cycle_id", "items", "judge_pending", "parent_call_id", "ws_id", "_step", "_turn_id", "_ts",
+            ]
+            isUnderstood = known.isSuperset(of: fields.keys)
+        } else {
+            isUnderstood = false
+        }
         items = (data["items"]?.array ?? []).map { item in
             Item(
                 call: item["call_id"]?.string ?? "", tool: item["func_name"]?.string ?? "",
                 title: item["header"]?.string ?? "", details: item["preview"]?.string ?? "",
                 label: item["approval_label"]?.string ?? "", isAsked: item["needs_approval"]?.bool ?? true,
-                isExact: item["exact"]?.bool == true, isAskedEveryTime: item["every_time"]?.bool == true,
+                isComplete: item["complete"]?.bool
+                    ?? (item["exact"]?.bool == true || Self.whole.contains(item["func_name"]?.string ?? "")),
+                isAskedEveryTime: item["every_time"]?.bool == true,
                 approver: item["approver"]?.string, error: item["error"]?.string,
                 isUnderstood: Self.isKnown(item),
                 verdict: Verdict(item["judge_verdict"] ?? item["heuristic_verdict"]))
@@ -70,7 +86,7 @@ public struct Card: Identifiable, Equatable, Sendable {
             case "call_id", "header", "preview", "func_name", "approval_label", "parent_call_id",
                 "auto_approve_reason", "approver":
                 value.string != nil
-            case "needs_approval", "every_time", "exact", "auto_approved": value.bool != nil
+            case "needs_approval", "every_time", "exact", "complete", "auto_approved": value.bool != nil
             case "error": value.string != nil || value == .null
             // Its value goes back to nobody, and the opinions of the judge decide nothing here.
             case "grant", "heuristic_verdict", "judge_verdict": true

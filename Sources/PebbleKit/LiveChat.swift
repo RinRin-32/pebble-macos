@@ -31,6 +31,8 @@ public final class LiveChat {
     private let path: [String]
     /// Seconds that only go forward, also when somebody sets the clock.
     private let time: () -> TimeInterval
+    /// The user id.
+    private let person: () async -> String?
     private var modeRequest = 0
 
     /// `node` is where the chat runs. A coordinator runs on the console: nil.
@@ -38,9 +40,13 @@ public final class LiveChat {
         self.init(client: client, node: node, id: id) { ProcessInfo.processInfo.systemUptime }
     }
 
-    init(client: PebbleClient, node: String?, id: String, time: @escaping () -> TimeInterval) {
+    init(
+        client: PebbleClient, node: String?, id: String, time: @escaping () -> TimeInterval,
+        person: (() async -> String?)? = nil
+    ) {
         self.client = client
         self.time = time
+        self.person = person ?? { await client.login?.userID }
         path = (node.map { ["node", $0] } ?? []) + ["v1", "api", "workstreams", id]
     }
 
@@ -52,14 +58,17 @@ public final class LiveChat {
         var waits = Waits()
         // Opened again after pebble said that the chat is not open.
         var isSecondTry = false
+        connection = .connecting
         while !Task.isCancelled {
             var problem: PebbleError
             do throws(PebbleError) {
                 _ = try await client.data(path + ["open"], method: "POST")
-                problem = try await follow(after: try await loadHistory()) {
+                let end = try await follow(after: try await loadHistory()) {
                     waits.reset()
                     isSecondTry = false
                 }
+                guard let end else { continue }
+                problem = end
             } catch { problem = error }
             if Task.isCancelled { return }
             if case .refused(status: 404, _) = problem, !isSecondTry {
@@ -75,27 +84,35 @@ public final class LiveChat {
         }
     }
 
-    /// Returns why it ended.
-    private func follow(after cursor: Int?, connected: () -> Void) async throws(PebbleError) -> PebbleError {
+    /// Returns why it ended. Nil: load the history and begin again.
+    private func follow(after cursor: Int?, connected: () -> Void) async throws(PebbleError) -> PebbleError? {
+        var (canGoOn, isAgain) = (cursor != nil, false)
         for await news in client.events(path + ["events"], after: cursor) {
             switch news {
             case .connected:
+                // Without the id of an event to go on behind, pebble begins anew,
+                // and does not say that something was missed.
+                if isAgain, !canGoOn { return nil }
+                isAgain = true
                 connection = .connected
                 connected()
             case .lost(let problem): connection = .lost(problem)
             case .ended(let problem): return problem
             case .event(let event):
+                if event.id != nil { canGoOn = true }
                 // Meanwhile the next events wait, so none of them gets lost.
-                if chat.take(event) == .loadHistory { _ = try await loadHistory() }
+                if chat.take(event) == .loadHistory { _ = try await loadHistory(isListening: true) }
             }
         }
         return .cancelled
     }
 
     /// Returns where the events go on.
-    private func loadHistory() async throws(PebbleError) -> Int? {
+    private func loadHistory(isListening: Bool = false) async throws(PebbleError) -> Int? {
         let history: JSONValue = try await client.json(path + ["history"], query: ["limit": "500"])
-        chat.load(history)
+        // Another `run` may have begun, and have a newer one.
+        if Task.isCancelled { throw .cancelled }
+        chat.load(history, isListening: isListening)
         return history["cursor"]?.int
     }
 
@@ -105,7 +122,9 @@ public final class LiveChat {
     /// the person should look first, before sending it again.
     @discardableResult
     public func send(_ text: String) async throws -> Sent {
-        guard chat.sending == nil else { throw Problem.busy }
+        guard !chat.isSending else { throw Problem.busy }
+        // As pebble does it, so that it is found again in the history.
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         chat.send(text)
         do {
             let answer: JSONValue = try await client.json(path + ["send"], method: "POST", json: ["message": text])
@@ -115,16 +134,22 @@ public final class LiveChat {
                 chat.confirmSent()
                 return .working
             case "queued":
-                // The event can have been faster, and the message even used already.
-                if chat.sending != nil { chat.queue(answer["msg_id"]?.string, text) }
+                chat.queueSent(answer["msg_id"]?.string, text, isParked: answer["deferred"]?.bool == true)
                 return .queued
             case "queue_full": throw Problem.queueFull
             case "busy", "attachments_busy", "cross_user_interjection": throw Problem.busy
             default: throw PebbleError.notPebble
             }
         } catch {
-            // The turn has begun, so it did arrive.
-            if chat.takeBackSent() == nil { return .working }
+            var hasAnswer = error is Problem
+            if case PebbleError.refused = error { hasAnswer = true }
+            // No answer, but a turn has begun or the history has it: it did arrive.
+            if !hasAnswer, chat.sending == nil {
+                chat.confirmSent()
+                return .working
+            }
+            // A clear no counts, whatever the events looked like.
+            chat.takeBackSent()
             if case PebbleError.refused(status: 409, _) = error { throw Problem.busy }
             throw error
         }
@@ -133,9 +158,8 @@ public final class LiveChat {
     /// Takes a message back that still waits. False if pebble has begun with it.
     public func takeBack(_ queued: Chat.Queued) async throws -> Bool {
         let answer: JSONValue = try await client.json(path + ["send"], method: "DELETE", json: ["msg_id": queued.id])
-        guard answer["status"]?.string == "removed" else { return false }
         chat.unqueue(queued.id)
-        return true
+        return answer["status"]?.string == "removed"
     }
 
     /// Gives back the messages that were still waiting: pebble drops them, and
@@ -192,7 +216,7 @@ public final class LiveChat {
         // Right now, before anything waits: this is the card that was pressed.
         guard let card = cards.first(where: { $0.id == id }) else { throw Obstacle.gone }
         let pressed = time()
-        let person = await client.login?.userID
+        let person = await person()
         guard let now = cards.first(where: { $0.id == id }), now.card.asksTheSame(as: card.card) else {
             throw Obstacle.gone
         }

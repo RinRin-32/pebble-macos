@@ -14,8 +14,8 @@ public struct Chat: Equatable, Sendable {
             case step(Step)
             case note(Note, String)
         }
-        /// The place in the chat. It stays the same when the history is loaded again.
-        public let id: Int
+        /// It stays the same when the history is loaded again, so a view keeps its place.
+        public internal(set) var id: Int
         public internal(set) var content: Content
     }
 
@@ -58,6 +58,10 @@ public struct Chat: Equatable, Sendable {
     public struct Queued: Identifiable, Equatable, Sendable {
         public let id: String
         public let text: String
+        /// Sent by this app. In a shared chat others write too, and pebble does not say who.
+        public internal(set) var isMine = false
+        /// Waits for a command such as `/compact`, also when pebble is idle.
+        var isParked = false
     }
 
     /// What has to be done after an event.
@@ -81,6 +85,17 @@ public struct Chat: Equatable, Sendable {
     /// Events up to this one are in the history that was loaded.
     private var included = -1
     private var hasGap = false
+    /// The turn that runs was begun by this app.
+    private var isOwnTurn = false
+    /// The entry of a message that seems to have arrived, without pebble's answer yet.
+    private var assumed: Int?
+    private var hasLoaded = false
+    private var nextID = 0
+    /// Of an answer that the loaded history did not have yet.
+    private var idOfUnfinished: Int?
+    /// Cards from before a loss. Pebble names those that are still open right
+    /// after `connected`, and then its state.
+    private var unconfirmed: Set<String> = []
 
     public init() {}
     public var isBusy: Bool { ![.idle, .error].contains(activity) }
@@ -103,6 +118,12 @@ public struct Chat: Equatable, Sendable {
             // All of the answer so far. What we have can be longer already.
             let (text, reasoning) = (data["content"]?.string ?? "", data["reasoning"]?.string ?? "")
             if text.isEmpty && reasoning.isEmpty { break }
+            // It was finished meanwhile, and the history has it whole.
+            if writing == nil, case .answer(let last)? = entries.last?.content,
+                text.isEmpty ? last.reasoning.hasPrefix(reasoning) : last.text.hasPrefix(text)
+            {
+                break
+            }
             write {
                 if $0.text.count < text.count { $0.text = text }
                 if $0.reasoning.count < reasoning.count { $0.reasoning = reasoning }
@@ -111,7 +132,7 @@ public struct Chat: Equatable, Sendable {
 
         case "turn_start":
             isStopping = false
-            confirmSent()
+            assumeSent()
         case "state_change": return change(to: data["state"]?.string ?? "")
         case "cancelled":
             endAnswer()
@@ -124,6 +145,7 @@ public struct Chat: Equatable, Sendable {
             for item in items { show(item, in: type, parent: data["parent_call_id"]?.string) }
             if type == "approve_request" {
                 let card = Card(data)
+                unconfirmed.remove(card.id)
                 if let old = cards.firstIndex(where: { $0.id == card.id }) {
                     cards[old] = card
                 } else {
@@ -151,8 +173,12 @@ public struct Chat: Equatable, Sendable {
         case "message_queued": queue(data["msg_id"]?.string, data["message"]?.string ?? "")
         case "message_dispatched":
             // Folded into the running turn: then it comes as a `system_turn`.
-            if data["folded"]?.bool != true, let place = queued.firstIndex(where: { $0.id == data["msg_id"]?.string }) {
+            if data["folded"]?.bool == true { break }
+            if let place = queued.firstIndex(where: { $0.id == data["msg_id"]?.string }) {
+                isOwnTurn = true
                 add(.message(queued.remove(at: place).text))
+            } else {
+                hasGap = true
             }
         case "system_turn": addSystem(data)
 
@@ -169,10 +195,10 @@ public struct Chat: Equatable, Sendable {
 
         case "connected":
             model = data["model_alias"]?.string ?? data["model"]?.string
-            // The open ones come again right after this.
-            cards = []
+            unconfirmed = Set(cards.map(\.id))
         case "clear_ui":
-            (entries, cards, writing) = ([], [], nil)
+            // What is shown stays until the history takes its place.
+            (cards, writing) = ([], nil)
             return .loadHistory
         case "replay_truncated":
             // Loading now would tear the answer that is being written.
@@ -195,47 +221,98 @@ public struct Chat: Equatable, Sendable {
             add(.note(.unknown, "state \(state)"))
             return .goOn
         }
+        // Somebody else's message, or one from another device: there is no event
+        // for it. The history has it.
+        if !isBusy, new != .idle, new != .error, !isSending, !isOwnTurn { hasGap = true }
         activity = new
+        cards.removeAll { unconfirmed.contains($0.id) }
         if isBusy { return .goOn }
         endAnswer()
-        (isStopping, cards) = (false, [])
+        (isStopping, cards, isOwnTurn) = (false, [], false)
         // What was missed, or a queued message that went into the turn unseen.
-        guard hasGap || !queued.isEmpty else { return .goOn }
-        (hasGap, queued) = (false, [])
+        guard hasGap || queued.contains(where: { !$0.isParked }) else { return .goOn }
+        hasGap = false
+        queued.removeAll { !$0.isParked }
         return .loadHistory
     }
 
     // MARK: What the person does
 
+    /// Pebble has not answered yet.
+    var isSending: Bool { sending != nil || assumed != nil }
+
     mutating func send(_ text: String) { sending = text }
-    /// It did not go out.
-    mutating func takeBackSent() -> String? {
-        defer { sending = nil }
-        return sending
+    /// A turn begins. Most likely it is for this message, but only the answer to
+    /// it says so: the turn can be somebody else's.
+    private mutating func assumeSent() {
+        guard let text = sending else { return }
+        add(.message(text))
+        (sending, assumed) = (nil, entries.last?.id)
     }
     /// Pebble has it, and works on it.
     mutating func confirmSent() {
-        guard let text = takeBackSent() else { return }
-        add(.message(text))
+        assumeSent()
+        (assumed, isOwnTurn) = (nil, true)
     }
-    /// Pebble has it, and works on it later. The event and the answer both say so.
-    mutating func queue(_ id: String?, _ text: String) {
+    /// It did not arrive.
+    mutating func takeBackSent() {
+        if let place = entries.firstIndex(where: { $0.id == assumed }) {
+            entries.remove(at: place)
+            if let writing, writing > place { self.writing = writing - 1 }
+        }
+        // The turn that runs is somebody else's.
+        if isBusy || assumed != nil { hasGap = true }
+        (sending, assumed) = (nil, nil)
+    }
+    /// Pebble has it, and works on it later.
+    private mutating func queue(_ id: String?, _ text: String) {
         if sending == text { sending = nil }
         guard let id, !queued.contains(where: { $0.id == id }) else { return }
         queued.append(Queued(id: id, text: text))
     }
+    /// The same, said by the answer to `send`. The event about it can have been
+    /// faster, and the message even used already.
+    mutating func queueSent(_ id: String?, _ text: String, isParked: Bool) {
+        if isSending {
+            takeBackSent()
+            queue(id, text)
+        }
+        guard let place = queued.firstIndex(where: { $0.id == id }) else { return }
+        (queued[place].isMine, queued[place].isParked) = (true, isParked)
+    }
     mutating func unqueue(_ id: String) { queued.removeAll { $0.id == id } }
-    /// Stopping drops them. They are given back, so nothing typed is lost.
+    /// Stopping drops them. What was typed here is given back, so it is not lost.
     mutating func dropQueued() -> [String] {
         defer { queued = [] }
-        return queued.map(\.text)
+        return queued.filter(\.isMine).map(\.text)
     }
 
     // MARK: History
 
-    /// Everything so far, instead of what is shown.
-    mutating func load(_ history: JSONValue) {
+    /// Everything so far, instead of what is shown. `isListening`: the events go
+    /// on from now, and not from the cursor of this history.
+    mutating func load(_ history: JSONValue, isListening: Bool = false) {
+        // Now the history says whether it arrived.
+        if let place = entries.firstIndex(where: { $0.id == assumed }), case .message(let text) = entries[place].content
+        {
+            takeBackSent()
+            sending = text
+        }
+        let (before, unfinished) = (entries, writing.map { entries[$0].id })
         (entries, writing, included) = ([], nil, -1)
+        defer {
+            keepIDs(of: before)
+            idOfUnfinished = entries.contains { $0.id == unfinished } ? nil : unfinished
+            // Pebble had it already, and the answer to `send` is still on its way.
+            if let sending, hasLoaded, count(sending, in: entries) > count(sending, in: before) { self.sending = nil }
+            hasLoaded = true
+        }
+        if history["cursor"]?.int != nil {
+            // Pebble gives one only when no card is open. It leaves out the turn
+            // that is running, because the events after the cursor have it.
+            cards = []
+            if isListening { hasGap = true }
+        }
         for row in history["messages"]?.array ?? [] {
             included = max(included, row["event_id"]?.int ?? -1)
             let text = row["content"]?.words ?? ""
@@ -271,11 +348,38 @@ public struct Chat: Equatable, Sendable {
 
     // MARK: Entries
 
-    private mutating func add(_ content: Entry.Content) { entries.append(Entry(id: entries.count, content: content)) }
+    private mutating func add(_ content: Entry.Content) {
+        entries.append(Entry(id: nextID, content: content))
+        nextID += 1
+    }
+
+    private func count(_ message: String, in entries: [Entry]) -> Int {
+        entries.count { $0.content == .message(message) }
+    }
+
+    /// What was there before keeps its id. Pebble's own ids do not help: live
+    /// entries have none, and several rows of the history can share one.
+    private mutating func keepIDs(of before: [Entry]) {
+        // The history has at most 500 rows. More would only cost time.
+        let before = before.suffix(1000).map { $0 }
+        var (gone, new) = (Set<Int>(), Set<Int>())
+        for change in entries.difference(from: before, by: { $0.content.isSame(as: $1.content) }) {
+            switch change {
+            case .remove(let place, _, _): gone.insert(place)
+            case .insert(let place, _, _): new.insert(place)
+            }
+        }
+        let pairs = zip(
+            before.indices.filter { !gone.contains($0) }, entries.indices.filter { !new.contains($0) })
+        for (old, now) in pairs { entries[now].id = before[old].id }
+    }
 
     private mutating func write(_ change: (inout Answer) -> Void) {
         let place = writing ?? entries.count
-        if writing == nil { add(.answer(Answer(isGrowing: true))) }
+        if writing == nil {
+            add(.answer(Answer(isGrowing: true)))
+            if let id = idOfUnfinished { (entries[place].id, idOfUnfinished) = (id, nil) }
+        }
         guard case .answer(var answer) = entries[place].content else { return }
         change(&answer)
         entries[place].content = .answer(answer)
@@ -337,4 +441,24 @@ public struct Chat: Equatable, Sendable {
             add(.note(.system, data["content"]?.words ?? ""))
         }
     }
+}
+
+extension Chat.Entry.Content {
+    /// The same thing, perhaps further on: an answer grows, a step gets its output.
+    fileprivate func isSame(as other: Self) -> Bool {
+        switch (self, other) {
+        case (.step(let one), .step(let two)): !one.call.isEmpty && one.call == two.call
+        case (.answer(let one), .answer(let two)):
+            if one.text.isEmpty || two.text.isEmpty {
+                one.text == two.text && one.reasoning.isSameStart(as: two.reasoning)
+            } else {
+                one.text.isSameStart(as: two.text)
+            }
+        default: self == other
+        }
+    }
+}
+
+extension String {
+    fileprivate func isSameStart(as other: String) -> Bool { hasPrefix(other) || other.hasPrefix(self) }
 }

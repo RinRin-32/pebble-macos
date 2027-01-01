@@ -45,6 +45,10 @@ public struct RealMac: MacSystem {
     public func signer(bundleID: String) -> String? { Self.place(of: bundleID).flatMap(AppSigner.of) }
     public func signer(of pid: pid_t) -> String? { AppSigner.of(process: pid) }
 
+    public var ownPid: pid_t { getpid() }
+    public var ownSigner: String? { Self.own }
+    private static let own = AppSigner.of(process: getpid()).flatMap { $0 == "apple" ? nil : $0 }
+
     /// Where the running app lies, or the one macOS would open.
     private static func place(of bundleID: String) -> URL? {
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.bundleURL

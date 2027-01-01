@@ -66,6 +66,8 @@ public struct OpenCard: Identifiable, Equatable, Sendable {
 
     /// The tools "always" would allow from now on. Empty: there is no "always".
     public var alwaysLabels: [String] {
+        // Only for what is known to be whole.
+        guard card.asked.allSatisfy(\.isComplete) else { return [] }
         var labels: [String] = []
         for item in card.asked where !item.isAskedEveryTime && !item.label.hasPrefix("__") {
             if !item.label.isEmpty, !labels.contains(item.label) { labels.append(item.label) }
@@ -80,7 +82,7 @@ public struct OpenCard: Identifiable, Equatable, Sendable {
         if card.id.isEmpty { return .unknownKind }
         // A no is always possible: nothing happens then.
         if decision == .no { return nil }
-        if !card.isUnderstood { return .unknownKind }
+        if !card.canBeApproved { return .unknownKind }
         if card.asked.contains(where: { $0.approver != nil && $0.approver != person }) { return .notYours }
         if decision == .always, alwaysLabels.isEmpty { return .noAlways }
         if !shown.isSuperset(of: card.items.indices) { return .notAllShown }
@@ -108,8 +110,8 @@ extension Card {
     var asked: [Item] { items.filter { $0.isAsked && $0.error == nil } }
 
     /// Whether all of it is known, so that a yes means what is on the screen.
-    var isUnderstood: Bool {
-        !id.isEmpty && !asked.isEmpty
+    var canBeApproved: Bool {
+        isUnderstood && !id.isEmpty && !asked.isEmpty
             && items.allSatisfy { $0.isUnderstood && !$0.call.isEmpty && !$0.tool.isEmpty && !$0.title.isEmpty }
     }
 

@@ -2,9 +2,11 @@
 /// secrets, or can run commands or use other computers. When in doubt it is on
 /// the list. See docs/SAFETY.md.
 public enum BlockedApps {
+    /// This app: an agent could approve its own requests in it.
+    static let pebble = "io.github.rinrin32.pebble"
+
     static let exact: Set<String> = [
-        // This app: an agent could approve its own requests in it.
-        "io.github.rinrin32.pebble",
+        pebble,
         // Passwords and money
         "com.apple.keychainaccess", "com.apple.passwords", "com.apple.wallet", "com.bitwarden.desktop",
         "org.keepassxc.keepassxc",

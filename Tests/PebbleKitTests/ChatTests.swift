@@ -20,12 +20,17 @@ struct Recording {
 
     /// Goes through it like the app would, and shows the chat after each line.
     func play(_ look: (JSONValue, Chat) -> Void = { _, _ in }) -> Chat {
-        var (chat, id) = (Chat(), 0)
+        var (chat, id, sent) = (Chat(), 0, "")
         for (place, line) in lines.enumerated() {
-            if line["asked"]?.string == "send" { chat.send(line["body"]?["message"]?.string ?? "") }
+            if line["asked"]?.string == "send" {
+                sent = line["body"]?["message"]?.string ?? ""
+                chat.send(sent)
+            }
             if line["answer"]?.string == "send" {
                 if line["body"]?["status"]?.string == "ok" { chat.confirmSent() }
-                if chat.sending != nil { chat.queue(line["body"]?["msg_id"]?.string, chat.sending!) }
+                if line["body"]?["status"]?.string == "queued" {
+                    chat.queueSent(line["body"]?["msg_id"]?.string, sent, isParked: false)
+                }
             }
             if let event = event(line) {
                 id = event.id ?? id
@@ -87,7 +92,7 @@ struct RecordedChatTests {
         let hint = "\n\n⚠ `bash` failed the same way twice"
         #expect(live.plain == loaded.plain.map { $0.components(separatedBy: hint)[0] })
         #expect(live.activity == .idle && live.cards.isEmpty && live.queued.isEmpty && live.sending == nil)
-        #expect(live.entries.map(\.id) == Array(live.entries.indices))
+        #expect(Set(live.entries.map(\.id)).count == live.entries.count)
         #expect(name == "rewind" ? live.entries.isEmpty : live.entries.count > 1)
     }
 
@@ -139,7 +144,7 @@ struct RecordedChatTests {
         _ = try Recording("card-again").play { _, chat in
             if counts.last != chat.cards.count { counts.append(chat.cards.count) }
         }
-        #expect(counts == [0, 1, 0, 1, 0])
+        #expect(counts == [0, 1, 0])
     }
 
     /// Typed while pebble was working. It comes back as a note for the model.
@@ -188,6 +193,173 @@ struct ChatEventTests {
         #expect(take(&chat, #"{"type":"state_change","state":"running"}"#, id: 6) == .goOn)
         #expect(take(&chat, #"{"type":"content","text":"More"}"#, id: 8) == .goOn)
         #expect(chat.plain == ["pebble: Tea.", "pebble: More…"] && chat.activity == .running)
+    }
+
+    private func rows(_ rows: String, cursor: String = "null") -> JSONValue {
+        JSONValue(Data(#"{"messages":[\#(rows)],"cursor":\#(cursor)}"#.utf8))!
+    }
+    private let tea = #"{"role":"user","content":"Tea?"}"#
+    private let yes = #"{"role":"assistant","content":"Yes, now."}"#
+    private func ids(_ chat: Chat) -> [String: Int] {
+        Dictionary(zip(chat.plain, chat.entries.map(\.id)), uniquingKeysWith: { first, _ in first })
+    }
+
+    /// The phone loads again at each return. The chat must not jump.
+    @Test func loadingAgainKeepsThePlace() {
+        var chat = Chat()
+        chat.load(rows(#"{"role":"user","content":"Old"},"# + tea))
+        _ = take(&chat, #"{"type":"info","message":"Only live"}"#)
+        _ = take(&chat, #"{"type":"tool_info","items":[{"call_id":"a","func_name":"bash"}]}"#)
+        _ = take(&chat, #"{"type":"content","text":"Yes"}"#)
+        let before = ids(chat)
+        // The oldest fell out, the note is not in the history, a message came from elsewhere.
+        let step = #"{"role":"assistant","content":"","tool_calls":[{"id":"a","name":"bash","arguments":"ls"}]}"#
+        let result = #"{"role":"tool","tool_call_id":"a","content":"one"}"#
+        chat.load(rows([tea, step, result, yes, #"{"role":"user","content":"From the Mac"}"#].joined(separator: ",")))
+        let after = ids(chat)
+        #expect(chat.plain == ["you: Tea?", "bash done: one", "pebble: Yes, now.", "you: From the Mac"])
+        #expect(after["you: Tea?"] == before["you: Tea?"])
+        #expect(after["bash done: one"] == before["bash running: "])
+        #expect(after["pebble: Yes, now."] == before["pebble: Yes…"])
+        #expect(!before.values.contains(after["you: From the Mac"]!))
+        #expect(Set(after.values).count == 4)
+    }
+
+    /// The history does not have the answer that is being written.
+    @Test func anUnfinishedAnswerKeepsItsPlace() {
+        var chat = Chat()
+        chat.load(rows(tea))
+        _ = take(&chat, #"{"type":"content","text":"Yes"}"#)
+        let id = chat.entries[1].id
+        chat.load(rows(tea))
+        #expect(chat.plain == ["you: Tea?"])
+        _ = take(&chat, #"{"type":"in_progress_snapshot","content":"Yes, now"}"#)
+        #expect(chat.plain == ["you: Tea?", "pebble: Yes, now…"] && chat.entries[1].id == id)
+        _ = take(&chat, #"{"type":"stream_end"}"#)
+        _ = take(&chat, #"{"type":"content","text":"More"}"#)
+        #expect(Set(chat.entries.map(\.id)).count == 3)
+    }
+
+    /// Pebble has the message, but its answer to `send` is still on its way.
+    @Test func aSentMessageIsThereOnce() {
+        var chat = Chat()
+        chat.load(rows(tea + "," + yes))
+        chat.send("Tea?")
+        // The one from before is not the new one.
+        chat.load(rows(tea + "," + yes))
+        #expect(chat.sending == "Tea?")
+        chat.load(rows(tea + "," + yes + "," + tea))
+        #expect(chat.sending == nil)
+        chat.confirmSent()
+        #expect(chat.plain == ["you: Tea?", "pebble: Yes, now.", "you: Tea?"])
+        // Nothing to compare with before the first history.
+        var new = Chat()
+        new.send("Tea?")
+        new.load(rows(tea))
+        #expect(new.sending == "Tea?")
+    }
+
+    /// A turn began, so the message seemed to have arrived. The history knows.
+    @Test(arguments: [true, false]) func theHistoryDecidesAboutASentMessage(_ hasArrived: Bool) {
+        var chat = Chat()
+        chat.load(rows(yes))
+        chat.send("Tea?")
+        _ = take(&chat, #"{"type":"turn_start"}"#)
+        #expect(chat.plain == ["pebble: Yes, now.", "you: Tea?"] && chat.isSending)
+        chat.load(rows(yes + (hasArrived ? "," + tea : "")))
+        #expect(chat.sending == (hasArrived ? nil : "Tea?"))
+        chat.confirmSent()
+        #expect(chat.plain == ["pebble: Yes, now.", "you: Tea?"] && !chat.isSending)
+    }
+
+    /// The message above the running answer goes, and the answer runs on.
+    @Test func takingAMessageOutDoesNotTearTheAnswer() {
+        var chat = Chat()
+        chat.send("Tea?")
+        for json in [#"{"type":"turn_start"}"#, #"{"type":"content","text":"For "}"#] { _ = take(&chat, json) }
+        chat.takeBackSent()
+        _ = take(&chat, #"{"type":"content","text":"Kim"}"#)
+        #expect(chat.plain == ["pebble: For Kim…"])
+    }
+
+    private func ask(_ name: String) -> String {
+        #"{"type":"approve_request","cycle_id":"\#(name)","items":[{"call_id":"\#(name)","needs_approval":true}]}"#
+    }
+
+    /// A view must not lose the card that stays open.
+    @Test func afterALossOnlyTheOpenCardsStay() {
+        var chat = Chat()
+        for name in ["a", "b", "c"] { _ = take(&chat, ask(name)) }
+        _ = take(&chat, #"{"type":"connected"}"#)
+        #expect(chat.cards.map(\.id) == ["a", "b", "c"])
+        for name in ["b", "d"] { _ = take(&chat, ask(name)) }
+        #expect(chat.cards.map(\.id) == ["a", "b", "c", "d"])
+        _ = take(&chat, #"{"type":"state_change","state":"attention"}"#)
+        #expect(chat.cards.map(\.id) == ["b", "d"])
+        _ = take(&chat, #"{"type":"state_change","state":"attention"}"#)
+        #expect(chat.cards.map(\.id) == ["b", "d"])
+    }
+
+    /// Answered elsewhere while the app was away: no event says so any more.
+    @Test func aCursorMeansThatNoCardIsOpen() {
+        var chat = Chat()
+        _ = take(&chat, ask("a"))
+        chat.load(rows(tea))
+        #expect(chat.cards.count == 1)
+        chat.load(rows(tea, cursor: "0"))
+        #expect(chat.cards.isEmpty)
+        // The running turn is not in it. Without the events it is loaded at the end.
+        #expect(take(&chat, #"{"type":"state_change","state":"idle"}"#) == .goOn)
+        chat.load(rows(tea, cursor: "0"), isListening: true)
+        #expect(take(&chat, #"{"type":"state_change","state":"idle"}"#) == .loadHistory)
+    }
+
+    /// The answer was finished between the new connection and the loading.
+    @Test func aLateSnapshotIsNotASecondAnswer() {
+        var chat = Chat()
+        chat.load(rows(tea + "," + yes))
+        _ = take(&chat, #"{"type":"in_progress_snapshot","content":"Yes, n"}"#)
+        #expect(chat.plain == ["you: Tea?", "pebble: Yes, now."])
+        _ = take(&chat, #"{"type":"in_progress_snapshot","content":"No"}"#)
+        #expect(chat.plain.last == "pebble: No…")
+    }
+
+    /// Sent during a command of pebble: it waits longer than that.
+    @Test func aParkedMessageStays() {
+        var chat = Chat()
+        _ = take(&chat, #"{"type":"state_change","state":"running"}"#)
+        chat.send("Tea?")
+        _ = take(&chat, #"{"type":"message_queued","msg_id":"m","message":"Tea?"}"#)
+        chat.queueSent("m", "Tea?", isParked: true)
+        _ = take(&chat, #"{"type":"state_change","state":"idle"}"#)
+        #expect(chat.queued.map(\.id) == ["m"])
+        _ = take(&chat, #"{"type":"message_dispatched","msg_id":"m"}"#)
+        #expect(chat.queued.isEmpty && chat.plain == ["you: Tea?"])
+    }
+
+    /// In a shared chat, stopping must not put the text of others into the box.
+    @Test func onlyTheOwnWaitingTextComesBack() {
+        var chat = Chat()
+        _ = take(&chat, #"{"type":"state_change","state":"running"}"#)
+        _ = take(&chat, #"{"type":"message_queued","msg_id":"k","message":"From Kim"}"#)
+        chat.send("Mine")
+        chat.queueSent("m", "Mine", isParked: false)
+        #expect(chat.queued.map(\.isMine) == [false, true])
+        #expect(chat.dropQueued() == ["Mine"] && chat.queued.isEmpty)
+    }
+
+    /// Written on the phone: no event has the message, only the history.
+    @Test(arguments: [true, false]) func aTurnFromElsewhereIsLoaded(_ isOwn: Bool) {
+        var chat = Chat()
+        if isOwn { chat.send("Tea?") }
+        _ = take(&chat, #"{"type":"state_change","state":"thinking"}"#)
+        _ = take(&chat, #"{"type":"turn_start"}"#)
+        if isOwn { chat.confirmSent() }
+        _ = take(&chat, #"{"type":"state_change","state":"running"}"#)
+        #expect(take(&chat, #"{"type":"state_change","state":"idle"}"#) == (isOwn ? .goOn : .loadHistory))
+        // A message that began without having been seen here.
+        _ = take(&chat, #"{"type":"message_dispatched","msg_id":"x"}"#)
+        #expect(take(&chat, #"{"type":"state_change","state":"idle"}"#) == .loadHistory)
     }
 
     /// Loading in the middle of an answer would tear it.
@@ -276,6 +448,112 @@ struct ChatEventTests {
         #expect(chat.connection == .ended(.refused(status: 418, message: "")))
     }
 
+    /// The app was away and comes back.
+    @Test func beginningAgainIsNotConnectedYet() async {
+        let gate = Gate()
+        let isSecond = OSAllocatedUnfairLock(initialState: false)
+        let web = FakeStreams(
+            [Connection(lines: [.text("data: {}\n\n")]), Connection(lines: [.text("data: {}\n\n")])],
+            reply: { _ in
+                if isSecond.withLock({ $0 }) { await gate.wait() }
+                return (200, #"{"messages":[{"role":"user","content":"Tea?"}]}"#)
+            })
+        let chat = chat(web)
+        await chat.run()
+        #expect(chat.connection != .connecting)
+        isSecond.withLock { $0 = true }
+        let again = Task { await chat.run() }
+        await gate.isReached()
+        #expect(chat.connection == .connecting)
+        // It was stopped meanwhile: what comes now is old.
+        let before = chat.chat
+        again.cancel()
+        gate.open()
+        await again.value
+        #expect(chat.chat == before && chat.connection == .connecting)
+    }
+
+    /// Loaded while listening, the history can lack the running turn. At its end it is loaded again.
+    @Test func whatTheHistoryLeavesOutComesAtTheEnd() async {
+        let lines = [#"{"type":"replay_truncated"}"#, #"{"type":"state_change","state":"idle"}"#]
+        let web = FakeStreams(
+            [Connection(lines: lines.map { .text("data: \($0)\n\n") })], reply: pebble(cursor: "0"))
+        await chat(web).run()
+        #expect(await web.told.filter { $0 == "GET history" }.count == 3)
+    }
+
+    /// The lid was closed, and the chat went on from the phone. Without an id to go
+    /// on behind, pebble does not say that something was missed.
+    @Test(arguments: [false, true]) func afterALossNothingIsMissing(_ hasID: Bool) async {
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        let tea = #"{"role":"user","content":"Tea?"}"#
+        let event = Connection(lines: [.text((hasID ? "id: 4\n" : "") + "data: {\"type\":\"turn_end\"}\n\n")])
+        let web = FakeStreams(
+            [event, event, event],
+            reply: { request in
+                guard request.url!.lastPathComponent == "history" else { return (200, "{}") }
+                let isFirst = count.withLock {
+                    $0 += 1
+                    return $0 == 1
+                }
+                return (200, #"{"messages":[\#(isFirst ? "" : tea)],"cursor":null}"#)
+            })
+        let chat = chat(web)
+        await chat.run()
+        #expect(chat.chat.plain == (hasID ? [] : ["you: Tea?"]))
+        #expect(await web.resumed.prefix(2) == [nil, hasID ? "4" : nil])
+    }
+
+    /// Somebody else's turn began just then. A clear no from pebble counts.
+    @Test(arguments: [
+        (200, "queue_full", LiveChat.Problem.queueFull), (200, "busy", .busy), (409, "cross_user_interjection", .busy),
+    ])
+    func aRefusedMessageComesBack(_ status: Int, _ answer: String, _ problem: LiveChat.Problem) async {
+        let (chat, sent) = await sendDuringATurn { (status, #"{"status":"\#(answer)"}"#) }
+        await #expect(throws: problem) { try await sent.value }
+        #expect(chat.chat.plain == ["pebble: For Kim…"] && !chat.chat.isSending)
+    }
+
+    /// Without an answer, the turn that began says that it did arrive.
+    @Test func aTurnCountsWithoutAnAnswer() async throws {
+        let (chat, sent) = await sendDuringATurn { throw URLError(.timedOut) }
+        #expect(try await sent.value == .working)
+        #expect(chat.chat.plain == ["you: Tea?", "pebble: For Kim…"] && !chat.chat.isSending)
+    }
+
+    @Test func itWaitsBehindTheTurnOfSomebodyElse() async throws {
+        let (chat, sent) = await sendDuringATurn { (200, #"{"status":"queued","msg_id":"m"}"#) }
+        #expect(try await sent.value == .queued)
+        #expect(chat.chat.plain == ["pebble: For Kim…"] && chat.chat.queued.map(\.id) == ["m"])
+    }
+
+    /// A turn begins while pebble still thinks about the message.
+    private func sendDuringATurn(_ answer: @escaping @Sendable () throws -> (Int, String)) async
+        -> (LiveChat, Task<LiveChat.Sent, any Error>)
+    {
+        let (begin, reply) = (Gate(), Gate())
+        let events = #"data: {"type":"turn_start"}"# + "\n\n" + #"data: {"type":"content","text":"For Kim"}"# + "\n\n"
+        let web = FakeStreams(
+            [Connection(lines: [.wait { await begin.wait() }, .text(events)])],
+            reply: {
+                guard $0.url!.lastPathComponent == "send" else { return (200, #"{"messages":[]}"#) }
+                await reply.wait()
+                return try answer()
+            })
+        let chat = chat(web)
+        let running = Task { await chat.run() }
+        await begin.isReached()
+        let sent = Task { try await chat.send("Tea?") }
+        await reply.isReached()
+        begin.open()
+        while chat.chat.entries.count < 2 { await Task.yield() }
+        await #expect(throws: LiveChat.Problem.busy) { try await chat.send("Once more") }
+        reply.open()
+        _ = await sent.result
+        await running.value
+        return (chat, sent)
+    }
+
     /// Pebble closes chats nobody uses. Opening it once more is enough, or never.
     @Test func opensAgainOnceWhenTheChatIsNotOpen() async {
         let ping = Connection(lines: [
@@ -321,12 +599,13 @@ struct ChatEventTests {
 
     @Test func sentAndQueued() async throws {
         let sent = chat(FakeStreams([], reply: pebble()))
-        #expect(try await sent.send("Tea?") == .working)
+        #expect(try await sent.send(" Tea?\n") == .working)
         #expect(sent.chat.plain == ["you: Tea?"])
         let web = FakeStreams([], reply: pebble(send: #"{"status":"queued","msg_id":"m1"}"#))
         let queued = chat(web)
         #expect(try await queued.send("Tea?") == .queued)
-        #expect(queued.chat.queued == [Chat.Queued(id: "m1", text: "Tea?")] && queued.chat.entries.isEmpty)
+        #expect(
+            queued.chat.queued == [Chat.Queued(id: "m1", text: "Tea?", isMine: true)] && queued.chat.entries.isEmpty)
         #expect(await web.told == [#"POST send {"message":"Tea?"}"#])
     }
 
