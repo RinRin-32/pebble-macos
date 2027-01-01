@@ -111,6 +111,18 @@ public actor PebbleClient {
     /// an app before it is unlocked.
     public var isLocked: Bool { login == nil && !isRead }
 
+    /// The login as pebble's own page keeps it, for a web view of the app. Like
+    /// pebble's cookie, scripts cannot read it, and it goes only to this address.
+    public func cookie(named name: String) -> HTTPCookie? {
+        guard let login, let host = address.url.host() else { return nil }
+        var parts: [HTTPCookiePropertyKey: Any] = [
+            .name: name, .value: login.token, .domain: host, .path: "/", .expires: login.expires,
+            .sameSitePolicy: HTTPCookieStringPolicy.sameSiteLax, HTTPCookiePropertyKey("HttpOnly"): "TRUE",
+        ]
+        if address.url.scheme == "https" { parts[.secure] = "TRUE" }
+        return HTTPCookie(properties: parts)
+    }
+
     // MARK: Logging in and out
 
     public func signInOptions() async throws(PebbleError) -> SignInOptions {
@@ -162,10 +174,12 @@ public actor PebbleClient {
     /// Sends a request with the login and gives the answer's body. Each part of
     /// `path` is one step.
     ///
+    /// With `userID` it goes out only in the name of this person.
+    ///
     /// Approvals do not go this way, only through `LiveChat` and its rules.
     public func data(
         _ path: [String], method: String = "GET", query: [String: String] = [:],
-        json: (any Encodable & Sendable)? = nil
+        json: (any Encodable & Sendable)? = nil, as userID: String? = nil
     ) async throws(PebbleError) -> Data {
         let isApproving = path.contains { Self.approving.contains($0.lowercased()) }
         // A new chat that would never ask.
@@ -173,7 +187,7 @@ public actor PebbleClient {
         guard method == "GET" || (!isApproving && fields?["auto_approve"] == nil) else {
             throw .refused(status: 0, message: "Approvals need a card.")
         }
-        return try await fetch(path, method: method, query: query, json: json)
+        return try await fetch(path, method: method, query: query, json: json, as: userID)
     }
 
     /// Everything of pebble that answers a card, or makes it ask less.
@@ -181,7 +195,7 @@ public actor PebbleClient {
 
     func fetch(
         _ path: [String], method: String = "GET", query: [String: String] = [:],
-        json: (any Encodable & Sendable)? = nil, form: FileForm? = nil
+        json: (any Encodable & Sendable)? = nil, form: FileForm? = nil, as userID: String? = nil
     ) async throws(PebbleError) -> Data {
         var request = try request(method, path, query: query)
         if let json { request.setJSON(json) }
@@ -194,7 +208,7 @@ public actor PebbleClient {
         await renewIfOld()
         // Once more if the login was renewed meanwhile. Never as somebody else.
         for _ in 0..<2 {
-            guard person == mine, let used = login else { throw .signedOut }
+            guard person == mine, let used = login, used.userID == userID ?? used.userID else { throw .signedOut }
             request.setLogin(used)
             let (data, response) = try await send(request)
             if response.statusCode == 401 {
@@ -211,9 +225,15 @@ public actor PebbleClient {
     /// The same, read as JSON. `userId` stands for pebble's `user_id`.
     public func json<Answer: Decodable & Sendable>(
         _ path: [String], method: String = "GET", query: [String: String] = [:],
-        json: (any Encodable & Sendable)? = nil
+        json: (any Encodable & Sendable)? = nil, as userID: String? = nil
     ) async throws(PebbleError) -> Answer {
-        try read(try await data(path, method: method, query: query, json: json))
+        try read(try await data(path, method: method, query: query, json: json, as: userID))
+    }
+
+    /// What the person is called. Nil: pebble does not say.
+    public func personName() async throws(PebbleError) -> String? {
+        let answer: JSONValue = try await json(["v1", "api", "auth", "whoami"])
+        return answer["username"]?.string
     }
 
     /// For the device connection, a WebSocket: the request that opens it, with

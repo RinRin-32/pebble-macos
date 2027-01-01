@@ -22,7 +22,8 @@ public struct Chat: Equatable, Sendable {
     /// Of the person.
     public struct Message: Equatable, Sendable {
         public let text: String
-        public var files: [File] = []
+        public var files: [File]
+        public init(text: String, files: [File] = []) { (self.text, self.files) = (text, files) }
     }
 
     public struct Answer: Equatable, Sendable {
@@ -375,7 +376,11 @@ public struct Chat: Equatable, Sendable {
     }
 
     private func count(_ message: Message, in entries: [Entry]) -> Int {
-        entries.count { $0.content == .message(message) }
+        entries.count {
+            guard case .message(let other) = $0.content, other.text == message.text else { return false }
+            // Pebble can have dropped a file, and the message arrived all the same.
+            return other.files.isEmpty || other.files == message.files
+        }
     }
 
     /// What was there before keeps its id. Pebble's own ids do not help: live

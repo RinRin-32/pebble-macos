@@ -155,8 +155,10 @@ public final class LiveChat {
 
     /// After an error the text belongs back into the box. With `mayHaveArrived`
     /// the person should look first, before sending it again.
+    ///
+    /// `userID`: who wrote it. It is never sent in the name of somebody else.
     @discardableResult
-    public func send(_ text: String, _ attachments: [Attachment] = []) async throws -> Sent {
+    public func send(_ text: String, _ attachments: [Attachment] = [], as userID: String? = nil) async throws -> Sent {
         guard chat.hasLoaded else { throw Problem.notReady }
         guard !chat.isSending else { throw Problem.busy }
         // As pebble does it, so that it is found again in the history.
@@ -167,7 +169,7 @@ public final class LiveChat {
             let body = JSONValue.object([
                 "message": .string(text), "attachment_ids": .array(attachments.map { .string($0.id) }),
             ])
-            let answer: JSONValue = try await client.json(path + ["send"], method: "POST", json: body)
+            let answer: JSONValue = try await client.json(path + ["send"], method: "POST", json: body, as: userID)
             // HTTP 200 also for what did not work: only `status` counts.
             switch answer["status"]?.string {
             case "ok":
@@ -203,9 +205,9 @@ public final class LiveChat {
 
     /// Gives pebble a file for the next message. What it does not take, it says
     /// in the error.
-    public func attach(_ data: Data, name: String, type: String) async throws -> Attachment {
+    public func attach(_ data: Data, name: String, type: String, as userID: String? = nil) async throws -> Attachment {
         let form = FileForm(name: name, type: type, data: data)
-        let answer = JSONValue(try await client.fetch(path + ["attachments"], method: "POST", form: form))
+        let answer = JSONValue(try await client.fetch(path + ["attachments"], method: "POST", form: form, as: userID))
         guard let attachment = answer.flatMap({ Attachment($0) }) else { throw PebbleError.notPebble }
         return attachment
     }
@@ -264,6 +266,12 @@ public final class LiveChat {
         change(card) { $0.shownAt = time() }
     }
 
+    /// The view says when the card cannot be seen any more, for example because the
+    /// window was closed. What was read before does not count then.
+    public func disappeared(_ card: OpenCard.ID) {
+        change(card) { ($0.shownAt, $0.shown) = (nil, []) }
+    }
+
     /// The view says when the text of an item was on the screen to its end.
     /// Give the text that was shown, so that it counts only for that one.
     public func showedAll(_ text: String, of item: Int, in card: OpenCard.ID) {
@@ -275,7 +283,11 @@ public final class LiveChat {
 
     /// Returns when pebble has confirmed it. Throws an `Obstacle` if it may not
     /// be, and then nothing was sent.
-    public func answer(_ id: OpenCard.ID, _ decision: Decision, note: String = "", press: Press) async throws {
+    ///
+    /// `userID`: who pressed. It never counts as somebody else's answer.
+    public func answer(
+        _ id: OpenCard.ID, _ decision: Decision, note: String = "", press: Press, as userID: String? = nil
+    ) async throws {
         // Right now, before anything waits: this is the card that was pressed.
         guard let card = cards.first(where: { $0.id == id }) else { throw Obstacle.gone }
         let pressed = time()
@@ -290,7 +302,7 @@ public final class LiveChat {
                 "approved": .bool(decision != .no), "always": .bool(decision == .always),
                 "feedback": note.isEmpty ? .null : .string(note), "cycle_id": .string(id),
             ])
-            let answer = JSONValue(try await client.fetch(path + ["approve"], method: "POST", json: body))
+            let answer = JSONValue(try await client.fetch(path + ["approve"], method: "POST", json: body, as: userID))
             // Null: pebble took it, but nothing was waiting.
             guard answer?["status"]?.string == "ok", answer?["cycle_id"]?.string == id else { throw Obstacle.gone }
             change(id) { $0.phase = .answered }
@@ -322,7 +334,9 @@ public final class LiveChat {
 
     /// `hasConfirmed`: the person was asked whether full access is really meant.
     /// It counts for cards that are already waiting, too.
-    public func setMode(_ kind: ApprovalMode.Kind, press: Press, hasConfirmed: Bool = false) async throws {
+    public func setMode(
+        _ kind: ApprovalMode.Kind, press: Press, hasConfirmed: Bool = false, as userID: String? = nil
+    ) async throws {
         // Back to asking is always possible.
         if kind != .ask {
             if press.isHeld { throw Obstacle.heldKey }
@@ -334,7 +348,8 @@ public final class LiveChat {
         let mine = modeRequest
         do {
             let answer = JSONValue(
-                try await client.fetch(path + ["approval-mode"], method: "POST", json: ["mode": kind.rawValue]))
+                try await client.fetch(
+                    path + ["approval-mode"], method: "POST", json: ["mode": kind.rawValue], as: userID))
             if mine == modeRequest { mode = answer.map { ApprovalMode($0) } ?? .unknown }
         } catch {
             // It may have changed or not. Show what pebble says, not what was wished.

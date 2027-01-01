@@ -19,6 +19,8 @@ final class Preferences {
     var isStopped: Bool { didSet { store.set(isStopped, forKey: "isStopped") } }
     /// The small panel with what the agent sees.
     var showsLive: Bool { didSet { store.set(!showsLive, forKey: "hidesLive") } }
+    /// Chats in the system's own elements instead of pebble's page. Off at first.
+    var nativeChats: Bool { didSet { store.set(nativeChats, forKey: "nativeChats") } }
     /// Part of the app list could not be read, so computer use went off.
     var listsAreDamaged = false
 
@@ -33,6 +35,7 @@ final class Preferences {
         address = store.string(forKey: "address").flatMap(PebbleAddress.init)
         isStopped = store.bool(forKey: "isStopped")
         showsLive = !store.bool(forKey: "hidesLive")
+        nativeChats = store.bool(forKey: "nativeChats")
         let loaded = Self.loadApps(store)
         apps = Self.onePerApp(loaded.entries)
         listsAreDamaged = loaded.isDamaged

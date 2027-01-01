@@ -23,6 +23,13 @@ func makeMainMenu() -> NSMenu {
             ]
         ),
         (
+            "File",
+            [
+                item("New Chat", #selector(AppDelegate.newChat), "n"), line(),
+                item("Close", #selector(NSWindow.performClose), "w"),
+            ]
+        ),
+        (
             "Edit",
             [
                 item("Undo", Selector(("undo:")), "z"), item("Redo", Selector(("redo:")), "z", [.command, .shift]),
@@ -49,7 +56,6 @@ func makeMainMenu() -> NSMenu {
             "Window",
             [
                 item("Open pebble", #selector(AppDelegate.openPebble), "1"),
-                item("Close", #selector(NSWindow.performClose), "w"),
                 item("Minimize", #selector(NSWindow.performMiniaturize), "m"),
             ]
         ),

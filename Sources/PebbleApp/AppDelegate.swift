@@ -23,6 +23,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusMenu: StatusMenu?
     private lazy var livePanel = LivePanel { [computer] in computer.stop() }
     private var pane: WebPane?
+    /// Nil while pebble's page is shown.
+    private var chats: Chats?
+    private var showsNative: Bool?
+    private static let logins = KeychainLogins(service: Preferences.ownBundleID)
+    private lazy var keptLogin = KeptLogin(store: Self.logins)
     private var settingsWindow: NSWindow?
 
     private lazy var window: NSWindow = {
@@ -70,7 +75,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(didWake), name: NSWorkspace.didWakeNotification, object: nil)
-        showPebble()
+        keepUpdated { [weak self] in
+            guard let self else { return }
+            show(native: preferences.nativeChats)
+        }
         openPebble()
     }
 
@@ -94,22 +102,80 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.contentView = NSHostingView(rootView: WelcomePage { [weak self] in self?.save($0) })
             return
         }
+        if preferences.nativeChats {
+            showChats(address)
+        } else {
+            let pane = makePane(address)
+            window.contentView = pane.view
+            window.makeFirstResponder(pane.webView)
+        }
+        readLogin()
+    }
+
+    private func makePane(_ address: PebbleAddress) -> WebPane {
         let pane = WebPane(address: address)
         pane.openSettings = { [weak self] in self?.openSettings() }
         self.pane = pane
-        window.contentView = pane.view
-        window.makeFirstResponder(pane.webView)
         pane.load()
-        readLogin()
+        return pane
+    }
+
+    private func showChats(_ address: PebbleAddress) {
+        let chats = Chats(client: PebbleClient(address: address, store: Self.logins))
+        chats.personChanged = { [weak self] in
+            self?.pane?.close()
+            self?.pane = nil
+        }
+        chats.loginChanged = { await Self.give($0, to: WKWebsiteDataStore.default().httpCookieStore, for: address) }
+        self.chats = chats
+        let content = NSHostingController(
+            rootView: ChatsView(
+                chats: chats, webPage: { [weak self] in (self?.pane ?? self?.makePane(address))?.view ?? NSView() },
+                openSettings: { [weak self] in self?.openSettings() }))
+        content.sizingOptions = [.minSize]
+        let frame = window.frame
+        window.styleMask.insert(.fullSizeContentView)
+        window.contentViewController = content
+        window.setFrame(frame, display: true)
+    }
+
+    /// The web page and the connection of this Mac use the login of the chats.
+    private static func give(_ login: HTTPCookie?, to cookies: WKHTTPCookieStore, for address: PebbleAddress) async {
+        if let login { return await cookies.setCookie(login) }
+        for old in await cookies.allCookies()
+        where old.name == DeviceConnection.cookieName && address.ownsCookie(domain: old.domain, secure: old.isSecure) {
+            await cookies.deleteCookie(old)
+        }
+    }
+
+    private func clearWindow() {
+        // The old page must not write anything back.
+        pane?.close()
+        (pane, chats) = (nil, nil)
+        window.contentViewController = nil
+        window.contentView = nil
+        window.toolbar = nil
+        window.styleMask.remove(.fullSizeContentView)
+        (window.title, window.subtitle) = ("pebble", "")
+    }
+
+    private func show(native: Bool) {
+        guard native != showsNative else { return }
+        showsNative = native
+        keptLogin = KeptLogin(store: Self.logins)
+        let frame = window.frame
+        clearWindow()
+        showPebble()
+        window.setFrame(frame, display: true)
     }
 
     private func save(_ address: PebbleAddress) {
         guard address != preferences.address else { return }
-        // The old page must not write anything back.
-        pane?.close()
-        pane = nil
-        window.contentView = nil
+        let old = chats?.client
+        clearWindow()
         Task {
+            // Before the new client: what the old one still hears is dropped then.
+            try? await old?.signOut()
             await AddressChange.run(
                 to: address, computer: computer, entries: entries, connection: connection,
                 store: WKWebsiteDataStore.default())
@@ -127,6 +193,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     && ($0.expiresDate ?? .distantFuture) > .now
             }
             connection.update(address: address, cookie: login?.value)
+            if let chats {
+                chats.follow(webLogin: login?.value)
+            } else if !preferences.nativeChats, let address {
+                keptLogin.follow(webLogin: login?.value, at: address)
+            }
         }
     }
 
@@ -162,6 +233,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate()
     }
 
+    @objc func newChat() {
+        chats?.showsWebPage = false
+        chats?.place = .new
+        openPebble()
+    }
     @objc func reloadPage() { pane?.reload() }
     @objc func actualSize() { pane?.webView.pageZoom = 1 }
     @objc func zoomIn() { zoom(by: 1.1) }
@@ -169,6 +245,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func zoom(by factor: CGFloat) {
         guard let webView = pane?.webView else { return }
         webView.pageZoom = min(max(webView.pageZoom * factor, 0.5), 3)
+    }
+}
+
+extension AppDelegate: NSMenuItemValidation {
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(newChat): chats?.signIn == .done
+        case #selector(reloadPage), #selector(actualSize), #selector(zoomIn), #selector(zoomOut):
+            chats == nil || chats?.showsWebPage == true
+        default: true
+        }
     }
 }
 
