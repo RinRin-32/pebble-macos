@@ -137,7 +137,10 @@ struct CardItemView: View {
                 Text(verbatim: summary.showingHidden).foregroundStyle(.secondary)
             }
             if item.isAsked, !item.isComplete {
-                Warning(text: "Pebble may have shortened this text. More than this could run.").font(.callout)
+                Warning(
+                    text: (item.hasWholeText ? "" : "Pebble may have shortened this text. ")
+                        + "More than this could run."
+                ).font(.callout)
             }
             if let error = item.error { Warning(text: error).font(.callout) }
         }

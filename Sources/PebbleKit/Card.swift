@@ -17,6 +17,9 @@ public struct Card: Identifiable, Equatable, Sendable {
         /// Title and details are known to be all that will run. If not, the card
         /// says so, and there is no "always".
         public let isComplete: Bool
+        /// Nothing of the call is left out. An agent or a skill can still do more
+        /// than that, so such an item is not complete. Only for the words.
+        public let hasWholeText: Bool
         /// "Always" does not count for this one.
         public let isAskedEveryTime: Bool
         /// The only person who may answer, by user id.
@@ -57,7 +60,9 @@ public struct Card: Identifiable, Equatable, Sendable {
         }
     }
 
-    /// Whole also without the field `complete`.
+    /// Pebble's `complete` is about the call, not about what the call starts.
+    private static let starting: Set = ["task_agent", "dispatch_agent", "skills"]
+    /// Whole also without the field `complete`. Of `exact` pebble does not say that.
     private static let whole: Set = ["bash", "write_file", "edit_file"]
 
     /// Every field of the card itself was one we know, as with the items.
@@ -83,12 +88,13 @@ public struct Card: Identifiable, Equatable, Sendable {
             let rules = Verdict(item["heuristic_verdict"])
             var verdict = Verdict(item["judge_verdict"]) ?? rules
             verdict?.raise(to: rules?.risk)
+            let tool = item["func_name"]?.string ?? ""
+            let hasWholeText = item["complete"]?.bool ?? Self.whole.contains(tool)
             return Item(
-                call: item["call_id"]?.string ?? "", tool: item["func_name"]?.string ?? "",
+                call: item["call_id"]?.string ?? "", tool: tool,
                 title: item["header"]?.string ?? "", details: item["preview"]?.string ?? "",
                 label: item["approval_label"]?.string ?? "", isAsked: item["needs_approval"]?.bool ?? true,
-                isComplete: item["complete"]?.bool
-                    ?? (item["exact"]?.bool == true || Self.whole.contains(item["func_name"]?.string ?? "")),
+                isComplete: hasWholeText && !Self.starting.contains(tool), hasWholeText: hasWholeText,
                 isAskedEveryTime: item["every_time"]?.bool == true,
                 approver: item["approver"]?.string, error: item["error"]?.string,
                 isUnderstood: Self.isKnown(item),
