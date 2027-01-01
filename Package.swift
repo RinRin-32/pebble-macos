@@ -10,13 +10,13 @@ let package = Package(
     ],
     targets: [
         .target(name: "PebbleProtocol"),
-        .target(name: "PebbleKit"),
+        .target(name: "PebbleKit", dependencies: ["PebbleProtocol"]),
         .target(name: "PebbleControl", dependencies: ["PebbleProtocol"]),
         .executableTarget(name: "PebbleApp", dependencies: ["PebbleProtocol", "PebbleControl", "PebbleKit"]),
         .executableTarget(
             name: "pebble-try", dependencies: ["PebbleProtocol", "PebbleControl"], path: "Sources/PebbleTry"),
         .testTarget(name: "PebbleProtocolTests", dependencies: ["PebbleProtocol"]),
-        .testTarget(name: "PebbleKitTests", dependencies: ["PebbleKit"]),
+        .testTarget(name: "PebbleKitTests", dependencies: ["PebbleKit"], resources: [.copy("Recordings")]),
         .testTarget(name: "PebbleControlTests", dependencies: ["PebbleControl", "PebbleProtocol"]),
         .testTarget(name: "PebbleAppTests", dependencies: ["PebbleApp"]),
     ]

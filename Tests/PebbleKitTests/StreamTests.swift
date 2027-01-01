@@ -44,7 +44,7 @@ struct EventParserTests {
 
 /// What a stream says until it is over. The waits take no time here, so a stream
 /// that never gives up would fill the memory: 50 are enough for every test.
-private func all(_ stream: AsyncStream<StreamNews>) async -> [StreamNews] {
+private func all(_ stream: StreamNewsSequence) async -> [StreamNews] {
     var all: [StreamNews] = []
     for await one in stream {
         all.append(one)
@@ -300,5 +300,51 @@ private func all(_ stream: AsyncStream<StreamNews>) async -> [StreamNews] {
         reading.cancel()
         await server.isClosed()
         #expect(!Task.isCancelled)
+    }
+
+    /// For example after a refusal: the reader goes on with something else.
+    @Test func theConnectionIsClosedWhenTheAnswerIsDropped() async throws {
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"
+        let server = try await LocalServer(head + "data: a\n\n", stays: true)
+        defer { server.stop() }
+        var request = URLRequest(url: server.address.url)
+        request.timeoutInterval = 600
+        let transport = WebTransport()
+        func readOne() async throws {
+            for try await _ in try await transport.open(request).0 { return }
+        }
+        try await readOne()
+        await server.isClosed()
+        #expect(!Task.isCancelled)
+    }
+
+    /// Pebble may send faster than somebody reads. What is on its way must stay small.
+    @Test func aSlowReaderHoldsUpTheStream() async {
+        let given = OSAllocatedUnfairLock(initialState: 0)
+        let handover = Handover<Int>(room: 4)
+        let giving = Task {
+            for number in 1...1000 {
+                await handover.give(number)
+                given.withLock { $0 = number }
+            }
+            handover.end()
+        }
+        var got: [Int] = []
+        while let one = await handover.take() {
+            got.append(one)
+            await Task.yield()
+            #expect(given.withLock { $0 } <= one + 4)
+        }
+        await giving.value
+        #expect(got == Array(1...1000))
+    }
+
+    @Test func nobodyWaitsForAReaderWhoLeft() async {
+        let handover = Handover<Int>(room: 1)
+        let giving = Task { for number in 1...3 { await handover.give(number) } }
+        #expect(await handover.take() == 1)
+        handover.end(dropping: true)
+        await giving.value
+        #expect(await handover.take() == nil)
     }
 }
