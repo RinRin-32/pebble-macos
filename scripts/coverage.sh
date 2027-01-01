@@ -8,7 +8,7 @@ import collections, json, sys
 
 lines = collections.defaultdict(lambda: [0, 0])
 for file in json.load(open(sys.argv[1]))["data"][0]["files"]:
-    if "/Sources/" in file["filename"]:
+    if "/Sources/" in file["filename"] and "/checkouts/" not in file["filename"]:
         module = file["filename"].split("/Sources/")[1].split("/")[0]
         lines[module][0] += file["summary"]["lines"]["covered"]
         lines[module][1] += file["summary"]["lines"]["count"]
