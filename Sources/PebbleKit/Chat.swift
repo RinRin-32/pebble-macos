@@ -9,7 +9,7 @@ public struct Chat: Equatable, Sendable {
     /// One thing in the chat, from top to bottom.
     public struct Entry: Identifiable, Equatable, Sendable {
         public enum Content: Equatable, Sendable {
-            case message(String)
+            case message(Message)
             case answer(Answer)
             case step(Step)
             case note(Note, String)
@@ -17,6 +17,12 @@ public struct Chat: Equatable, Sendable {
         /// It stays the same when the history is loaded again, so a view keeps its place.
         public internal(set) var id: Int
         public internal(set) var content: Content
+    }
+
+    /// Of the person.
+    public struct Message: Equatable, Sendable {
+        public let text: String
+        public var files: [File] = []
     }
 
     public struct Answer: Equatable, Sendable {
@@ -75,7 +81,7 @@ public struct Chat: Equatable, Sendable {
     public private(set) var cards: [Card] = []
     public private(set) var queued: [Queued] = []
     /// On its way to pebble.
-    public private(set) var sending: String?
+    public private(set) var sending: Message?
     public private(set) var model: String?
     /// How full the model's memory is, 0 to 1.
     public private(set) var fullness: Double?
@@ -89,7 +95,8 @@ public struct Chat: Equatable, Sendable {
     private var isOwnTurn = false
     /// The entry of a message that seems to have arrived, without pebble's answer yet.
     private var assumed: Int?
-    private var hasLoaded = false
+    /// The history has come at least once.
+    public private(set) var hasLoaded = false
     private var nextID = 0
     /// Of an answer that the loaded history did not have yet.
     private var idOfUnfinished: Int?
@@ -176,7 +183,7 @@ public struct Chat: Equatable, Sendable {
             if data["folded"]?.bool == true { break }
             if let place = queued.firstIndex(where: { $0.id == data["msg_id"]?.string }) {
                 isOwnTurn = true
-                add(.message(queued.remove(at: place).text))
+                add(.message(Message(text: queued.remove(at: place).text)))
             } else {
                 hasGap = true
             }
@@ -249,12 +256,12 @@ public struct Chat: Equatable, Sendable {
     /// Pebble has not answered yet.
     var isSending: Bool { sending != nil || assumed != nil }
 
-    mutating func send(_ text: String) { sending = text }
+    mutating func send(_ text: String, files: [File] = []) { sending = Message(text: text, files: files) }
     /// A turn begins. Most likely it is for this message, but only the answer to
     /// it says so: the turn can be somebody else's.
     private mutating func assumeSent() {
-        guard let text = sending else { return }
-        add(.message(text))
+        guard let message = sending else { return }
+        add(.message(message))
         (sending, assumed) = (nil, entries.last?.id)
     }
     /// Pebble has it, and works on it.
@@ -274,7 +281,7 @@ public struct Chat: Equatable, Sendable {
     }
     /// Pebble has it, and works on it later.
     private mutating func queue(_ id: String?, _ text: String) {
-        if sending == text { sending = nil }
+        if sending?.text == text { sending = nil }
         guard let id, !queued.contains(where: { $0.id == id }) else { return }
         queued.append(Queued(id: id, text: text))
     }
@@ -287,6 +294,10 @@ public struct Chat: Equatable, Sendable {
         }
         guard let place = queued.firstIndex(where: { $0.id == id }) else { return }
         (queued[place].isMine, queued[place].isParked) = (true, isParked)
+    }
+    /// Pebble had thrown them away before the message came.
+    mutating func lost(_ files: [File]) {
+        if !files.isEmpty { add(.note(.error, "Not sent: " + files.map(\.name).joined(separator: ", "))) }
     }
     mutating func unqueue(_ id: String) { queued.removeAll { $0.id == id } }
     /// Stopping drops them. What was typed here is given back, so it is not lost.
@@ -301,10 +312,11 @@ public struct Chat: Equatable, Sendable {
     /// on from now, and not from the cursor of this history.
     mutating func load(_ history: JSONValue, isListening: Bool = false) {
         // Now the history says whether it arrived.
-        if let place = entries.firstIndex(where: { $0.id == assumed }), case .message(let text) = entries[place].content
+        if let place = entries.firstIndex(where: { $0.id == assumed }),
+            case .message(let message) = entries[place].content
         {
             takeBackSent()
-            sending = text
+            sending = message
         }
         let (before, unfinished) = (entries, writing.map { entries[$0].id })
         (entries, writing, included) = ([], nil, -1)
@@ -329,7 +341,8 @@ public struct Chat: Equatable, Sendable {
                 continue
             }
             switch row["role"]?.string {
-            case "user": add(.message(text))
+            case "user":
+                add(.message(Message(text: text, files: (row["attachments"]?.array ?? []).map(File.init))))
             case "assistant":
                 let reasoning = row["reasoning"]?.string ?? ""
                 if !text.isEmpty || !reasoning.isEmpty { add(.answer(Answer(text: text, reasoning: reasoning))) }
@@ -361,7 +374,7 @@ public struct Chat: Equatable, Sendable {
         nextID += 1
     }
 
-    private func count(_ message: String, in entries: [Entry]) -> Int {
+    private func count(_ message: Message, in entries: [Entry]) -> Int {
         entries.count { $0.content == .message(message) }
     }
 
@@ -444,7 +457,7 @@ public struct Chat: Equatable, Sendable {
         // Written by the person while pebble was working.
         if data["source"]?.string == "user_interjection", let text = data["meta"]?["message"]?.string {
             if let place = queued.firstIndex(where: { $0.text == text }) { queued.remove(at: place) }
-            add(.message(text))
+            add(.message(Message(text: text)))
         } else {
             add(.note(.system, data["content"]?.words ?? ""))
         }
