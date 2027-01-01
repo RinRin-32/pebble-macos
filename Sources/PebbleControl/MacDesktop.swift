@@ -80,7 +80,22 @@ public actor WindowDesktop<System: MacSystem>: Desktop {
         return signer
     }
 
+    public func isPebble(_ app: String) -> Bool {
+        app.lowercased() == BlockedApps.pebble
+            || system.process(bundleID: app).map(isPebble) ?? isOwn(system.signer(bundleID: app))
+    }
+
+    /// This very process, or another one that is pebble by its name or by who
+    /// signed it. Every app of the same developer counts.
+    private func isPebble(_ process: MacProcess) -> Bool {
+        process.pid == system.ownPid || process.bundleID.lowercased() == BlockedApps.pebble
+            || isOwn(signer(process))
+    }
+
+    private func isOwn(_ signer: String?) -> Bool { signer != nil && signer == system.ownSigner }
+
     public func open(_ app: String, gate: Gate) throws {
+        if isPebble(app) { throw DeviceError.pebbleItself }
         try gate {
             guard system.open(bundleID: app) else {
                 throw DeviceError(.failed, "There is no such app on this Mac.")
@@ -94,6 +109,7 @@ public actor WindowDesktop<System: MacSystem>: Desktop {
         guard let process = system.process(bundleID: app) else {
             throw DeviceError(.failed, "This app is not open on the Mac. Use open first.")
         }
+        if isPebble(process) { throw DeviceError.pebbleItself }
         let pid = process.pid
         let root = system.root(of: pid)
         // Electron apps describe their window only when asked to.
@@ -146,6 +162,7 @@ public actor WindowDesktop<System: MacSystem>: Desktop {
     /// at. Returns the window where it is now; it may have been moved.
     private func confirm(_ target: Target) throws -> ScreenWindow {
         let pid = target.process.pid
+        if isPebble(target.process) { throw DeviceError.pebbleItself }
         guard system.process(pid: pid) == target.process,
             Self.frontWindow(of: system.root(of: pid)) == target.window,
             target.window.bool(kAXMinimizedAttribute) != true, let frame = target.window.frame,
@@ -596,6 +613,10 @@ public actor WindowDesktop<System: MacSystem>: Desktop {
         default: throw DeviceError(.failed, "The app did not accept this.")
         }
     }
+}
+
+extension DeviceError {
+    static let pebbleItself = DeviceError(.blocked, "This app is pebble. An agent can never use it.")
 }
 
 extension KeyCombo {

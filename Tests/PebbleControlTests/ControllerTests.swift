@@ -40,6 +40,9 @@ private final class FakeMac: Desktop, @unchecked Sendable {
 
     func isBrowser(_ bundleID: String) -> Bool { bundleID == "org.browser" }
 
+    var isPebble = false
+    func isPebble(_ app: String) async -> Bool { isPebble }
+
     func apps() async -> [InstalledApp] {
         [
             InstalledApp(AppInfo(bundleID: app, name: "Calculator"), running: true),
@@ -915,3 +918,28 @@ private final class Counter: @unchecked Sendable {
     #expect(await open(allowed) == .stale)
     #expect(mac.events.count == 1 && asked.count == 0)
 }
+
+/// Pebble under another name: nobody is asked about it, and being on the list
+/// of allowed apps does not help.
+@Test func pebbleUnderAnotherNameIsNeverAsked() async {
+    let mac = FakeMac()
+    mac.isPebble = true
+    let asked = Asked()
+    for allowed: Set<String> in [[], [app]] {
+        let control = Controller(desktop: mac, settle: .zero, start: .seconds(1)) { _, _ in
+            asked.count += 1
+            return .always
+        }
+        control.update(settings(enabled: true, allowed: allowed))
+        for action in [Action.open, .observe] {
+            #expect(await control.handle(request(action, ["app": .string(app)])).code == .blocked)
+        }
+        let check: [String: JSONValue] = [
+            "action": .string("open"), "params": .object(["app": .string(app)]), "level": .string("routine"),
+        ]
+        #expect(await control.handle(request(.check, check)).code == .blocked)
+    }
+    #expect(asked.count == 0 && mac.events.isEmpty)
+}
+
+private final class Asked: @unchecked Sendable { var count = 0 }

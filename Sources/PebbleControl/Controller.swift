@@ -116,6 +116,7 @@ public final class Controller<D: Desktop>: DeviceControl {
         if desktop.isBrowser(app) {
             throw DeviceError(.blocked, "Browsers on the Mac are never used. Use pebble's own browser.")
         }
+        if await desktop.isPebble(app) { throw DeviceError.pebbleItself }
         let chat = turn.chat
         let signer = await desktop.signer(of: app)
         guard rules.with({ $0.shouldAsk(chat: chat.id, app: app, signer: signer) }) else { return }
@@ -215,6 +216,7 @@ public final class Controller<D: Desktop>: DeviceControl {
             else {
                 throw DeviceError(.blocked, "This app can never be used.")
             }
+            if await desktop.isPebble(id) { throw DeviceError.pebbleItself }
             guard
                 let info = await desktop.apps().first(where: { $0.info.bundleID.lowercased() == id.lowercased() })?.info
             else { throw DeviceError(.failed, "There is no such app on this Mac.") }
