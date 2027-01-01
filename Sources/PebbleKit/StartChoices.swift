@@ -21,6 +21,9 @@ public struct StartChoices: Equatable, Sendable {
     /// How a new chat of this person asks. Nil: not known.
     public var usualMode: ApprovalMode.Kind?
     public var hasJudge = false
+    /// A new chat may run everything without asking, whatever `usualMode` says. Only
+    /// the chat itself knows for sure. An older pebble does not say it: false.
+    public var mayNeverAsk = false
 
     public init() {}
 
@@ -42,6 +45,7 @@ public struct StartChoices: Equatable, Sendable {
         if let mode = approval?["mode"]?.string {
             usualMode = ApprovalMode.Kind(rawValue: mode)
             hasJudge = approval?["judge"]?.bool == true
+            mayNeverAsk = approval?["never_asks"]?.bool == true
         }
     }
 }

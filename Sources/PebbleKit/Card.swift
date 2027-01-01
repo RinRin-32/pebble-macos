@@ -70,7 +70,7 @@ public struct Card: Identifiable, Equatable, Sendable {
         "watch", "setup_env", "publish_work",
     ]
     /// Whole also without the field `complete`. Of `exact` pebble does not say that.
-    private static let whole: Set = ["bash", "write_file", "edit_file"]
+    private static let whole: Set = ["bash", "write_file"]
 
     /// Every field of the card itself was one we know, as with the items.
     let isUnderstood: Bool

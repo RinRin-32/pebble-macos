@@ -66,7 +66,7 @@ import os
                 let rows = #"{"alias":"big","model":"big-4","provider":"x"},{"alias":""}"#
                 return (200, #"{"models":[\#(rows)],"default_alias":"small","coordinator_default_alias":"big"}"#, [:])
             case "projects": return (200, #"{"projects":[{"project_id":"p","name":"Tea"},{"project_id":"q"}]}"#, [:])
-            default: return (200, #"{"mode":"auto","from_server":true,"judge":true}"#, [:])
+            default: return (200, #"{"mode":"auto","from_server":true,"judge":true,"never_asks":true}"#, [:])
             }
         }
         let client = PebbleClient(address: home, store: MemoryLogins(login("old")), transport: web, now: { start })
@@ -74,7 +74,7 @@ import os
         #expect(choices.models == [.init(id: "big", model: "big-4")])
         #expect(choices.usualModel == "small" && choices.usualCoordinatorModel == "big")
         #expect(choices.projects.map(\.name) == ["Tea", "q"])
-        #expect(choices.usualMode == .auto && choices.hasJudge)
+        #expect(choices.usualMode == .auto && choices.hasJudge && choices.mayNeverAsk)
         // Not everybody may see everything.
         let less = FakeWeb { request in
             request.url!.lastPathComponent == "models"
@@ -82,7 +82,9 @@ import os
         }
         let other = PebbleClient(address: home, store: MemoryLogins(login("old")), transport: less, now: { start })
         let few = await other.startChoices()
-        #expect(few.models.count == 1 && few.usualModel == nil && few.projects.isEmpty && few.usualMode == nil)
+        #expect(
+            few.models.count == 1 && few.usualModel == nil && few.projects.isEmpty && few.usualMode == nil
+                && !few.mayNeverAsk)
     }
 
     /// Pebble lists a chat only after its first message.
