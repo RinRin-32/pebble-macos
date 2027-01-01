@@ -87,7 +87,7 @@ struct RecordedChatTests {
         let hint = "\n\n⚠ `bash` failed the same way twice"
         #expect(live.plain == loaded.plain.map { $0.components(separatedBy: hint)[0] })
         #expect(live.activity == .idle && live.cards.isEmpty && live.queued.isEmpty && live.sending == nil)
-        #expect(live.entries.map(\.id) == Array(live.entries.indices))
+        #expect(Set(live.entries.map(\.id)).count == live.entries.count)
         #expect(name == "rewind" ? live.entries.isEmpty : live.entries.count > 1)
     }
 
@@ -139,7 +139,7 @@ struct RecordedChatTests {
         _ = try Recording("card-again").play { _, chat in
             if counts.last != chat.cards.count { counts.append(chat.cards.count) }
         }
-        #expect(counts == [0, 1, 0, 1, 0])
+        #expect(counts == [0, 1, 0])
     }
 
     /// Typed while pebble was working. It comes back as a note for the model.
@@ -188,6 +188,102 @@ struct ChatEventTests {
         #expect(take(&chat, #"{"type":"state_change","state":"running"}"#, id: 6) == .goOn)
         #expect(take(&chat, #"{"type":"content","text":"More"}"#, id: 8) == .goOn)
         #expect(chat.plain == ["pebble: Tea.", "pebble: More…"] && chat.activity == .running)
+    }
+
+    private func rows(_ rows: String, cursor: String = "null") -> JSONValue {
+        JSONValue(Data(#"{"messages":[\#(rows)],"cursor":\#(cursor)}"#.utf8))!
+    }
+    private let tea = #"{"role":"user","content":"Tea?"}"#
+    private let yes = #"{"role":"assistant","content":"Yes, now."}"#
+    private func ids(_ chat: Chat) -> [String: Int] {
+        Dictionary(zip(chat.plain, chat.entries.map(\.id)), uniquingKeysWith: { first, _ in first })
+    }
+
+    /// The phone loads again at each return. The chat must not jump.
+    @Test func loadingAgainKeepsThePlace() {
+        var chat = Chat()
+        chat.load(rows(#"{"role":"user","content":"Old"},"# + tea))
+        _ = take(&chat, #"{"type":"info","message":"Only live"}"#)
+        _ = take(&chat, #"{"type":"tool_info","items":[{"call_id":"a","func_name":"bash"}]}"#)
+        _ = take(&chat, #"{"type":"content","text":"Yes"}"#)
+        let before = ids(chat)
+        // The oldest fell out, the note is not in the history, a message came from elsewhere.
+        let step = #"{"role":"assistant","content":"","tool_calls":[{"id":"a","name":"bash","arguments":"ls"}]}"#
+        let result = #"{"role":"tool","tool_call_id":"a","content":"one"}"#
+        chat.load(rows([tea, step, result, yes, #"{"role":"user","content":"From the Mac"}"#].joined(separator: ",")))
+        let after = ids(chat)
+        #expect(chat.plain == ["you: Tea?", "bash done: one", "pebble: Yes, now.", "you: From the Mac"])
+        #expect(after["you: Tea?"] == before["you: Tea?"])
+        #expect(after["bash done: one"] == before["bash running: "])
+        #expect(after["pebble: Yes, now."] == before["pebble: Yes…"])
+        #expect(!before.values.contains(after["you: From the Mac"]!))
+        #expect(Set(after.values).count == 4)
+    }
+
+    /// The history does not have the answer that is being written.
+    @Test func anUnfinishedAnswerKeepsItsPlace() {
+        var chat = Chat()
+        chat.load(rows(tea))
+        _ = take(&chat, #"{"type":"content","text":"Yes"}"#)
+        let id = chat.entries[1].id
+        chat.load(rows(tea))
+        #expect(chat.plain == ["you: Tea?"])
+        _ = take(&chat, #"{"type":"in_progress_snapshot","content":"Yes, now"}"#)
+        #expect(chat.plain == ["you: Tea?", "pebble: Yes, now…"] && chat.entries[1].id == id)
+        _ = take(&chat, #"{"type":"stream_end"}"#)
+        _ = take(&chat, #"{"type":"content","text":"More"}"#)
+        #expect(Set(chat.entries.map(\.id)).count == 3)
+    }
+
+    /// Pebble has the message, but its answer to `send` is still on its way.
+    @Test func aSentMessageIsThereOnce() {
+        var chat = Chat()
+        chat.load(rows(tea + "," + yes))
+        chat.send("Tea?")
+        // The one from before is not the new one.
+        chat.load(rows(tea + "," + yes))
+        #expect(chat.sending == "Tea?")
+        chat.load(rows(tea + "," + yes + "," + tea))
+        #expect(chat.sending == nil)
+        chat.confirmSent()
+        #expect(chat.plain == ["you: Tea?", "pebble: Yes, now.", "you: Tea?"])
+        // Nothing to compare with before the first history.
+        var new = Chat()
+        new.send("Tea?")
+        new.load(rows(tea))
+        #expect(new.sending == "Tea?")
+    }
+
+    private func ask(_ name: String) -> String {
+        #"{"type":"approve_request","cycle_id":"\#(name)","items":[{"call_id":"\#(name)","needs_approval":true}]}"#
+    }
+
+    /// A view must not lose the card that stays open.
+    @Test func afterALossOnlyTheOpenCardsStay() {
+        var chat = Chat()
+        for name in ["a", "b", "c"] { _ = take(&chat, ask(name)) }
+        _ = take(&chat, #"{"type":"connected"}"#)
+        #expect(chat.cards.map(\.id) == ["a", "b", "c"])
+        for name in ["b", "d"] { _ = take(&chat, ask(name)) }
+        #expect(chat.cards.map(\.id) == ["a", "b", "c", "d"])
+        _ = take(&chat, #"{"type":"state_change","state":"attention"}"#)
+        #expect(chat.cards.map(\.id) == ["b", "d"])
+        _ = take(&chat, #"{"type":"state_change","state":"attention"}"#)
+        #expect(chat.cards.map(\.id) == ["b", "d"])
+    }
+
+    /// Answered elsewhere while the app was away: no event says so any more.
+    @Test func aCursorMeansThatNoCardIsOpen() {
+        var chat = Chat()
+        _ = take(&chat, ask("a"))
+        chat.load(rows(tea))
+        #expect(chat.cards.count == 1)
+        chat.load(rows(tea, cursor: "0"))
+        #expect(chat.cards.isEmpty)
+        // The running turn is not in it. Without the events it is loaded at the end.
+        #expect(take(&chat, #"{"type":"state_change","state":"idle"}"#) == .goOn)
+        chat.load(rows(tea, cursor: "0"), isListening: true)
+        #expect(take(&chat, #"{"type":"state_change","state":"idle"}"#) == .loadHistory)
     }
 
     /// Loading in the middle of an answer would tear it.
@@ -274,6 +370,31 @@ struct ChatEventTests {
         #expect(
             await web.asked.first?.url?.path() == "/node/node-1/v1/api/workstreams/c1/events")
         #expect(chat.connection == .ended(.refused(status: 418, message: "")))
+    }
+
+    /// The app was away and comes back.
+    @Test func beginningAgainIsNotConnectedYet() async {
+        let gate = Gate()
+        let isSecond = OSAllocatedUnfairLock(initialState: false)
+        let web = FakeStreams(
+            [Connection(lines: [.text("data: {}\n\n")]), Connection(lines: [.text("data: {}\n\n")])],
+            reply: { _ in
+                if isSecond.withLock({ $0 }) { await gate.wait() }
+                return (200, #"{"messages":[{"role":"user","content":"Tea?"}]}"#)
+            })
+        let chat = chat(web)
+        await chat.run()
+        #expect(chat.connection != .connecting)
+        isSecond.withLock { $0 = true }
+        let again = Task { await chat.run() }
+        await gate.isReached()
+        #expect(chat.connection == .connecting)
+        // It was stopped meanwhile: what comes now is old.
+        let before = chat.chat
+        again.cancel()
+        gate.open()
+        await again.value
+        #expect(chat.chat == before && chat.connection == .connecting)
     }
 
     /// Pebble closes chats nobody uses. Opening it once more is enough, or never.

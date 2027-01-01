@@ -14,8 +14,8 @@ public struct Chat: Equatable, Sendable {
             case step(Step)
             case note(Note, String)
         }
-        /// The place in the chat. It stays the same when the history is loaded again.
-        public let id: Int
+        /// It stays the same when the history is loaded again, so a view keeps its place.
+        public internal(set) var id: Int
         public internal(set) var content: Content
     }
 
@@ -76,6 +76,13 @@ public struct Chat: Equatable, Sendable {
     /// Events up to this one are in the history that was loaded.
     private var included = -1
     private var hasGap = false
+    private var hasLoaded = false
+    private var nextID = 0
+    /// Of an answer that the loaded history did not have yet.
+    private var idOfUnfinished: Int?
+    /// Cards from before a loss. Pebble names those that are still open right
+    /// after `connected`, and then its state.
+    private var unconfirmed: Set<String> = []
 
     public init() {}
     public var isBusy: Bool { ![.idle, .error].contains(activity) }
@@ -119,6 +126,7 @@ public struct Chat: Equatable, Sendable {
             for item in items { show(item, in: type, parent: data["parent_call_id"]?.string) }
             if type == "approve_request" {
                 let card = Card(data)
+                unconfirmed.remove(card.id)
                 if let old = cards.firstIndex(where: { $0.id == card.id }) {
                     cards[old] = card
                 } else {
@@ -164,10 +172,10 @@ public struct Chat: Equatable, Sendable {
 
         case "connected":
             model = data["model_alias"]?.string ?? data["model"]?.string
-            // The open ones come again right after this.
-            cards = []
+            unconfirmed = Set(cards.map(\.id))
         case "clear_ui":
-            (entries, cards, writing) = ([], [], nil)
+            // What is shown stays until the history takes its place.
+            (cards, writing) = ([], nil)
             return .loadHistory
         case "replay_truncated":
             // Loading now would tear the answer that is being written.
@@ -191,6 +199,8 @@ public struct Chat: Equatable, Sendable {
             return .goOn
         }
         activity = new
+        cards.removeAll { unconfirmed.contains($0.id) }
+        unconfirmed = []
         if isBusy { return .goOn }
         endAnswer()
         (isStopping, cards) = (false, [])
@@ -204,6 +214,7 @@ public struct Chat: Equatable, Sendable {
 
     mutating func send(_ text: String) { sending = text }
     /// It did not go out.
+    @discardableResult
     mutating func takeBackSent() -> String? {
         defer { sending = nil }
         return sending
@@ -228,9 +239,24 @@ public struct Chat: Equatable, Sendable {
 
     // MARK: History
 
-    /// Everything so far, instead of what is shown.
-    mutating func load(_ history: JSONValue) {
+    /// Everything so far, instead of what is shown. `isListening`: the events go
+    /// on from now, and not from the cursor of this history.
+    mutating func load(_ history: JSONValue, isListening: Bool = false) {
+        let (before, unfinished) = (entries, writing.map { entries[$0].id })
         (entries, writing, included) = ([], nil, -1)
+        defer {
+            keepIDs(of: before)
+            idOfUnfinished = entries.contains { $0.id == unfinished } ? nil : unfinished
+            // Pebble had it already, and the answer to `send` is still on its way.
+            if let sending, hasLoaded, count(sending, in: entries) > count(sending, in: before) { takeBackSent() }
+            hasLoaded = true
+        }
+        if history["cursor"]?.int != nil {
+            // Pebble gives one only when no card is open. It leaves out the turn
+            // that is running, because the events after the cursor have it.
+            cards = []
+            if isListening { hasGap = true }
+        }
         for row in history["messages"]?.array ?? [] {
             included = max(included, row["event_id"]?.int ?? -1)
             let text = row["content"]?.words ?? ""
@@ -266,11 +292,38 @@ public struct Chat: Equatable, Sendable {
 
     // MARK: Entries
 
-    private mutating func add(_ content: Entry.Content) { entries.append(Entry(id: entries.count, content: content)) }
+    private mutating func add(_ content: Entry.Content) {
+        entries.append(Entry(id: nextID, content: content))
+        nextID += 1
+    }
+
+    private func count(_ message: String, in entries: [Entry]) -> Int {
+        entries.count { $0.content == .message(message) }
+    }
+
+    /// What was there before keeps its id. Pebble's own ids do not help: live
+    /// entries have none, and several rows of the history can share one.
+    private mutating func keepIDs(of before: [Entry]) {
+        // The history has at most 500 rows. More would only cost time.
+        let before = before.suffix(1000).map { $0 }
+        var (gone, new) = (Set<Int>(), Set<Int>())
+        for change in entries.difference(from: before, by: { $0.content.isSame(as: $1.content) }) {
+            switch change {
+            case .remove(let place, _, _): gone.insert(place)
+            case .insert(let place, _, _): new.insert(place)
+            }
+        }
+        let pairs = zip(
+            before.indices.filter { !gone.contains($0) }, entries.indices.filter { !new.contains($0) })
+        for (old, now) in pairs { entries[now].id = before[old].id }
+    }
 
     private mutating func write(_ change: (inout Answer) -> Void) {
         let place = writing ?? entries.count
-        if writing == nil { add(.answer(Answer(isGrowing: true))) }
+        if writing == nil {
+            add(.answer(Answer(isGrowing: true)))
+            if let id = idOfUnfinished { (entries[place].id, idOfUnfinished) = (id, nil) }
+        }
         guard case .answer(var answer) = entries[place].content else { return }
         change(&answer)
         entries[place].content = .answer(answer)
@@ -332,4 +385,24 @@ public struct Chat: Equatable, Sendable {
             add(.note(.system, data["content"]?.words ?? ""))
         }
     }
+}
+
+extension Chat.Entry.Content {
+    /// The same thing, perhaps further on: an answer grows, a step gets its output.
+    fileprivate func isSame(as other: Self) -> Bool {
+        switch (self, other) {
+        case (.step(let one), .step(let two)): !one.call.isEmpty && one.call == two.call
+        case (.answer(let one), .answer(let two)):
+            if one.text.isEmpty || two.text.isEmpty {
+                one.text == two.text && one.reasoning.isSameStart(as: two.reasoning)
+            } else {
+                one.text.isSameStart(as: two.text)
+            }
+        default: self == other
+        }
+    }
+}
+
+extension String {
+    fileprivate func isSameStart(as other: String) -> Bool { hasPrefix(other) || other.hasPrefix(self) }
 }
