@@ -120,6 +120,7 @@ private struct StartPage: View {
                 ForEach(StartMode.allCases) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented).labelsHidden().fixedSize()
+            .tint(chats.mode == .chat ? .chatFill : .mossFill)
             MessageBox(chats: chats, hint: chats.mode.hint)
             StartMenus(chats: chats)
             if chats.choices.mayNeverAsk {
@@ -179,6 +180,7 @@ private struct SignInView: View {
                 }
                 .textFieldStyle(.roundedBorder).frame(maxWidth: 260)
                 Button("Log in", action: signIn).keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent).tint(.mossFill)
                     .disabled(isBusy || name.isEmpty || password.isEmpty)
             }
             if let problem { Text(problem).foregroundStyle(.red).multilineTextAlignment(.center) }

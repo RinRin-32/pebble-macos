@@ -112,6 +112,7 @@ struct AddAppsView: View {
                     }
                 }
                 .disabled(chosen.isEmpty).keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent).tint(.mossFill)
             }
         }
         .padding(20)

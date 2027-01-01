@@ -1,4 +1,6 @@
+import AppKit
 import PebbleProtocol
+import SwiftUI
 import Testing
 
 @testable import PebbleApp
@@ -45,4 +47,34 @@ private let chat = ChatSession(id: "c", title: "T")
     #expect(panel.panel != nil)
     panel.choose(false)
     #expect(await !action.value)
+}
+
+/// The title bar cannot be seen, so it must not take room either.
+@MainActor @Test func theQuestionHasNoEmptyStripOnTop() async throws {
+    let panel = QuestionPanel()
+    let question = Task { await panel.ask(app, chat, canBeAlways: true) }
+    #expect(await eventually { panel.panel != nil })
+    let window = try #require(panel.panel)
+    let content = try #require(window.contentView)
+    let height = window.frame.height
+    window.contentView = nil
+    // Outside of a window the buttons are a little higher.
+    #expect(abs(content.fittingSize.height - height) < 10)
+    question.cancel()
+    _ = await question.value
+}
+
+/// White text on these has to be read, in light and dark (WCAG: 4.5 to 1).
+@Test(arguments: [NSAppearance.Name.aqua, .darkAqua]) func whiteCanBeReadOnFilledButtons(_ look: NSAppearance.Name) {
+    func light(_ part: CGFloat) -> Double { part <= 0.04045 ? part / 12.92 : pow((part + 0.055) / 1.055, 2.4) }
+    for fill in [Color.mossFill, .chatFill] {
+        var luminance = 1.0
+        NSAppearance(named: look)?.performAsCurrentDrawingAppearance {
+            let color = NSColor(fill).usingColorSpace(.sRGB)!
+            luminance =
+                0.2126 * light(color.redComponent) + 0.7152 * light(color.greenComponent)
+                + 0.0722 * light(color.blueComponent)
+        }
+        #expect(1.05 / (luminance + 0.05) >= 4.5)
+    }
 }

@@ -47,6 +47,7 @@ struct WelcomePage: View {
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.background)
+        .tint(.moss)
     }
 }
 
@@ -65,10 +66,12 @@ struct ProblemPage: View {
             HStack {
                 Button("Settings…", action: settings)
                 Button("Retry", action: retry).keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent).tint(.mossFill)
             }
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.background)
+        .tint(.moss)
     }
 }

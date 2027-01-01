@@ -87,6 +87,8 @@ final class QuestionPanel {
         panel.becomesKeyOnlyIfNeeded = true
         panel.isReleasedWhenClosed = false
         let view = FirstClickHostingView(rootView: content)
+        // The hidden title bar would leave an empty strip above the icon.
+        view.safeAreaRegions = []
         panel.contentView = view
         panel.setContentSize(view.fittingSize)
         panel.center()
@@ -114,7 +116,7 @@ private struct AccessQuestion: View {
             Text("An agent wants to see and use the window of this app.")
                 .font(.callout).foregroundStyle(.secondary)
             FromPebble("Chat title:", chat)
-            Text(app.bundleID).font(.caption).foregroundStyle(.tertiary)
+            Text(app.bundleID).font(.caption).foregroundStyle(.secondary)
             if !canBeAlways {
                 Text("It is not signed, so it can only be allowed once.").font(.caption).foregroundStyle(.secondary)
             }
@@ -162,7 +164,7 @@ private struct SavedQuestion: View {
                         VStack(alignment: .leading) {
                             Text(verbatim: item.app.name)
                             if let note = item.note {
-                                Text(verbatim: note).font(.caption).foregroundStyle(.orange)
+                                Warning(text: note).font(.caption).multilineTextAlignment(.leading)
                             }
                         }
                         Spacer()
@@ -190,7 +192,7 @@ private struct ActionQuestion: View {
             if let text = action.text, !text.isEmpty {
                 Text("Text from the agent:").font(.callout).foregroundStyle(.secondary)
                 ScrollView {
-                    Text(text).font(.callout.monospaced()).textSelection(.enabled)
+                    Text(text).font(.callout.monospaced()).textSelection(.enabled).multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(8)
                 }
                 .frame(height: 90).background(.quaternary, in: .rect(cornerRadius: 6))
@@ -235,12 +237,13 @@ private struct Question<Details: View, Buttons: View>: View {
     var body: some View {
         VStack(spacing: 12) {
             Image(nsImage: icon).resizable().frame(width: 56, height: 56).accessibilityHidden(true)
-            Text(verbatim: title).font(.headline)
+            Text(verbatim: title).font(.headline).multilineTextAlignment(.center)
             details.multilineTextAlignment(.center)
             HStack { buttons(ready) }.controlSize(.large)
         }
         .padding(20)
         .frame(width: 380)
+        .tint(.moss)
         .task {
             try? await Task.sleep(for: wait)
             ready = true
