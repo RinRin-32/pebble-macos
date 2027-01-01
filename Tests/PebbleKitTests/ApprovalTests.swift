@@ -363,10 +363,11 @@ struct ApprovalRuleTests {
             })
         let client = PebbleClient(
             address: home, store: MemoryLogins(login("old")), transport: web, now: { start }, sleep: { _ in })
-        let chat = LiveChat(client: client, node: "n", id: "c1", time: { [clock] in clock.now }) {
+        let person: () async -> String? = {
             await asked.wait()
             return "sam"
         }
+        let chat = LiveChat(client: client, node: "n", id: "c1", time: { [clock] in clock.now }, person: person)
         let running = Task { await chat.run() }
         while chat.cards.isEmpty { await Task.yield() }
         chat.appeared("c")
