@@ -95,6 +95,8 @@ public final class LiveChat {
     @discardableResult
     public func send(_ text: String) async throws -> Sent {
         guard chat.sending == nil else { throw Problem.busy }
+        // As pebble does it, so that it is found again in the history.
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         chat.send(text)
         do {
             let answer: JSONValue = try await client.json(path + ["send"], method: "POST", json: ["message": text])
