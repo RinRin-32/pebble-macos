@@ -1,5 +1,6 @@
 import AppKit
 
+useOwnAccent()
 let app = PebbleApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

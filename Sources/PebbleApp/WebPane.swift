@@ -6,7 +6,7 @@ import WebKit
 /// Pebble's page in a window, with everything a browser would do around it.
 @MainActor
 final class WebPane: NSObject {
-    let view = NSView()
+    let view: NSView = PageBackground()
     let webView: WKWebView
     private let clicks: ClickNotingWebView
     var openSettings: () -> Void = {}
@@ -22,6 +22,18 @@ final class WebPane: NSObject {
     private var policy: NavigationPolicy
     private(set) var problem: String?
     private var cover: NSView?
+    /// The window whose title bar runs into the page.
+    private weak var dressed: NSWindow?
+    private var watches: [NSKeyValueObservation] = []
+    private var hasArrived = false
+    /// Until the page has drawn something, its background is shown, not WebKit's grey.
+    private(set) var hasDrawn = false {
+        didSet { webView.alphaValue = hasDrawn ? 1 : 0 }
+    }
+    /// A white page changes no colour, and it may wait long for a picture. So this
+    /// long after it arrived we look whether it has drawn something, and again.
+    var showsAfter = Duration.seconds(0.5)
+    private(set) var showsSoon: Task<Void, Never>?
     /// Windows the page opened, until they are closed.
     static let mostChildren = 3
     private(set) var children: [ObjectIdentifier: (window: NSWindow, pane: WebPane)] = [:]
@@ -52,6 +64,16 @@ final class WebPane: NSObject {
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
         fill(view, with: webView)
+        webView.alphaValue = 0
+        // WebKit works it out when the page is drawn, and again when that changes.
+        watches = [
+            webView.observe(\.underPageBackgroundColor) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.pageChangedColor() }
+            },
+            NSApplication.shared.observe(\.effectiveAppearance) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.updateWindow() }
+            },
+        ]
         #if DEBUG
             webView.isInspectable = true
         #endif
@@ -76,6 +98,49 @@ final class WebPane: NSObject {
             child.window.close()
         }
         webView.stopLoading()
+        showsSoon?.cancel()
+        (watches, dressed) = ([], nil)
+    }
+
+    /// The title bar of this window takes the colour of the page, now and later.
+    func dress(_ window: NSWindow) {
+        dressed = window
+        updateWindow()
+    }
+
+    private func pageChangedColor() {
+        if hasArrived { hasDrawn = true }
+        updateWindow()
+    }
+
+    /// Not while a style sheet is on its way: WebKit would show white until then.
+    func hasPainted() async -> Bool {
+        let look = "performance.getEntriesByType('paint').length > 0"
+        return (try? await webView.evaluateJavaScript(look, contentWorld: .defaultClient)) as? Bool ?? false
+    }
+
+    /// Only for the page that is there now: the next one ends this.
+    private func showSoon() {
+        showsSoon?.cancel()
+        showsSoon = Task { [weak self, showsAfter] in
+            // After ten looks it is shown in any case.
+            for _ in 1...10 {
+                try? await Task.sleep(for: showsAfter)
+                guard !Task.isCancelled, let self else { return }
+                if await hasPainted() { break }
+            }
+            guard !Task.isCancelled, let self else { return }
+            hasDrawn = true
+            updateWindow()
+        }
+    }
+
+    private func updateWindow() {
+        guard let dressed else { return }
+        let look = hasDrawn && problem == nil ? PageLook(page: webView.underPageBackgroundColor) : nil
+        dressed.wearPage(look)
+        // The page asks its view what the Mac looks like, not the window in its colours.
+        webView.appearance = dressed.appearance == nil ? nil : NSApplication.shared.effectiveAppearance
     }
 
     private func retry() {
@@ -89,7 +154,9 @@ final class WebPane: NSObject {
         cover = nil
         self.problem = problem
         webView.isHidden = problem != nil
+        updateWindow()
         guard let problem else { return }
+        showsSoon?.cancel()
         let page = NSHostingView(
             rootView: ProblemPage(
                 host: address.host, problem: problem, retry: { [weak self] in self?.retry() },
@@ -153,6 +220,32 @@ final class ClickNotingWebView: WKWebView {
     }
 }
 
+/// The page's colour, also before there is a page.
+private final class PageBackground: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.page.setFill()
+        // Not `dirtyRect`: that may reach into the title bar.
+        bounds.fill()
+    }
+}
+
+extension NSWindow {
+    /// Nil: no page yet. The whole window then has the colour the page will have.
+    func wearPage(_ look: PageLook?) {
+        titlebarAppearsTransparent = true
+        backgroundColor = look.map { .hex($0.bar) } ?? .page
+        let isDarkMac = NSApplication.shared.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let differs = look.map { $0.isDark != isDarkMac } ?? false
+        // Only then: otherwise the window follows the Mac by itself.
+        appearance = differs ? NSAppearance(named: isDarkMac ? .aqua : .darkAqua) : nil
+    }
+
+    func takeOffPage() {
+        titlebarAppearsTransparent = false
+        (backgroundColor, appearance) = (.windowBackgroundColor, nil)
+    }
+}
+
 @MainActor
 func fill(_ outer: NSView, with inner: NSView) {
     inner.frame = outer.bounds
@@ -187,9 +280,17 @@ extension WebPane: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        hasArrived = true
         show(problem: nil)
+        showSoon()
         // An empty page keeps the name of the site that opened it.
         if let site = address.windowTitle(for: webView.url) { title = site }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        showsSoon?.cancel()
+        hasDrawn = true
+        updateWindow()
     }
 
     func webView(
@@ -242,6 +343,7 @@ extension WebPane: WKUIDelegate {
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = pane.view
+        pane.dress(window)
         pane.title = address.windowTitle(for: url) ?? siteName(of: action.sourceFrame)
         window.delegate = self
         window.center()

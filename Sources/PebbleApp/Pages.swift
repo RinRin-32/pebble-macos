@@ -46,7 +46,7 @@ struct WelcomePage: View {
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.background)
+        .background(Color.page)
         .tint(.moss)
     }
 }
@@ -71,7 +71,7 @@ struct ProblemPage: View {
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.background)
+        .background(Color.page)
         .tint(.moss)
     }
 }

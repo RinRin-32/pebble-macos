@@ -33,6 +33,12 @@ trap 'rm -rf "$work"' EXIT
 swift scripts/icon.swift "$work/AppIcon.iconset"
 iconutil -c icns -o "$app/Contents/Resources/AppIcon.icns" "$work/AppIcon.iconset"
 
+# The accent colour, for what the system draws itself. actool may fail quietly.
+xcrun actool scripts/Assets.xcassets --compile "$app/Contents/Resources" --platform macosx \
+    --minimum-deployment-target 14.0 --accent-color AccentColor \
+    --output-partial-info-plist "$work/accent.plist" >"$work/actool.log" || cat "$work/actool.log"
+test -f "$app/Contents/Resources/Assets.car"
+
 timestamp=--timestamp
 [ "$identity" = "-" ] && timestamp=--timestamp=none
 codesign --force --options runtime "$timestamp" --entitlements scripts/entitlements.plist --sign "$identity" "$app"

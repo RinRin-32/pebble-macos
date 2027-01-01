@@ -101,6 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showPebble() {
         guard let address = preferences.address else {
+            window.wearPage(nil)
             window.contentView = NSHostingView(rootView: WelcomePage { [weak self] in self?.save($0) })
             return
         }
@@ -109,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             let pane = makePane(address)
             window.contentView = pane.view
+            pane.dress(window)
             window.makeFirstResponder(pane.webView)
         }
         readLogin()
@@ -139,6 +141,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.styleMask.insert(.fullSizeContentView)
         window.contentViewController = content
         window.setFrame(frame, display: true)
+        keepUpdated { [weak self, weak chats] in
+            // Ends with these chats.
+            guard let self, let chats, chats === self.chats else { return }
+            window.titlebarAppearsTransparent = chats.showsWebPage
+        }
     }
 
     /// The web page and the connection of this Mac use the login of the chats.
@@ -158,6 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.contentView = nil
         window.toolbar = nil
         window.styleMask.remove(.fullSizeContentView)
+        window.takeOffPage()
         (window.title, window.subtitle) = ("pebble", "")
     }
 

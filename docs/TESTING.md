@@ -117,3 +117,7 @@ touching any app.
 18. The start page of the native chats: pick a model, a project and "Auto", and send.
     The chat has all three, and the next one asks as usual again. "Use" works with
     a click, with Tab and the space bar, and with VoiceOver.
+19. With an accent colour in System Settings that is not green, in light and dark:
+    the ring around a field, selected text and the "OK" of a dialog are moss. The
+    title bar has the colour of the page's bars, also when the page is set to the
+    other look than the Mac. While the page loads, nothing flashes white or grey.

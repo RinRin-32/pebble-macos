@@ -38,6 +38,13 @@ final class PageServer: Sendable {
                 case "/file":
                     headers = "Content-Type: text/plain\r\nContent-Disposition: attachment; filename=\"note.txt\"\r\n"
                     body = "a file"
+                case "/dark": body = "<title>dark</title><body style='background:#0e1013'>"
+                case "/light": body = "<title>light</title><body style='background:#f7f7f4'>"
+                case _ where path.hasPrefix("/waits"):
+                    let color = path.split(separator: "-").last ?? ""
+                    body = "<title>waits</title><body style='background:#\(color)'>A page<img src=/never>"
+                case "/unstyled": body = "<title>unstyled</title><link rel=stylesheet href=/never><body>A page"
+                case "/never": return
                 case "/down": status = "502 Bad Gateway"
                 default: headers += "Set-Cookie: turnstone_auth_console=t; Path=/; HttpOnly\r\n"
                 }
@@ -87,6 +94,47 @@ struct WebPaneTests {
         pane.webView.evaluateJavaScript("document.getElementById('\(id)').click()", completionHandler: nil)
     }
 
+    /// The page can be dark while the Mac is light: then the window is dark as well,
+    /// and the page still hears what the Mac looks like.
+    @Test func theTitleBarRunsIntoThePage() async throws {
+        let server = try await PageServer()
+        let pane = pane(server.address)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = pane.view
+        pane.dress(window)
+        #expect(window.titlebarAppearsTransparent && window.backgroundColor == .page)
+        #expect(!pane.hasDrawn && pane.webView.alphaValue == 0)
+
+        let isDarkMac = NSApplication.shared.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        for (path, bar, isDark) in [("dark", PageLook.dark.bar, true), ("light", PageLook.light.bar, false)] {
+            pane.webView.load(URLRequest(url: server.address.url.appending(path: path)))
+            #expect(await eventually { window.backgroundColor == .hex(bar) })
+            #expect(pane.hasDrawn && pane.webView.alphaValue == 1)
+            let wanted: NSAppearance.Name? = isDark == isDarkMac ? nil : isDark ? .darkAqua : .aqua
+            #expect(window.appearance?.name == wanted)
+            #expect((pane.webView.appearance != nil) == (wanted != nil))
+        }
+
+        // The light page is there. Without a pause in between, nobody else sees this.
+        let app = NSApplication.shared
+        let before = app.appearance
+        app.appearance = NSAppearance(named: .darkAqua)
+        #expect(window.appearance?.name == .aqua && pane.webView.appearance?.name == .darkAqua)
+        app.appearance = NSAppearance(named: .aqua)
+        #expect(window.appearance == nil && pane.webView.appearance == nil)
+        app.appearance = before
+
+        pane.webView.load(URLRequest(url: server.address.url.appending(path: "down")))
+        #expect(await eventually { pane.problem != nil })
+        #expect(window.backgroundColor == .page && window.appearance == nil)
+        pane.close()
+        window.takeOffPage()
+        #expect(!window.titlebarAppearsTransparent && window.backgroundColor == .windowBackgroundColor)
+    }
+
     @Test func linksToOtherSitesLeaveTheWindow() async throws {
         let server = try await PageServer()
         let pane = pane(server.address)
@@ -104,8 +152,77 @@ struct WebPaneTests {
 
         click("new", in: pane)
         #expect(await eventually { pane.children.values.first?.pane.webView.title == "second" })
+        #expect(pane.children.values.first?.window.titlebarAppearsTransparent == true)
         pane.children.values.first?.window.close()
         #expect(pane.children.isEmpty)
+        await server.stop()
+    }
+
+    /// The colour WebKit starts with, white on a light Mac. A page that has it tells
+    /// nothing when it is drawn.
+    private func silentColor(_ pane: WebPane) throws -> String {
+        let color = try #require(pane.webView.underPageBackgroundColor.usingColorSpace(.sRGB))
+        return [color.redComponent, color.greenComponent, color.blueComponent]
+            .map { String(format: "%02x", Int(($0 * 255).rounded())) }.joined()
+    }
+
+    @Test func aWhitePageIsShownWhileAPictureHangs() async throws {
+        let server = try await PageServer()
+        let pane = pane(server.address)
+        let url = try server.address.url.appending(path: "waits-\(silentColor(pane))")
+        pane.webView.load(URLRequest(url: url))
+        #expect(await eventually { pane.webView.alphaValue == 1 })
+        #expect(pane.webView.isLoading && pane.webView.title == "waits")
+        #expect(await pane.hasPainted())
+        pane.close()
+        await server.stop()
+    }
+
+    @Test func aPageWithoutItsStyleSheetHasNotPainted() async throws {
+        let server = try await PageServer()
+        let pane = pane(server.address)
+        pane.showsAfter = .seconds(600)
+        pane.webView.load(URLRequest(url: server.address.url.appending(path: "unstyled")))
+        #expect(await eventually { pane.webView.title == "unstyled" })
+        #expect(await !pane.hasPainted())
+        pane.close()
+        await server.stop()
+    }
+
+    @Test func aLateTimerDoesNotShowTheNextPage() async throws {
+        let server = try await PageServer()
+        let pane = pane(server.address)
+        // Never during the test: what counts is who ends it.
+        pane.showsAfter = .seconds(600)
+        func open(_ path: String) { pane.webView.load(URLRequest(url: server.address.url.appending(path: path))) }
+        let color = try silentColor(pane)
+        open("waits-\(color)")
+        #expect(await eventually { pane.showsSoon != nil })
+        let first = try #require(pane.showsSoon)
+        #expect(!first.isCancelled && !pane.hasDrawn)
+        open("waits-again-\(color)")
+        #expect(await eventually { pane.showsSoon != first })
+        let second = try #require(pane.showsSoon)
+        #expect(first.isCancelled && !second.isCancelled)
+        open("down")
+        #expect(await eventually { pane.problem != nil })
+        #expect(second.isCancelled && !pane.hasDrawn)
+        pane.close()
+        await server.stop()
+    }
+
+    @Test func anEmptyWindowFilledByAScriptCanBeSeen() async throws {
+        let server = try await PageServer()
+        let pane = pane(server.address)
+        pane.load()
+        #expect(await eventually { pane.webView.title == "home" })
+        (pane.webView as? ClickNotingWebView)?.clickLasts = .seconds(60)
+        (pane.webView as? ClickNotingWebView)?.noteClick()
+        _ = try await pane.webView.evaluateJavaScript("window.open('').document.body.textContent = 'written'; 1")
+        let child = try #require(pane.children.values.first).pane
+        #expect(try await child.webView.evaluateJavaScript("document.body.textContent") as? String == "written")
+        #expect(await eventually { child.webView.alphaValue == 1 })
+        pane.close()
         await server.stop()
     }
 
