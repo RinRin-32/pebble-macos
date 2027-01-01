@@ -451,7 +451,7 @@ struct ChatEventTests {
 
     @Test func sentAndQueued() async throws {
         let sent = chat(FakeStreams([], reply: pebble()))
-        #expect(try await sent.send("Tea?") == .working)
+        #expect(try await sent.send(" Tea?\n") == .working)
         #expect(sent.chat.plain == ["you: Tea?"])
         let web = FakeStreams([], reply: pebble(send: #"{"status":"queued","msg_id":"m1"}"#))
         let queued = chat(web)
