@@ -87,8 +87,8 @@ struct ApprovalRuleTests {
             #expect(card.card.items[0].isComplete == !card.alwaysLabels.isEmpty)
             return card.alwaysLabels
         }
-        for tool in ["bash", "write_file", "edit_file"] { #expect(labels(tool) == ["x"]) }
-        for tool in ["mcp__shell__run", "web_fetch", "browser"] {
+        for tool in ["bash", "write_file"] { #expect(labels(tool) == ["x"]) }
+        for tool in ["edit_file", "mcp__shell__run", "web_fetch", "browser"] {
             #expect(labels(tool) == [])
             // Pebble does not say with it that nothing is missing.
             #expect(labels(tool, #","exact":true"#) == [])

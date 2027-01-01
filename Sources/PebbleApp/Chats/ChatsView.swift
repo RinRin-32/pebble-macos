@@ -122,6 +122,10 @@ private struct StartPage: View {
             .pickerStyle(.segmented).labelsHidden().fixedSize()
             MessageBox(chats: chats, hint: chats.mode.hint)
             StartMenus(chats: chats)
+            if chats.choices.mayNeverAsk {
+                Warning(text: "This pebble may not ask before it acts. If a new chat does not ask, nothing is sent.")
+                    .font(.callout)
+            }
         }
         .tint(chats.mode == .chat ? .chatOrange : .moss)
         .frame(maxWidth: 680).padding(24)

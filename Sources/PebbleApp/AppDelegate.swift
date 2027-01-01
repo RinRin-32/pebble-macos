@@ -27,7 +27,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var chats: Chats?
     private var showsNative: Bool?
     private static let logins = KeychainLogins(service: Preferences.ownBundleID)
-    private lazy var keptLogin = KeptLogin(store: Self.logins)
+    /// While the native chats are off, nobody expects a question about them.
+    private static let quietLogins = KeychainLogins(service: Preferences.ownBundleID, mayAsk: false)
+    private lazy var keptLogin = KeptLogin(store: Self.quietLogins)
     private var settingsWindow: NSWindow?
 
     private lazy var window: NSWindow = {
@@ -162,7 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func show(native: Bool) {
         guard native != showsNative else { return }
         showsNative = native
-        keptLogin = KeptLogin(store: Self.logins)
+        keptLogin = KeptLogin(store: Self.quietLogins)
         let frame = window.frame
         clearWindow()
         showPebble()

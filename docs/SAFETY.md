@@ -48,9 +48,9 @@ server.
    another name with the same signature and its own process are refused when an
    app is asked for, when windows are listed and before each event. A card in the
    app can be approved only while the app handles a click on that button, or a
-   key, that macOS says came from the hardware, or without an event while
-   VoiceOver is on. Then a program with accessibility rights can imitate it; the
-   block of pebble's own app is what stops agents.
+   key, that macOS says came from the hardware, or while VoiceOver is on, by a
+   press without a click or key of its own. Then a program with accessibility
+   rights can imitate it; the block of pebble's own app is what stops agents.
 9. Only `https` pebble addresses, except this Mac itself: `localhost`,
    `127.0.0.1` and `::1`. A login kept by `PebbleKit` is in the login keychain,
    never in iCloud, and the password is not kept. Known limit: the entry can move

@@ -207,12 +207,16 @@ import Testing
         let front = ProcessInfo.processInfo.systemUptime
         NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
         #expect(live.cards.first!.shownAt! >= front)
+        let active = ProcessInfo.processInfo.systemUptime
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        #expect(live.cards.first!.shownAt! >= active)
     }
 
-    /// The whole way of a click, from the window to pebble.
-    @Test func aClickOnApproveApproves() async throws {
+    /// The whole way of a click, from the window to pebble. Not if somebody else has
+    /// logged in, and the window does not know it yet.
+    @Test(arguments: [true, false]) func aClickOnApproveApproves(_ isSamePerson: Bool) async throws {
         let web = ChatPebble(["approve": (200, #"{"status":"ok","cycle_id":"c1"}"#)])
-        let (_, live, window) = try await open(web)
+        let (chats, live, window) = try await open(web)
         window.isSeen = true
         await ask(web)
         try await until { live.cards.first?.shown == [0] }
@@ -223,7 +227,17 @@ import Testing
         // "Deny" and "Approve", from left to right.
         let approve = spots().max { $0.minX < $1.minX }!
         try await until { ProcessInfo.processInfo.systemUptime - live.cards.first!.shownAt! > OpenCard.readingTime }
+        if !isSamePerson { try await chats.client.signIn(username: "kim", password: "made up") }
         window.click(NSPoint(x: approve.midX, y: approve.midY))
-        try await until { await web.asked.contains("POST approve") }
+        if isSamePerson {
+            try await until { await web.asked.contains("POST approve") }
+        } else {
+            // It was pressed, and then it did not go out.
+            try await until {
+                window.views(PersonButton.SpotView.self).count == 2 && live.cards.first?.isSending == false
+            }
+            for _ in 0..<20 { try await Task.sleep(for: .milliseconds(5)) }
+            #expect(await !web.asked.contains("POST approve"))
+        }
     }
 }
