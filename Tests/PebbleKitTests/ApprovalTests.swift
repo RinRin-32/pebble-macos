@@ -149,6 +149,23 @@ struct ApprovalRuleTests {
         #expect(card.obstacle(to: .once, by: "sam", click, at: 1) == nil && card.alwaysLabels == ["bash"])
     }
 
+    /// Also when it comes later. A second opinion counts, but not below the rules.
+    @Test func theJudgeDoesNotHideTheRiskOfTheRules() {
+        let rules = #","heuristic_verdict":{"risk_level":"medium","highest_risk":"high"}"#
+        var card = open(request(item(rules)))
+        for (judge, shown) in [("critical", "critical"), ("low", "high"), ("new", "high")] {
+            let verdict = JSONValue.object(["risk_level": .string(judge), "recommendation": .string("approve")])
+            card.card.judge("a", verdict)
+            #expect(card.card.items[0].verdict?.risk == shown && card.card.items[0].verdict?.advice == "approve")
+        }
+        #expect(
+            PebbleKitTests.card(request(item(rules + #","judge_verdict":{"risk_level":"low"}"#))).items[0].verdict?.risk
+                == "high")
+        // What was read still counts.
+        card.update(PebbleKitTests.card(request(item())))
+        #expect(card.obstacle(to: .once, by: "sam", click, at: 1) == nil)
+    }
+
     @Test func nothingIsHiddenInTheText() {
         #expect("a\u{202E}b\u{200B}c\rd\u{A0}e".showingHidden == "a⟨202E⟩b⟨200B⟩c⟨D⟩d⟨A0⟩e")
         #expect("\u{1B}[2mls\u{1B}[0m\n\tü é 你 👍🏽 ❤️".showingHidden == "ls\n\tü é 你 👍🏽 ❤️")
