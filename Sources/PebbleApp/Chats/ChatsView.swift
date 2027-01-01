@@ -117,6 +117,7 @@ private struct StartPage: View {
             }
             .pickerStyle(.segmented).labelsHidden().fixedSize()
             MessageBox(chats: chats, hint: chats.mode.hint)
+            StartMenus(chats: chats)
         }
         .tint(chats.mode == .chat ? .chatOrange : .moss)
         .frame(maxWidth: 680).padding(24)

@@ -35,6 +35,7 @@ with pebble's own history. Never record from a pebble that somebody uses.
 | 9 https only | `accepts`, `refuses`, `tellsWhatIsWrong`, `neverFollowsARedirectWithTheCookie`, `cookieOfThisHostOnly` |
 | the login of `PebbleKit` | `sendsTheLoginToPebbleOnly`, `doesNotFollowARedirect`, `aCookieIsNeverSentBack`, `anIdStaysOneStepOfThePath`, `aLoginBelongsToOneAddress`, `whatTheKeychainIsAskedFor`, `theTokenIsNeverPrinted`, `aLateRenewalDoesNotLogInAgain`, `saysWhenTheKeychainKeepsTheLogin`, `aLoginOfSomebodyElseDoesNotStayBehind`, `LateAnswerTests`, `nothingComesAfterSigningOut`, `aStreamNeverGoesOnAsSomebodyElse` |
 | 8 approving in the app itself | `ApprovalRuleTests`, `ApprovalTests` of `PebbleKit`, `PersonPressTests`, `theEndCountsOnlyWhereItCanBeSeen`, `theNativeChatsAreOffAtFirst` |
+| a new chat asks as the start page said | `StartTests`, `aChangeThatDidNotHappenIsAnError`, `theOlderAnswerIsBetterThanNone` |
 | nobody writes as somebody else in the native chats | `neverSentInTheNameOfSomebodyElse`, `whatSomebodyElseWroteIsNotSent`, `whatFailsIsNotSaidToTheNextPerson`, `nothingOfOnePersonIsShownToTheNext`, `theLoginIsHandedOnOnce` |
 | 4 Stop and the calendar | `worksWithComputerUseOffAndStopped`, `stopEndsReadingAtOnce`, `stopRefusesWhatIsWaitingFirst`, `switchingComputerUseOffLeavesItAlone` |
 | 10 calendar and reminders off at first | `offAtFirstAndMacOSIsNotAsked`, `macOSAsksWhenOneIsSwitchedOn`, `everythingIsOffAtFirst`, `oneSwitchDoesNotOpenTheOther`, `onlyPickedCalendarsAreVisible`, `nothingPickedIsNotAll`, `anUnknownCalendarIsNotAll`, `theAppConnectsTheRules`, `offersOnlyWhatIsOnAndAllowed`, `anotherAddressStartsClean` |
@@ -109,3 +110,6 @@ touching any app.
     appears or moves. Return in the message box never answers a card. A long text
     has to be scrolled to its end first. Also try a click through Screen Sharing:
     it may be refused, and the card then says why.
+18. The start page of the native chats: pick a model, a project and "Auto", and send.
+    The chat has all three, and the next one asks as usual again. "Use" works with
+    a click, with Tab and the space bar, and with VoiceOver.

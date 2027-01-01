@@ -59,6 +59,32 @@ import os
         #expect(list.recent.map(\.id) == ["a"] && list.recent[0].activity == nil)
     }
 
+    @Test func whatANewChatCanBeginWith() async {
+        let web = FakeWeb { request in
+            switch request.url!.lastPathComponent {
+            case "models":
+                let rows = #"{"alias":"big","model":"big-4","provider":"x"},{"alias":""}"#
+                return (200, #"{"models":[\#(rows)],"default_alias":"small","coordinator_default_alias":"big"}"#, [:])
+            case "projects": return (200, #"{"projects":[{"project_id":"p","name":"Tea"},{"project_id":"q"}]}"#, [:])
+            default: return (200, #"{"mode":"auto","from_server":true,"judge":true}"#, [:])
+            }
+        }
+        let client = PebbleClient(address: home, store: MemoryLogins(login("old")), transport: web, now: { start })
+        let choices = await client.startChoices()
+        #expect(choices.models == [.init(id: "big", model: "big-4")])
+        #expect(choices.usualModel == "small" && choices.usualCoordinatorModel == "big")
+        #expect(choices.projects.map(\.name) == ["Tea", "q"])
+        #expect(choices.usualMode == .auto && choices.hasJudge)
+        // Not everybody may see everything.
+        let less = FakeWeb { request in
+            request.url!.lastPathComponent == "models"
+                ? (200, #"{"models":[{"alias":"big","model":"big"}]}"#, [:]) : (403, "{}", [:])
+        }
+        let other = PebbleClient(address: home, store: MemoryLogins(login("old")), transport: less, now: { start })
+        let few = await other.startChoices()
+        #expect(few.models.count == 1 && few.usualModel == nil && few.projects.isEmpty && few.usualMode == nil)
+    }
+
     /// Pebble lists a chat only after its first message.
     @Test func aNewChatComesWithItsFirstMessage() async {
         let (list, web) = await play(

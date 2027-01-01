@@ -456,6 +456,36 @@ struct ApprovalRuleTests {
         #expect(await web.told.last == #"POST approval-mode {"mode":"full_access"}"#)
     }
 
+    /// HTTP 200, and still nothing has changed.
+    @Test func aChangeThatDidNotHappenIsAnError() async {
+        let (chat, _) = await chat([]) { _ in (200, Self.mode("auto")) }
+        await #expect(throws: PebbleError.self) { try await chat.setMode(.ask, press: click) }
+        #expect(chat.mode?.kind == .auto)
+    }
+
+    /// Two ask at the same time, like the view and the first message.
+    @Test func theOlderAnswerIsBetterThanNone() async {
+        let (first, second, count) = (Gate(), Gate(), OSAllocatedUnfairLock(initialState: 0))
+        let (chat, _) = await chat([]) { _ in
+            let number = count.withLock {
+                $0 += 1
+                return $0
+            }
+            await (number == 1 ? first : second).wait()
+            return (200, Self.mode(number == 1 ? "ask" : "auto"))
+        }
+        let older = Task { await chat.refreshMode() }
+        await first.isReached()
+        let newer = Task { await chat.refreshMode() }
+        await second.isReached()
+        first.open()
+        await older.value
+        #expect(chat.mode?.kind == .ask)
+        second.open()
+        await newer.value
+        #expect(chat.mode?.kind == .auto)
+    }
+
     /// Going back is the dangerous one to fail.
     @Test func aFailedChangeShowsWhatPebbleHas() async {
         let (chat, _) = await chat([]) { ($0.httpMethod == "GET") ? (200, Self.mode("full_access")) : (500, "{}") }

@@ -31,6 +31,8 @@ private actor ChatPebble: Transport {
     private var answers: [String: (Int, String)]
     /// Runs before the answer to this path is given.
     private var before: [String: @Sendable () async -> Void] = [:]
+    /// How the chats here ask. Changes when it is told to.
+    private var mode = "ask"
 
     init(_ answers: [String: (Int, String)] = [:]) {
         self.answers = [
@@ -42,6 +44,18 @@ private actor ChatPebble: Transport {
             "attachments": (200, #"{"attachment_id":"f1","filename":"a.txt","mime_type":"text/plain","size_bytes":1}"#),
         ].merging(answers) { $1 }
     }
+    /// A pebble that has something to choose from.
+    static func withChoices(usual: String = "ask", now: String? = nil) async -> ChatPebble {
+        let web = ChatPebble([
+            "api/models": (200, #"{"models":[{"alias":"big","model":"big-4"}],"default_alias":"small"}"#),
+            "api/projects": (200, #"{"projects":[{"project_id":"p","name":"Tea"}]}"#),
+            "approval-default": (200, #"{"mode":"\#(usual)","judge":true}"#), "approval-mode": (200, ""),
+        ])
+        await web.set(mode: now ?? usual)
+        return web
+    }
+    func set(mode: String) { self.mode = mode }
+    func answer(_ path: String, _ status: Int, _ text: String) { answers[path] = (status, text) }
     func on(_ path: String, _ action: @escaping @Sendable () async -> Void) { before[path] = action }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
@@ -49,10 +63,15 @@ private actor ChatPebble: Transport {
         let key = answers.keys.first { path.hasSuffix($0) }
         let body = request.httpBody.flatMap { JSONValue($0) }
         asked.append(
-            [request.httpMethod!, key ?? path, body?["message"]?.string, body?["persona"]?.string].compactMap(\.self)
+            ([request.httpMethod!, key ?? path]
+                + ["message", "persona", "model", "project_id", "mode"].compactMap { body?[$0]?.string })
                 .joined(separator: " "))
         if let key { await before[key]?() }
-        let (status, text) = key.flatMap { answers[$0] } ?? (200, "{}")
+        var (status, text) = key.flatMap { answers[$0] } ?? (200, "{}")
+        if key == "approval-mode", text.isEmpty {
+            mode = body?["mode"]?.string ?? mode
+            text = #"{"ok":true,"mode":"\#(mode)","allowed":["ask","auto"],"judge":true}"#
+        }
         return (Data(text.utf8), Self.reply(request, status, "application/json"))
     }
     /// Stays open, and nothing comes.
@@ -236,6 +255,140 @@ private actor ChatPebble: Transport {
         #expect(draft.files.count == 1 && draft.problem?.hasPrefix("b.txt is too large") == true)
         draft.add("c.png", Data(count: Attachment.largestText + 1))
         #expect(draft.files.map(\.type) == ["text/plain", "image/png"])
+    }
+}
+
+/// The menus of the start page.
+@MainActor @Suite(.timeLimit(.minutes(1))) struct StartTests {
+    private let click = Press(source: .person)
+
+    private func chats(_ web: ChatPebble) async -> Chats {
+        let chats = Chats(
+            client: PebbleClient(
+                address: PebbleAddress("https://pebble.example")!, store: Logins("sam"), transport: web))
+        await chats.readLogin()
+        await chats.loadChoices()
+        chats.draft.text = "Hello"
+        return chats
+    }
+    private func send(_ chats: Chats) async {
+        let following = Task {
+            while chats.live == nil, !Task.isCancelled { await Task.yield() }
+            await chats.live?.run()
+        }
+        await chats.send()
+        following.cancel()
+    }
+    /// What told pebble something, in its order.
+    private func told(_ web: ChatPebble) async -> [String] {
+        await web.asked.filter { $0.hasPrefix("POST") && !$0.hasSuffix("/open") }
+    }
+
+    @Test func modelAndProjectGoAlong() async {
+        let web = await ChatPebble.withChoices()
+        let chats = await chats(web)
+        #expect(chats.usualModel == "small" && chats.nextAsking == .ask)
+        (chats.model, chats.project) = ("big", "p")
+        await send(chats)
+        #expect(await told(web) == ["POST workstreams/new chat big p", "POST send Hello"])
+    }
+
+    @Test func aModelThatIsGoneIsNotUsed() async {
+        let web = await ChatPebble.withChoices()
+        let chats = await chats(web)
+        (chats.model, chats.project) = ("big", "p")
+        await web.answer("api/models", 200, #"{"models":[]}"#)
+        await web.answer("api/projects", 403, "{}")
+        await chats.loadChoices()
+        #expect(chats.model == nil && chats.project == nil)
+    }
+
+    /// Set before the first message, and only for this chat.
+    @Test func autoIsSetBeforeTheFirstMessage() async throws {
+        let web = await ChatPebble.withChoices()
+        let chats = await chats(web)
+        try chats.choose(.auto, press: click)
+        #expect(chats.nextAsking == .auto)
+        await send(chats)
+        #expect(
+            await told(web) == ["POST workstreams/new chat", "POST approval-mode auto", "POST send Hello"])
+        #expect(chats.nextAsking == .ask)
+    }
+
+    @Test func onlyAPersonChoosesLessAsking() async throws {
+        let chats = await chats(await ChatPebble.withChoices())
+        #expect(throws: Obstacle.notAPerson) { try chats.choose(.auto, press: Press(source: .software)) }
+        #expect(throws: Obstacle.heldKey) { try chats.choose(.auto, press: Press(source: .person, isHeld: true)) }
+        #expect(throws: (any Error).self) { try chats.choose(.fullAccess, press: click) }
+        #expect(chats.nextAsking == .ask)
+        try chats.choose(.auto, press: click)
+        try chats.choose(.ask, press: Press(source: .software))
+        #expect(chats.nextAsking == .ask)
+    }
+
+    /// Changed on another device after the page was loaded.
+    @Test func whatThePageSaidHolds() async {
+        let changed = await ChatPebble.withChoices(usual: "ask", now: "auto")
+        await send(await chats(changed))
+        #expect(await told(changed) == ["POST workstreams/new chat", "POST approval-mode ask", "POST send Hello"])
+        // The other way round it asks more than the page said. Nobody has to press for that.
+        let stricter = await ChatPebble.withChoices(usual: "auto", now: "ask")
+        await send(await chats(stricter))
+        #expect(await told(stricter) == ["POST workstreams/new chat", "POST send Hello"])
+    }
+
+    @Test(arguments: [(500, "{}"), (200, #"{"ok":true,"mode":"auto","allowed":[],"never_asks":true}"#)])
+    func nothingIsSentIfItCannotBeSet(_ status: Int, _ answer: String) async throws {
+        let web = await ChatPebble.withChoices()
+        await web.answer("approval-mode", status, answer)
+        let chats = await chats(web)
+        try chats.choose(.ask, press: click)
+        await send(chats)
+        #expect(await web.sent.isEmpty)
+        #expect(chats.place == .chat("n") && chats.draft.text == "Hello" && chats.draft.problem != nil)
+        // The choice still counts for the next try.
+        await web.answer("approval-mode", 200, "")
+        await web.set(mode: "auto")
+        let run = Task { await chats.live?.run() }
+        while chats.live?.chat.hasLoaded != true { await Task.yield() }
+        await chats.send()
+        run.cancel()
+        #expect(await told(web).suffix(2) == ["POST approval-mode ask", "POST send Hello"])
+    }
+
+    @Test func nothingIsSentIfNobodyKnowsHowItAsks() async {
+        let web = await ChatPebble.withChoices(usual: "auto")
+        await web.answer("approval-mode", 500, "{}")
+        let chats = await chats(web)
+        await send(chats)
+        #expect(await web.sent.isEmpty)
+        #expect(chats.draft.problem?.contains("nothing was sent") == true)
+    }
+
+    /// What was set in the chat itself counts more than the start page.
+    @Test func theChatItselfCountsMore() async throws {
+        let web = await ChatPebble.withChoices()
+        await web.answer("approval-mode", 500, "{}")
+        let chats = await chats(web)
+        try chats.choose(.auto, press: click)
+        await send(chats)
+        await web.answer("approval-mode", 200, "")
+        chats.askingWasSet()
+        let run = Task { await chats.live?.run() }
+        while chats.live?.chat.hasLoaded != true { await Task.yield() }
+        await chats.send()
+        run.cancel()
+        #expect(await told(web).filter { $0.contains("approval-mode") }.isEmpty)
+        #expect(await web.sent.count == 1)
+    }
+
+    @Test func theNextPersonBeginsAnew() async throws {
+        let chats = await chats(await ChatPebble.withChoices())
+        (chats.model, chats.project) = ("big", "p")
+        try chats.choose(.auto, press: click)
+        await chats.signOut()
+        #expect(chats.model == nil && chats.project == nil && chats.nextAsking == nil)
+        #expect(chats.choices == StartChoices())
     }
 }
 
