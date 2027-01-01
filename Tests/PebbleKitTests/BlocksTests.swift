@@ -113,6 +113,9 @@ import Testing
         ),
         ("[`bank.test`](https://evil.test)", "`bank.test`<https://evil.test> (evil.test)"),
         ("[bank\u{200B}.test](https://evil.test)", "bank\u{200B}.test<https://evil.test> (evil.test)"),
+        ("[see 192.0.2.1 now](https://evil.test)", "see 192.0.2.1 now<https://evil.test> (evil.test)"),
+        ("[a..bank.test.](https://evil.test)", "a..bank.test.<https://evil.test> (evil.test)"),
+        ("[version 1.2.3, e.g. this](https://evil.test)", "version 1.2.3, e.g. this<https://evil.test>"),
         ("[bank。test](https://evil.test)", "bank。test<https://evil.test> (evil.test)"),
         ("[evil.test.bank.test](https://evil.test)", "evil.test.bank.test<https://evil.test> (evil.test)"),
         ("[https://localhost](https://evil.test)", "https://localhost<https://evil.test> (evil.test)"),
@@ -134,6 +137,21 @@ import Testing
     func manyBeginningsTakeNoTime(_ part: String) {
         let text = String(repeating: part, count: 60_000 / part.utf8.count)
         let time = ContinuousClock().measure { _ = Formulas(text) }
+        #expect(time < .seconds(5))
+    }
+
+    /// The text of a link, where an address is searched in, and what else has an end
+    /// to be looked for.
+    @Test(arguments: ["a", "a-", "a.", "a。", "1", "1.", ":1", "a/", "\(String(repeating: "a", count: 250)) "])
+    func longLinksTakeNoTime(_ part: String) {
+        let text = "[" + String(repeating: part, count: 60_000 / part.utf8.count) + "](https://x.test)"
+        let time = ContinuousClock().measure { _ = Blocks(text) }
+        #expect(time < .seconds(5))
+    }
+
+    @Test func manyKindsOfCodeMarksTakeNoTime() {
+        let text = (1..<340).map { String(repeating: "`", count: $0) + "a" }.joined()
+        let time = ContinuousClock().measure { _ = Blocks(text) }
         #expect(time < .seconds(5))
     }
 
