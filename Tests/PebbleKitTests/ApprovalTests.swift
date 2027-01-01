@@ -303,7 +303,7 @@ struct ApprovalRuleTests {
         let web = FakeStreams([], answer: "{}")
         let client = PebbleClient(
             address: home, store: MemoryLogins(login("old")), transport: web, now: { start }, sleep: { _ in })
-        for last in ["approve", "Approve", "approval-mode"] {
+        for last in ["approve", "Approve", "approval-mode", "approval-default", "full-access", "trust"] {
             await #expect(throws: PebbleError.self) { try await client.data(["v1", last], method: "POST") }
         }
         #expect(await web.told.isEmpty)
