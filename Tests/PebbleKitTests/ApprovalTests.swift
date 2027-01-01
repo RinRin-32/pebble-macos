@@ -95,7 +95,10 @@ struct ApprovalRuleTests {
             #expect(labels(tool, #","exact":true,"complete":true"#) == ["x"])
         }
         // The call is all there, and what it starts does more.
-        for tool in ["task_agent", "dispatch_agent", "skills"] {
+        for tool in [
+            "task_agent", "dispatch_agent", "skills", "use_prompt", "spawn_workstream", "spawn_batch",
+            "send_to_workstream", "watch", "setup_env", "publish_work",
+        ] {
             #expect(labels(tool) == [] && labels(tool, #","complete":true"#) == [])
         }
         #expect(labels("bash", #","complete":false"#) == [])

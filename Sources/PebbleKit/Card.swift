@@ -17,8 +17,8 @@ public struct Card: Identifiable, Equatable, Sendable {
         /// Title and details are known to be all that will run. If not, the card
         /// says so, and there is no "always".
         public let isComplete: Bool
-        /// Nothing of the call is left out. An agent or a skill can still do more
-        /// than that, so such an item is not complete. Only for the words.
+        /// Nothing of the call is left out. An agent or a skill, for example, can still
+        /// do more than that, so such an item is not complete. Only for the words.
         public let hasWholeText: Bool
         /// "Always" does not count for this one.
         public let isAskedEveryTime: Bool
@@ -61,7 +61,14 @@ public struct Card: Identifiable, Equatable, Sendable {
     }
 
     /// Pebble's `complete` is about the call, not about what the call starts.
-    private static let starting: Set = ["task_agent", "dispatch_agent", "skills"]
+    /// These start work of their own, load a text that steers the chat, or send or
+    /// set up what the card does not show. The mark does not tell us which tools do
+    /// that: if pebble gets a new one of this kind, it has to be added here.
+    private static let starting: Set = [
+        "task_agent", "dispatch_agent", "skills", "use_prompt",
+        "spawn_workstream", "spawn_batch", "send_to_workstream",
+        "watch", "setup_env", "publish_work",
+    ]
     /// Whole also without the field `complete`. Of `exact` pebble does not say that.
     private static let whole: Set = ["bash", "write_file", "edit_file"]
 
