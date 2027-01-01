@@ -10,6 +10,14 @@ extension Color {
                 ? NSColor(srgbRed: 143 / 255, green: 176 / 255, blue: 107 / 255, alpha: 1)
                 : NSColor(srgbRed: 79 / 255, green: 111 / 255, blue: 55 / 255, alpha: 1)
         })
+    /// Behind white text, as in "Approve". In dark the accent is too light for it.
+    static let mossFill = Color(
+        nsColor: NSColor(name: nil) { look in
+            look.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+                ? NSColor(srgbRed: 92 / 255, green: 126 / 255, blue: 65 / 255, alpha: 1)
+                : NSColor(srgbRed: 79 / 255, green: 111 / 255, blue: 55 / 255, alpha: 1)
+        })
+    static let chatFill = Color(nsColor: NSColor(srgbRed: 191 / 255, green: 80 / 255, blue: 0, alpha: 1))
 }
 
 /// Something the person should look at. The colour is only on the symbol: orange

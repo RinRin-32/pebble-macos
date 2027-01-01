@@ -88,7 +88,7 @@ struct CardView: View {
             Button(showsMore ? "Less" : "More…") { showsMore.toggle() }
             PersonButton("Deny") { answer(.no, $0) }.disabled(card.obstacle(to: .no, by: person) != nil)
             // No key of its own: Return while typing must not approve.
-            PersonButton("Approve") { answer(.once, $0) }.buttonStyle(.borderedProminent)
+            PersonButton("Approve") { answer(.once, $0) }.buttonStyle(.borderedProminent).tint(.mossFill)
                 .disabled(card.obstacle(to: .once, by: person) != nil)
         }
     }
