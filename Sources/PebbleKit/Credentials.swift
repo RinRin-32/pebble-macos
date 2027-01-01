@@ -16,6 +16,17 @@ extension String {
     }
 }
 
+extension String {
+    /// As a tool printed it, but without colours and credentials. The colours go
+    /// first: inside a name or a key they would hide it from the patterns.
+    var asOutput: String { withoutTerminalCodes.hidingCredentials.showingHidden }
+
+    /// The same as `stripAnsi` of the web page.
+    var withoutTerminalCodes: String {
+        contains("\u{1B}") ? Credentials.terminalCode.replace(in: self, by: "") : self
+    }
+}
+
 private enum Credentials {
     struct Pattern: Sendable {
         let expression: NSRegularExpression
@@ -28,11 +39,18 @@ private enum Credentials {
             let rest = NSRange(location: start, length: text.length - start)
             return expression.firstMatch(in: text as String, options: .withTransparentBounds, range: rest)?.range
         }
+        func all(in text: NSString, from start: Int) -> [NSRange] {
+            let rest = NSRange(location: start, length: text.length - start)
+            return expression.matches(in: text as String, options: .withTransparentBounds, range: rest).map(\.range)
+        }
         func replace(in text: String, by mark: String) -> String {
             let all = NSRange(location: 0, length: (text as NSString).length)
             return expression.stringByReplacingMatches(in: text, range: all, withTemplate: mark)
         }
     }
+
+    static let terminalCode = Pattern(
+        #"\x1B(?:\[[0-9;?]*[@-~]|\][^\x07\x1B]*(?:\x07|\x1B\\)?|[()#][A-Za-z0-9]|.)"#)
 
     /// Has to find something wherever one of the others would.
     static let perhaps = Pattern(#"[='"@]|-----(?:BEGIN|END)|sk-|ghp_|gho_|AKIA|AIza|bearer"#, .caseInsensitive)
@@ -42,7 +60,12 @@ private enum Credentials {
     private static let keyEnd = Pattern("-----END" + kind)
     /// Differs from the web page: output that still runs may have only one end of a key.
     private static let keyWithoutBegin = Pattern(#"\A[A-Za-z0-9+/=\s]*-----END"# + kind)
-    private static let keyBody = Pattern(#"\G[A-Za-z0-9+/=:,\s-]*"#)
+    /// A key without its end, and only whole lines of it. The next line can be
+    /// `api_key=…`: without its beginning nobody would know that as a secret.
+    private static let keyWithoutEnd = {
+        let line = #"(?:(?:[ \tA-Za-z0-9+/]|\\n)*+={0,2}[ \t]*+|(?:Proc-Type|DEK-Info|Version|Comment):[^\n]*+)"#
+        return Pattern("-----BEGIN" + kind + "(?:" + line + #"\r?\n)*+(?:"# + line + #"\z)?"#)
+    }()
 
     private static let user = Pattern(
         #"(?:postgresql|mysql|mongodb|rediss?|amqps?|sqlite|https?)(?:\+[a-z0-9]*)?://[^:@\s]+:"#, .caseInsensitive)
@@ -91,11 +114,13 @@ private enum Credentials {
             places.append(end)
             start = end.upperBound
         }
-        while let begin = keyBegin.first(in: text, from: start) {
-            let end = keyEnd.first(in: text, from: begin.upperBound) ?? keyBody.first(in: text, from: begin.upperBound)
-            start = end?.upperBound ?? begin.upperBound
+        while let begin = keyBegin.first(in: text, from: start),
+            let end = keyEnd.first(in: text, from: begin.upperBound)
+        {
+            start = end.upperBound
             places.append(NSRange(location: begin.location, length: start - begin.location))
         }
+        places += keyWithoutEnd.all(in: text, from: start)
         return cut(places, from: text, mark: "[REDACTED:private_key]")
     }
 

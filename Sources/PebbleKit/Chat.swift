@@ -42,8 +42,8 @@ public struct Chat: Equatable, Sendable {
 
         /// To show, without credentials. They can arrive in two pieces, so each
         /// call goes through the whole text: ask once for each change.
-        public var shownTitle: String { title.hidingCredentials.showingHidden }
-        public var shownOutput: String { output.hidingCredentials.showingHidden }
+        public var shownTitle: String { title.asOutput }
+        public var shownOutput: String { output.asOutput }
     }
 
     public enum Note: Sendable {
@@ -158,7 +158,7 @@ public struct Chat: Equatable, Sendable {
         case "tool_output_chunk":
             change(call) {
                 $0.state = .running
-                $0.output = String(($0.output + (data["chunk"]?.string ?? "")).suffix(Self.longestLiveOutput))
+                $0.output = Self.end(of: $0.output + (data["chunk"]?.string ?? ""))
             }
         case "tool_result":
             change(call, orAdd: data["name"]?.string ?? "") {
@@ -215,6 +215,14 @@ public struct Chat: Equatable, Sendable {
 
     /// Output that is still running keeps its end. The whole comes with the result.
     static let longestLiveOutput = 20_000
+
+    private static func end(of output: String) -> String {
+        guard output.count > longestLiveOutput else { return output }
+        let end = output.suffix(longestLiveOutput)
+        // Not in the middle of `NAME=secret`: the rest would not be known as one.
+        guard let space = end.prefix(1000).firstIndex(where: \.isWhitespace) else { return String(end) }
+        return String(end[space...].dropFirst())
+    }
 
     private mutating func change(to state: String) -> Next {
         guard let new = Activity(rawValue: state) else {
