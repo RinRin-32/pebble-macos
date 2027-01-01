@@ -60,7 +60,8 @@ extension Chat {
     var plain: [String] {
         entries.map {
             switch $0.content {
-            case .message(let text): "you: \(text)"
+            case .message(let message):
+                "you: \(message.text)" + message.files.map { " [\($0.kind) \($0.name)]" }.joined()
             case .answer(let answer):
                 (answer.reasoning.isEmpty ? "" : "(\(answer.reasoning.trimmed)) ") + "pebble: \(answer.text.trimmed)"
                     + (answer.isGrowing ? "…" : "")
@@ -247,7 +248,7 @@ struct ChatEventTests {
         chat.send("Tea?")
         // The one from before is not the new one.
         chat.load(rows(tea + "," + yes))
-        #expect(chat.sending == "Tea?")
+        #expect(chat.sending?.text == "Tea?")
         chat.load(rows(tea + "," + yes + "," + tea))
         #expect(chat.sending == nil)
         chat.confirmSent()
@@ -256,7 +257,7 @@ struct ChatEventTests {
         var new = Chat()
         new.send("Tea?")
         new.load(rows(tea))
-        #expect(new.sending == "Tea?")
+        #expect(new.sending?.text == "Tea?")
     }
 
     /// A turn began, so the message seemed to have arrived. The history knows.
@@ -267,7 +268,7 @@ struct ChatEventTests {
         _ = take(&chat, #"{"type":"turn_start"}"#)
         #expect(chat.plain == ["pebble: Yes, now.", "you: Tea?"] && chat.isSending)
         chat.load(rows(yes + (hasArrived ? "," + tea : "")))
-        #expect(chat.sending == (hasArrived ? nil : "Tea?"))
+        #expect(chat.sending?.text == (hasArrived ? nil : "Tea?"))
         chat.confirmSent()
         #expect(chat.plain == ["pebble: Yes, now.", "you: Tea?"] && !chat.isSending)
     }
@@ -421,6 +422,12 @@ struct ChatEventTests {
         let client = PebbleClient(
             address: home, store: MemoryLogins(login("old")), transport: web, now: { start }, sleep: { _ in })
         return LiveChat(client: client, node: "node-1", id: "c1")
+    }
+    /// The history is there, and the connection has ended.
+    private func ready(_ web: FakeStreams) async -> LiveChat {
+        let chat = chat(web)
+        await chat.run()
+        return chat
     }
     private func pebble(_ history: String = "[]", cursor: String = "null", send: String = #"{"status":"ok"}"#)
         -> FakeStreams.Reply
@@ -586,27 +593,66 @@ struct ChatEventTests {
         #expect(chat.connection == .ended(.refused(status: 418, message: "")))
     }
 
+    /// A line that breaks at once, again and again, in a chat where nothing happens.
+    @Test(arguments: [false, true]) func aBadLineWaitsLongerEachTime(_ isGood: Bool) async {
+        let waited = OSAllocatedUnfairLock(initialState: [Double]())
+        let now = OSAllocatedUnfairLock(initialState: 0.0)
+        // The first breaks, the second stays until nobody listens any more.
+        let gate = Gate()
+        let begin = FakeStreams.Line.text("data: {}\n\n")
+        let pair = [Connection(lines: [begin]), Connection(lines: [begin, .wait { await gate.wait() }])]
+        let web = FakeStreams(Array(repeating: pair, count: 6).flatMap { $0 }, reply: pebble())
+        let client = PebbleClient(
+            address: home, store: MemoryLogins(login("old")), transport: web, now: { start },
+            sleep: { time in waited.withLock { $0.append(time / .seconds(1)) } })
+        let chat = LiveChat(
+            client: client, node: "node-1", id: "c1",
+            time: {
+                now.withLock {
+                    $0 += isGood ? 60 : 0
+                    return $0
+                }
+            })
+        await chat.run()
+        gate.open()
+        let longest = waited.withLock { $0.max()! }
+        #expect(isGood ? longest < 3 : longest > 10)
+    }
+
+    /// Nobody could tell whether the message is in the history already.
+    @Test func nothingIsSentBeforeTheHistory() async {
+        let web = FakeStreams([], reply: pebble())
+        await #expect(throws: LiveChat.Problem.notReady) { try await chat(web).send("Tea?") }
+        #expect(await web.told.isEmpty)
+    }
+
     @Test func aMessageThatDidNotGoOutIsNotShown() async {
         for (answer, problem) in [("queue_full", LiveChat.Problem.queueFull), ("busy", .busy)] {
-            let chat = chat(FakeStreams([], reply: pebble(send: #"{"status":"\#(answer)"}"#)))
+            let chat = await ready(FakeStreams([], reply: pebble(send: #"{"status":"\#(answer)"}"#)))
             await #expect(throws: problem) { try await chat.send("Tea?") }
             #expect(chat.chat.entries.isEmpty && chat.chat.sending == nil)
         }
-        let offline = chat(FakeStreams([], reply: { _ in throw URLError(.timedOut) }))
+        let offline = await ready(
+            FakeStreams(
+                [],
+                reply: {
+                    if $0.url!.lastPathComponent == "send" { throw URLError(.timedOut) }
+                    return (200, "{}")
+                }))
         await #expect(throws: PebbleError.unreachable(.timedOut)) { try await offline.send("Tea?") }
         #expect(offline.chat.entries.isEmpty)
     }
 
     @Test func sentAndQueued() async throws {
-        let sent = chat(FakeStreams([], reply: pebble()))
+        let sent = await ready(FakeStreams([], reply: pebble()))
         #expect(try await sent.send(" Tea?\n") == .working)
         #expect(sent.chat.plain == ["you: Tea?"])
         let web = FakeStreams([], reply: pebble(send: #"{"status":"queued","msg_id":"m1"}"#))
-        let queued = chat(web)
+        let queued = await ready(web)
         #expect(try await queued.send("Tea?") == .queued)
         #expect(
             queued.chat.queued == [Chat.Queued(id: "m1", text: "Tea?", isMine: true)] && queued.chat.entries.isEmpty)
-        #expect(await web.told == [#"POST send {"message":"Tea?"}"#])
+        #expect(await web.told.last == #"POST send {"attachment_ids":[],"message":"Tea?"}"#)
     }
 
     @Test func stoppingGivesBackWhatWaited() async throws {
@@ -617,7 +663,7 @@ struct ChatEventTests {
                     ? (200, #"{"status":"queued","msg_id":"m1"}"#)
                     : (200, #"{"status":"ok","dropped":{"queued_messages":{"count":1},"was_running":true}}"#)
             })
-        let chat = chat(web)
+        let chat = await ready(web)
         _ = try await chat.send("Tea?")
         #expect(try await chat.stop(force: true) == ["Tea?"])
         #expect(chat.chat.queued.isEmpty)

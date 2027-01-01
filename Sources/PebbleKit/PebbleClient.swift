@@ -181,10 +181,14 @@ public actor PebbleClient {
 
     func fetch(
         _ path: [String], method: String = "GET", query: [String: String] = [:],
-        json: (any Encodable & Sendable)? = nil
+        json: (any Encodable & Sendable)? = nil, form: FileForm? = nil
     ) async throws(PebbleError) -> Data {
         var request = try request(method, path, query: query)
         if let json { request.setJSON(json) }
+        if let form {
+            request.setValue("multipart/form-data; boundary=\(form.boundary)", forHTTPHeaderField: "Content-Type")
+            request.httpBody = form.body
+        }
         _ = try currentLogin()
         let mine = person
         await renewIfOld()

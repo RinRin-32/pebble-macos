@@ -15,6 +15,9 @@ public final class LiveChat {
     public enum Problem: Error, Equatable {
         /// Too many messages wait already.
         case queueFull
+        /// Not before the history is there: nobody could tell then whether the
+        /// message is in it already.
+        case notReady
         /// Not while pebble is working, or while somebody else's turn runs.
         case busy
     }
@@ -28,7 +31,10 @@ public final class LiveChat {
     public private(set) var mode: ApprovalMode?
     public private(set) var connection = Connection.connecting
     private let client: PebbleClient
-    private let path: [String]
+    public let id: String
+    /// Where it runs. Nil: on the console. Empty: not known yet.
+    private var node: String?
+    private var path: [String] { (node.map { ["node", $0] } ?? []) + ["v1", "api", "workstreams", id] }
     /// Seconds that only go forward, also when somebody sets the clock.
     private let time: () -> TimeInterval
     /// The user id.
@@ -40,6 +46,10 @@ public final class LiveChat {
         self.init(client: client, node: node, id: id) { ProcessInfo.processInfo.systemUptime }
     }
 
+    public convenience init(client: PebbleClient, _ chat: ListedChat) {
+        self.init(client: client, node: chat.isCoordinator ? nil : chat.node, id: chat.id)
+    }
+
     init(
         client: PebbleClient, node: String?, id: String, time: @escaping () -> TimeInterval,
         person: (() async -> String?)? = nil
@@ -47,7 +57,7 @@ public final class LiveChat {
         self.client = client
         self.time = time
         self.person = person ?? { await client.login?.userID }
-        path = (node.map { ["node", $0] } ?? []) + ["v1", "api", "workstreams", id]
+        (self.node, self.id) = (node, id)
     }
 
     // MARK: Following
@@ -62,12 +72,14 @@ public final class LiveChat {
         while !Task.isCancelled {
             var problem: PebbleError
             do throws(PebbleError) {
-                _ = try await client.data(path + ["open"], method: "POST")
-                let end = try await follow(after: try await loadHistory()) {
-                    waits.reset()
-                    isSecondTry = false
+                try await open()
+                let end = try await follow(
+                    after: try await loadHistory(), connected: { isSecondTry = false }, wasGood: { waits.reset() })
+                guard let end else {
+                    // A line that breaks all the time: each beginning waits longer.
+                    guard (try? await client.sleep(waits.delay())) != nil else { return }
+                    continue
                 }
-                guard let end else { continue }
                 problem = end
             } catch { problem = error }
             if Task.isCancelled { return }
@@ -84,19 +96,42 @@ public final class LiveChat {
         }
     }
 
+    /// Where it ran last, or at another place if that one is gone.
+    private func open() async throws(PebbleError) {
+        var problem = PebbleError.notPebble
+        if node != "" {
+            do throws(PebbleError) {
+                _ = try await client.data(path + ["open"], method: "POST")
+                return
+            } catch { problem = error }
+            guard node != nil, case .refused(let status, _) = problem, [404, 502].contains(status) else {
+                throw problem
+            }
+        }
+        let place: JSONValue = try await client.json(["v1", "api", "route"], query: ["ws_id": id])
+        guard let other = place["node_id"]?.string, !other.isEmpty, other != node else { throw problem }
+        node = other
+        _ = try await client.data(path + ["open"], method: "POST")
+    }
+
     /// Returns why it ended. Nil: load the history and begin again.
-    private func follow(after cursor: Int?, connected: () -> Void) async throws(PebbleError) -> PebbleError? {
-        var (canGoOn, isAgain) = (cursor != nil, false)
+    private func follow(
+        after cursor: Int?, connected: () -> Void, wasGood: () -> Void
+    ) async throws(PebbleError) -> PebbleError? {
+        var canGoOn = cursor != nil
+        var since: TimeInterval?
         for await news in client.events(path + ["events"], after: cursor) {
             switch news {
             case .connected:
                 // Without the id of an event to go on behind, pebble begins anew,
                 // and does not say that something was missed.
-                if isAgain, !canGoOn { return nil }
-                isAgain = true
+                if since != nil, !canGoOn { return nil }
+                since = time()
                 connection = .connected
                 connected()
-            case .lost(let problem): connection = .lost(problem)
+            case .lost(let problem):
+                connection = .lost(problem)
+                if let since, time() - since >= PebbleClient.good { wasGood() }
             case .ended(let problem): return problem
             case .event(let event):
                 if event.id != nil { canGoOn = true }
@@ -121,20 +156,27 @@ public final class LiveChat {
     /// After an error the text belongs back into the box. With `mayHaveArrived`
     /// the person should look first, before sending it again.
     @discardableResult
-    public func send(_ text: String) async throws -> Sent {
+    public func send(_ text: String, _ attachments: [Attachment] = []) async throws -> Sent {
+        guard chat.hasLoaded else { throw Problem.notReady }
         guard !chat.isSending else { throw Problem.busy }
         // As pebble does it, so that it is found again in the history.
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        chat.send(text)
+        chat.send(text, files: attachments.map(\.file))
         do {
-            let answer: JSONValue = try await client.json(path + ["send"], method: "POST", json: ["message": text])
+            // Without this list pebble would take everything that waits there.
+            let body = JSONValue.object([
+                "message": .string(text), "attachment_ids": .array(attachments.map { .string($0.id) }),
+            ])
+            let answer: JSONValue = try await client.json(path + ["send"], method: "POST", json: body)
             // HTTP 200 also for what did not work: only `status` counts.
             switch answer["status"]?.string {
             case "ok":
                 chat.confirmSent()
+                chat.lost(files(answer["dropped_attachment_ids"], of: attachments))
                 return .working
             case "queued":
                 chat.queueSent(answer["msg_id"]?.string, text, isParked: answer["deferred"]?.bool == true)
+                chat.lost(files(answer["dropped_attachment_ids"], of: attachments))
                 return .queued
             case "queue_full": throw Problem.queueFull
             case "busy", "attachments_busy", "cross_user_interjection": throw Problem.busy
@@ -152,6 +194,27 @@ public final class LiveChat {
             chat.takeBackSent()
             if case PebbleError.refused(status: 409, _) = error { throw Problem.busy }
             throw error
+        }
+    }
+
+    private func files(_ ids: JSONValue?, of attachments: [Attachment]) -> [Chat.File] {
+        attachments.filter { ids?.array?.contains(.string($0.id)) == true }.map(\.file)
+    }
+
+    /// Gives pebble a file for the next message. What it does not take, it says
+    /// in the error.
+    public func attach(_ data: Data, name: String, type: String) async throws -> Attachment {
+        let form = FileForm(name: name, type: type, data: data)
+        let answer = JSONValue(try await client.fetch(path + ["attachments"], method: "POST", form: form))
+        guard let attachment = answer.flatMap({ Attachment($0) }) else { throw PebbleError.notPebble }
+        return attachment
+    }
+
+    /// The person took it out again.
+    public func detach(_ attachment: Attachment) async throws {
+        do { _ = try await client.data(path + ["attachments", attachment.id], method: "DELETE") } catch {
+            // Gone already.
+            guard case .refused(status: 404, _) = error else { throw error }
         }
     }
 

@@ -107,10 +107,16 @@ actor FakeStreams: Transport {
     init(_ script: [Connection], answer: String = "{}") { (self.script, reply) = (script, { _ in (200, answer) }) }
     init(_ script: [Connection], reply: @escaping Reply) { (self.script, self.reply) = (script, reply) }
 
+    /// Swift writes the fields in another order each time.
+    private static func sorted(_ body: Data) -> Data {
+        let json = try? JSONSerialization.jsonObject(with: body)
+        return json.flatMap { try? JSONSerialization.data(withJSONObject: $0, options: .sortedKeys) } ?? body
+    }
+
     var resumed: [String?] { asked.map { $0.value(forHTTPHeaderField: "Last-Event-ID") } }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let body = request.httpBody.map { " " + String(decoding: $0, as: UTF8.self) } ?? ""
+        let body = request.httpBody.map { " " + String(decoding: Self.sorted($0), as: UTF8.self) } ?? ""
         told.append("\(request.httpMethod!) \(request.url!.lastPathComponent)\(body)")
         let (status, text) = try await reply(request)
         return (
