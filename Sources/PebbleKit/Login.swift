@@ -13,18 +13,29 @@ public struct Login: Equatable, Codable, Sendable {
     /// Nil if the token does not say how long it lasts.
     init?(token: String, userID: String, permissions: String?, received: Date) {
         struct Times: Decodable { let iat, exp: Double }
-        let parts = token.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 3, !userID.isEmpty else { return nil }
-        var text = String(parts[1]).replacing("-", with: "+").replacing("_", with: "/")
-        text += String(repeating: "=", count: (4 - text.count % 4) % 4)
-        guard let data = Data(base64Encoded: text), let times = try? JSONDecoder().decode(Times.self, from: data),
-            times.exp > times.iat
+        guard !userID.isEmpty, let data = Self.content(of: token),
+            let times = try? JSONDecoder().decode(Times.self, from: data), times.exp > times.iat
         else { return nil }
         self.token = token
         self.userID = userID
         self.permissions = Set((permissions ?? "").split(separator: ",").map(String.init))
         self.received = received
         expires = received + (times.exp - times.iat)
+    }
+
+    /// The user id in a token of pebble, for example of its web page. Nil: it does
+    /// not say. Nothing proves that the token is right, so only for comparing.
+    public static func person(in token: String) -> String? {
+        struct Person: Decodable { let sub: String }
+        return content(of: token).flatMap { try? JSONDecoder().decode(Person.self, from: $0) }?.sub
+    }
+
+    private static func content(of token: String) -> Data? {
+        let parts = token.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3 else { return nil }
+        var text = String(parts[1]).replacing("-", with: "+").replacing("_", with: "/")
+        text += String(repeating: "=", count: (4 - text.count % 4) % 4)
+        return Data(base64Encoded: text)
     }
 }
 

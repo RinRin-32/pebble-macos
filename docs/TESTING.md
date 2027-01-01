@@ -34,8 +34,8 @@ with pebble's own history. Never record from a pebble that somebody uses.
 | 8 never pebble itself | `alwaysIsRememberedAndBlockedIsNeverAsked`, `pebblesPageIsBlocked`, `aPageThatAppearsBeforeTheClick`, `aWindowThatCannotBeSearchedIsNotUsed`, `pebbleBelowAnyElement`, `aPageThatAppearsWhileReading`, `developerToolsStayClosed`, `anotherAddressStartsClean`, `pebbleUnderAnotherNameIsNeverAsked`, `OwnAppTests` |
 | 9 https only | `accepts`, `refuses`, `tellsWhatIsWrong`, `neverFollowsARedirectWithTheCookie`, `cookieOfThisHostOnly` |
 | the login of `PebbleKit` | `sendsTheLoginToPebbleOnly`, `doesNotFollowARedirect`, `aCookieIsNeverSentBack`, `anIdStaysOneStepOfThePath`, `aLoginBelongsToOneAddress`, `whatTheKeychainIsAskedFor`, `theTokenIsNeverPrinted`, `aLateRenewalDoesNotLogInAgain`, `saysWhenTheKeychainKeepsTheLogin`, `aLoginOfSomebodyElseDoesNotStayBehind`, `LateAnswerTests`, `nothingComesAfterSigningOut`, `aStreamNeverGoesOnAsSomebodyElse` |
-| 8 approving in the app itself | `ApprovalRuleTests`, `ApprovalTests` of `PebbleKit`, `PersonPressTests`, `theEndCountsOnlyWhereItCanBeSeen`, `theNativeChatsAreOffAtFirst` |
-| nobody writes as somebody else in the native chats | `neverSentInTheNameOfSomebodyElse`, `whatSomebodyElseWroteIsNotSent`, `whatFailsIsNotSaidToTheNextPerson`, `nothingOfOnePersonIsShownToTheNext`, `theLoginIsHandedOnOnce` |
+| 8 approving in the app itself | `ApprovalRuleTests`, `ApprovalTests` of `PebbleKit`, `PersonPressTests`, `ChatWindowTests`, `whatCannotBeSeenHasToBeReadAgain`, `theEndCountsOnlyWhereItCanBeSeen`, `theNativeChatsAreOffAtFirst` |
+| nobody writes as somebody else in the native chats | `neverSentInTheNameOfSomebodyElse`, `anAnswerIsNeverThatOfSomebodyElse`, `whatSomebodyElseWroteIsNotSent`, `whatFailsIsNotSaidToTheNextPerson`, `nothingOfOnePersonIsShownToTheNext`, `theLoginIsHandedOnOnce` |
 | 4 Stop and the calendar | `worksWithComputerUseOffAndStopped`, `stopEndsReadingAtOnce`, `stopRefusesWhatIsWaitingFirst`, `switchingComputerUseOffLeavesItAlone` |
 | 10 calendar and reminders off at first | `offAtFirstAndMacOSIsNotAsked`, `macOSAsksWhenOneIsSwitchedOn`, `everythingIsOffAtFirst`, `oneSwitchDoesNotOpenTheOther`, `onlyPickedCalendarsAreVisible`, `nothingPickedIsNotAll`, `anUnknownCalendarIsNotAll`, `theAppConnectsTheRules`, `offersOnlyWhatIsOnAndAllowed`, `anotherAddressStartsClean` |
 | 11 only what was approved | `changesOnlyWhatWasApproved`, `notesAndLocationAreCompared`, `readingOnlyRefusesEveryChange`, `unknownParamsAreRefused`, `allDayAloneIsNotIgnored`, `reminders`, `theDayOfAReminderIsCompared`, `aFailedChangeLeavesNothingBehind` |
@@ -102,10 +102,14 @@ touching any app.
     VoiceOver says so.
 16. "Native chats" in Settings, with a throwaway pebble (the fake one has no
     chats). Log in, write, attach a file, stop, retry, and switch back to the page:
-    it is logged in too. Log out: nothing of the chats is left.
+    it is logged in too. Log out: nothing of the chats is left. Log out on the web
+    page instead, once with the switch on and once with it off: the native chats
+    ask for the login. Log in as somebody else: the web page shows only theirs.
 17. A card in a native chat. "Approve" works with a click, with Tab and the space
     bar, and with VoiceOver. It does nothing for a click sent by a script
     (`CGEventPost`), for a held space bar, and in the first moment after the card
     appears or moves. Return in the message box never answers a card. A long text
     has to be scrolled to its end first. Also try a click through Screen Sharing:
-    it may be refused, and the card then says why.
+    it may be refused, and the card then says why. Close the window, let a card come
+    and open it again: "Approve" waits a moment. With VoiceOver, "Show the end"
+    leads to the end of a long text.

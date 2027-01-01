@@ -412,6 +412,34 @@ struct ApprovalRuleTests {
         #expect(await approvals(web).isEmpty)
     }
 
+    /// The window was closed: nobody reads there.
+    @Test func whatCannotBeSeenHasToBeReadAgain() async {
+        let (chat, web) = await chat([request(item())]) { _ in (200, #"{"status":"ok","cycle_id":"c"}"#) }
+        clock.now = 9
+        #expect(chat.cards[0].obstacle(to: .once, by: "u1") == nil)
+        chat.disappeared("c")
+        await #expect(throws: Obstacle.tooEarly) { try await chat.answer("c", .once, press: click) }
+        chat.appeared("c")
+        clock.now = 19
+        await #expect(throws: Obstacle.notAllShown) { try await chat.answer("c", .once, press: click) }
+        #expect(await approvals(web).isEmpty)
+    }
+
+    /// Somebody else has logged in between the click and the answer.
+    @Test func anAnswerIsNeverThatOfSomebodyElse() async {
+        let (chat, web) = await chat([request(item())]) { _ in (200, Self.mode("auto")) }
+        clock.now = 9
+        await #expect(throws: PebbleError.signedOut) {
+            try await chat.answer("c", .no, press: click, as: "somebody else")
+        }
+        await chat.refreshMode()
+        await #expect(throws: PebbleError.signedOut) {
+            try await chat.setMode(.auto, press: click, as: "somebody else")
+        }
+        #expect(await approvals(web).isEmpty)
+        #expect(await web.told.filter { $0.hasPrefix("POST approval-mode") }.isEmpty)
+    }
+
     // MARK: Mode
 
     private nonisolated static func mode(_ mode: String, _ more: String = "") -> String {
