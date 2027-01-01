@@ -250,6 +250,39 @@ struct ApprovalRuleTests {
         #expect(chat.cards[0].shownAt == 5)
     }
 
+    /// After a loss the same card comes again. What was read counts, because the
+    /// view stays and does not tell it once more.
+    @Test func afterALossTheCardCanBeAnswered() async throws {
+        let connected = #"{"type":"connected"}"#
+        let (first, second) = (Gate(), Gate())
+        func lines(_ gate: Gate) -> [FakeStreams.Line] {
+            [.text("data: \(connected)\n\ndata: \(request(item()))\n\n"), .wait { await gate.wait() }]
+        }
+        let web = FakeStreams(
+            [.init(lines: lines(first)), .init(lines: lines(second))],
+            reply: {
+                $0.url!.lastPathComponent == "approve"
+                    ? (200, #"{"status":"ok","cycle_id":"c"}"#) : (200, #"{"messages":[]}"#)
+            })
+        let client = PebbleClient(
+            address: home, store: MemoryLogins(login("old")), transport: web, now: { start }, sleep: { _ in })
+        let chat = LiveChat(client: client, node: "n", id: "c1", time: { [clock] in clock.now })
+        let running = Task { await chat.run() }
+        while chat.cards.isEmpty { await Task.yield() }
+        chat.appeared("c")
+        chat.showedAll("⚙ bash: ls", of: 0, in: "c")
+        let before = chat.cards
+        clock.now = 5
+        first.open()
+        await second.isReached()
+        while chat.connection != .connected { await Task.yield() }
+        #expect(chat.cards == before && chat.cards[0].shownAt == 0)
+        try await chat.answer("c", .once, press: click)
+        second.open()
+        await running.value
+        #expect(await approvals(web).count == 1)
+    }
+
     @Test func theTextOfAnotherCardDoesNotCount() async {
         let web = FakeStreams(
             [.init(lines: [.text("data: \(request(item()))\n\n")])],
