@@ -119,7 +119,7 @@ extension Card {
         func plain(_ card: Card) -> [Item] {
             card.items.map {
                 var item = $0
-                item.verdict = nil
+                (item.verdict, item.rulesRisk) = (nil, nil)
                 return item
             }
         }

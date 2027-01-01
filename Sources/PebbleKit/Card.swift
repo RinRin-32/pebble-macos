@@ -24,12 +24,18 @@ public struct Card: Identifiable, Equatable, Sendable {
         public let error: String?
         /// Every field was one we know. A new one could change what a yes means.
         let isUnderstood: Bool
-        public internal(set) var verdict: Verdict?
+        /// Its risk is never below the one of pebble's fixed rules.
+        public internal(set) var verdict: Verdict? {
+            didSet { verdict?.raise(to: rulesRisk) }
+        }
+        /// The highest of all fixed rules that fit. The judge may find it milder.
+        var rulesRisk: String?
     }
 
     /// What pebble's judge thinks of it.
     public struct Verdict: Equatable, Sendable {
-        public let risk: String
+        /// `low`, `medium`, `high` or `critical`.
+        public private(set) var risk: String
         public let advice: String
         public let summary: String
         public let reasoning: String
@@ -40,6 +46,14 @@ public struct Card: Identifiable, Equatable, Sendable {
             advice = data["recommendation"]?.string ?? ""
             summary = data["intent_summary"]?.string ?? ""
             reasoning = data["reasoning"]?.string ?? ""
+            // The advice comes from one rule. Another one that fits can see more risk.
+            raise(to: data["highest_risk"]?.string)
+        }
+
+        mutating func raise(to other: String?) {
+            let order = ["low", "medium", "high", "critical"]
+            func rank(_ risk: String) -> Int { order.firstIndex(of: risk) ?? -1 }
+            if let other, rank(other) > rank(risk) { risk = other }
         }
     }
 
@@ -66,7 +80,10 @@ public struct Card: Identifiable, Equatable, Sendable {
             isUnderstood = false
         }
         items = (data["items"]?.array ?? []).map { item in
-            Item(
+            let rules = Verdict(item["heuristic_verdict"])
+            var verdict = Verdict(item["judge_verdict"]) ?? rules
+            verdict?.raise(to: rules?.risk)
+            return Item(
                 call: item["call_id"]?.string ?? "", tool: item["func_name"]?.string ?? "",
                 title: item["header"]?.string ?? "", details: item["preview"]?.string ?? "",
                 label: item["approval_label"]?.string ?? "", isAsked: item["needs_approval"]?.bool ?? true,
@@ -75,7 +92,7 @@ public struct Card: Identifiable, Equatable, Sendable {
                 isAskedEveryTime: item["every_time"]?.bool == true,
                 approver: item["approver"]?.string, error: item["error"]?.string,
                 isUnderstood: Self.isKnown(item),
-                verdict: Verdict(item["judge_verdict"] ?? item["heuristic_verdict"]))
+                verdict: verdict, rulesRisk: rules?.risk)
         }
     }
 
