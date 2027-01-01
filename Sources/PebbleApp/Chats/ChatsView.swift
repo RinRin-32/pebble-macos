@@ -150,7 +150,8 @@ private struct WebPageWithWayBack: View {
                 Spacer()
                 Text("This is pebble's web page.").foregroundStyle(.secondary)
             }
-            .padding(10)
+            // Reaches under the title bar, which is clear while the page is shown.
+            .padding(10).background(Color.pageBar)
             Divider()
             Page(view: page())
         }
@@ -215,10 +216,5 @@ private struct SignInView: View {
 }
 
 extension Color {
-    static let chatOrange = Color(
-        nsColor: NSColor(name: nil) { look in
-            look.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-                ? NSColor(srgbRed: 255 / 255, green: 138 / 255, blue: 76 / 255, alpha: 1)
-                : NSColor(srgbRed: 191 / 255, green: 80 / 255, blue: 0, alpha: 1)
-        })
+    static let chatOrange = Color(nsColor: .adaptive(light: 0xBF5000, dark: 0xFF8A4C))
 }

@@ -38,6 +38,8 @@ final class PageServer: Sendable {
                 case "/file":
                     headers = "Content-Type: text/plain\r\nContent-Disposition: attachment; filename=\"note.txt\"\r\n"
                     body = "a file"
+                case "/dark": body = "<title>dark</title><body style='background:#0e1013'>"
+                case "/light": body = "<title>light</title><body style='background:#f7f7f4'>"
                 case "/down": status = "502 Bad Gateway"
                 default: headers += "Set-Cookie: turnstone_auth_console=t; Path=/; HttpOnly\r\n"
                 }
@@ -87,6 +89,38 @@ struct WebPaneTests {
         pane.webView.evaluateJavaScript("document.getElementById('\(id)').click()", completionHandler: nil)
     }
 
+    /// The page can be dark while the Mac is light: then the window is dark as well,
+    /// and the page still hears what the Mac looks like.
+    @Test func theTitleBarRunsIntoThePage() async throws {
+        let server = try await PageServer()
+        let pane = pane(server.address)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = pane.view
+        pane.dress(window)
+        #expect(window.titlebarAppearsTransparent && window.backgroundColor == .page)
+        #expect(!pane.hasDrawn && pane.webView.alphaValue == 0)
+
+        let isDarkMac = NSApplication.shared.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        for (path, bar, isDark) in [("dark", PageLook.dark.bar, true), ("light", PageLook.light.bar, false)] {
+            pane.webView.load(URLRequest(url: server.address.url.appending(path: path)))
+            #expect(await eventually { window.backgroundColor == .hex(bar) })
+            #expect(pane.hasDrawn && pane.webView.alphaValue == 1)
+            let wanted: NSAppearance.Name? = isDark == isDarkMac ? nil : isDark ? .darkAqua : .aqua
+            #expect(window.appearance?.name == wanted)
+            #expect((pane.webView.appearance != nil) == (wanted != nil))
+        }
+
+        pane.webView.load(URLRequest(url: server.address.url.appending(path: "down")))
+        #expect(await eventually { pane.problem != nil })
+        #expect(window.backgroundColor == .page && window.appearance == nil)
+        pane.close()
+        window.takeOffPage()
+        #expect(!window.titlebarAppearsTransparent && window.backgroundColor == .windowBackgroundColor)
+    }
+
     @Test func linksToOtherSitesLeaveTheWindow() async throws {
         let server = try await PageServer()
         let pane = pane(server.address)
@@ -106,6 +140,21 @@ struct WebPaneTests {
         #expect(await eventually { pane.children.values.first?.pane.webView.title == "second" })
         pane.children.values.first?.window.close()
         #expect(pane.children.isEmpty)
+        await server.stop()
+    }
+
+    @Test func anEmptyWindowFilledByAScriptCanBeSeen() async throws {
+        let server = try await PageServer()
+        let pane = pane(server.address)
+        pane.load()
+        #expect(await eventually { pane.webView.title == "home" })
+        (pane.webView as? ClickNotingWebView)?.clickLasts = .seconds(60)
+        (pane.webView as? ClickNotingWebView)?.noteClick()
+        _ = try await pane.webView.evaluateJavaScript("window.open('').document.body.textContent = 'written'; 1")
+        let child = try #require(pane.children.values.first).pane
+        #expect(try await child.webView.evaluateJavaScript("document.body.textContent") as? String == "written")
+        #expect(await eventually { child.webView.alphaValue == 1 })
+        pane.close()
         await server.stop()
     }
 

@@ -119,7 +119,9 @@ private struct QueuedView: View {
             MessageView(message: .init(text: queued.text)).opacity(0.6)
             HStack {
                 Text("Waits until pebble is ready")
-                if queued.isMine { Button("Take back", action: takeBack).buttonStyle(.link) }
+                if queued.isMine {
+                    Button("Take back", action: takeBack).buttonStyle(.borderless).foregroundStyle(.tint)
+                }
             }
             .font(.callout).foregroundStyle(.secondary)
         }
