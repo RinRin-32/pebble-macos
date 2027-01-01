@@ -266,6 +266,12 @@ public final class LiveChat {
         change(card) { $0.shownAt = time() }
     }
 
+    /// The view says when the card cannot be seen any more, for example because the
+    /// window was closed. What was read before does not count then.
+    public func disappeared(_ card: OpenCard.ID) {
+        change(card) { ($0.shownAt, $0.shown) = (nil, []) }
+    }
+
     /// The view says when the text of an item was on the screen to its end.
     /// Give the text that was shown, so that it counts only for that one.
     public func showedAll(_ text: String, of item: Int, in card: OpenCard.ID) {
@@ -277,7 +283,11 @@ public final class LiveChat {
 
     /// Returns when pebble has confirmed it. Throws an `Obstacle` if it may not
     /// be, and then nothing was sent.
-    public func answer(_ id: OpenCard.ID, _ decision: Decision, note: String = "", press: Press) async throws {
+    ///
+    /// `userID`: who pressed. It never counts as somebody else's answer.
+    public func answer(
+        _ id: OpenCard.ID, _ decision: Decision, note: String = "", press: Press, as userID: String? = nil
+    ) async throws {
         // Right now, before anything waits: this is the card that was pressed.
         guard let card = cards.first(where: { $0.id == id }) else { throw Obstacle.gone }
         let pressed = time()
@@ -292,7 +302,7 @@ public final class LiveChat {
                 "approved": .bool(decision != .no), "always": .bool(decision == .always),
                 "feedback": note.isEmpty ? .null : .string(note), "cycle_id": .string(id),
             ])
-            let answer = JSONValue(try await client.fetch(path + ["approve"], method: "POST", json: body))
+            let answer = JSONValue(try await client.fetch(path + ["approve"], method: "POST", json: body, as: userID))
             // Null: pebble took it, but nothing was waiting.
             guard answer?["status"]?.string == "ok", answer?["cycle_id"]?.string == id else { throw Obstacle.gone }
             change(id) { $0.phase = .answered }
@@ -324,7 +334,9 @@ public final class LiveChat {
 
     /// `hasConfirmed`: the person was asked whether full access is really meant.
     /// It counts for cards that are already waiting, too.
-    public func setMode(_ kind: ApprovalMode.Kind, press: Press, hasConfirmed: Bool = false) async throws {
+    public func setMode(
+        _ kind: ApprovalMode.Kind, press: Press, hasConfirmed: Bool = false, as userID: String? = nil
+    ) async throws {
         // Back to asking is always possible.
         if kind != .ask {
             if press.isHeld { throw Obstacle.heldKey }
@@ -336,7 +348,8 @@ public final class LiveChat {
         let mine = modeRequest
         do {
             let answer = JSONValue(
-                try await client.fetch(path + ["approval-mode"], method: "POST", json: ["mode": kind.rawValue]))
+                try await client.fetch(
+                    path + ["approval-mode"], method: "POST", json: ["mode": kind.rawValue], as: userID))
             let new = answer.map { ApprovalMode($0) } ?? .unknown
             if mine == modeRequest { mode = new }
             guard new.kind == kind else {

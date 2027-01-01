@@ -33,6 +33,12 @@ struct MessageBox: View {
                     return .handled
                 }
             if let problem = chats.draft.problem { Warning(text: problem).font(.callout) }
+            if chats.draft.isSending, live?.chat.sending == nil {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text("Sending…").font(.callout).foregroundStyle(.secondary)
+                }
+            }
             HStack {
                 Button("Add files", systemImage: "plus") { picksFiles = true }
                     .labelStyle(.iconOnly).buttonStyle(.borderless)
@@ -70,7 +76,10 @@ struct MessageBox: View {
         for url in urls {
             let isOpen = url.startAccessingSecurityScopedResource()
             defer { if isOpen { url.stopAccessingSecurityScopedResource() } }
-            do { chats.draft.add(url.lastPathComponent, try Data(contentsOf: url)) } catch {
+            do {
+                let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                try chats.draft.add(url.lastPathComponent, size: size) { try Data(contentsOf: url) }
+            } catch {
                 chats.draft.problem = "\(url.lastPathComponent) could not be read."
             }
         }

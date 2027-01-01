@@ -246,9 +246,21 @@ struct MarkdownReader {
             let scheme = word.range(of: "://")
             let place = word[(scheme?.upperBound ?? word.startIndex)...].prefix { !"/?#\\".contains($0) }
             if scheme != nil, plain(place.replacing(#/:\d*$/#, with: "")) != plain(host) { return true }
-            let hosts = #/([\p{L}\p{N}\-]+[.。．｡])+\p{L}[\p{L}\p{N}\-]+|\d+(\.\d+){3}/#
-            return place.matches(of: hosts).contains { plain($0.0) != plain(host) }
+            return hosts(in: place).contains { plain($0) != plain(host) }
         }
+    }
+
+    /// In one pass. A search that begins anew at each letter takes seconds for a
+    /// long word.
+    private static func hosts(in text: Substring) -> [String] {
+        text.split { !($0.isLetter || $0.isNumber || "-.。．｡".contains($0)) }.flatMap { word in
+            word.split(omittingEmptySubsequences: false) { ".。．｡".contains($0) }.split(whereSeparator: \.isEmpty)
+        }.compactMap { parts -> String? in
+            // "1.5" and "e.g" are none.
+            let end = parts.lastIndex { $0.first?.isLetter == true && $0.count > 1 }
+            guard let end, end > parts.startIndex else { return nil }
+            return parts[...end].joined(separator: ".")
+        } + text.matches(of: #/\d{1,3}(\.\d{1,3}){3}/#).map { String($0.0) }
     }
 
     private func isName(_ strong: Strong) -> Bool {

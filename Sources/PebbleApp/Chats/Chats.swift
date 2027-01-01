@@ -45,6 +45,9 @@ final class Chats {
     /// The web page and the connection of this Mac use the same login.
     @ObservationIgnored var loginChanged: (HTTPCookie?) async -> Void = { _ in }
     @ObservationIgnored private var given: HTTPCookie?
+    @ObservationIgnored private var hasArrived = false
+    /// What the web page shows belongs to the one before.
+    @ObservationIgnored var personChanged: () -> Void = {}
 
     init(client: PebbleClient) {
         self.client = client
@@ -68,8 +71,9 @@ final class Chats {
         if login?.userID != userID { forget() }
         userID = login?.userID
         if cookie?.value != given?.value {
-            given = cookie
+            (given, hasArrived) = (cookie, false)
             await loginChanged(cookie)
+            if given?.value == cookie?.value { hasArrived = true }
         }
         signIn = login == nil ? .out : .done
         if let person = userID, name == nil, let name = try? await client.personName(), person == userID {
@@ -83,8 +87,23 @@ final class Chats {
         await readLogin()
     }
 
+    /// Somebody has logged out on the web page, or in as somebody else. Then the
+    /// login here ends, too. `token`: the login the web page has now.
+    @discardableResult
+    func follow(webLogin token: String?) -> Task<Void, Never>? {
+        // Until it has the one from here, there is nothing to compare.
+        guard hasArrived, let given, let userID, token != given.value else { return nil }
+        if let token {
+            if Login.person(in: token) == userID { return nil }
+            // That login stays.
+            self.given = nil
+        }
+        return Task { await signOut() }
+    }
+
     /// Nothing of one person is shown to the next.
     private func forget() {
+        personChanged()
         (drafts, made, live, name) = ([:], [:], nil, nil)
         (place, showsWebPage, list) = (.new, false, ChatList(client: client))
         (choices, model, project, asking) = (StartChoices(), nil, nil, [:])
@@ -94,12 +113,24 @@ final class Chats {
 
     func loadChoices() async {
         let person = userID
-        let new = await client.startChoices()
+        let new = await client.startChoices(before: choices)
         guard person == userID else { return }
+        // What is gone cannot be chosen any more. That is said, because the next chat
+        // would begin in another way than the person wanted.
+        var gone: [String] = []
+        if let model, !new.models.contains(where: { $0.id == model }) {
+            gone.append("The model \(model.showingHidden)")
+            self.model = nil
+        }
+        if let project, !new.projects.contains(where: { $0.id == project }) {
+            gone.append("The project \((choices.projects.first { $0.id == project }?.name ?? project).showingHidden)")
+            self.project = nil
+        }
         choices = new
-        // What is gone cannot be chosen any more.
-        if !new.models.contains(where: { $0.id == model }) { model = nil }
-        if !new.projects.contains(where: { $0.id == project }) { project = nil }
+        if !gone.isEmpty {
+            drafts[.new, default: Draft()].problem =
+                gone.map { $0 + " is not there any more." }.joined(separator: " ") + " Please choose again."
+        }
     }
 
     /// The model without a choice.
@@ -122,18 +153,24 @@ final class Chats {
 
     /// Before the first message, so that nothing runs in another way than the
     /// start page said.
-    private func settleAsking(_ chat: LiveChat, _ place: Place) async throws {
+    private func settleAsking(_ chat: LiveChat, _ place: Place, as person: String?) async throws {
         guard let wish = asking[place] else { return }
         await chat.refreshMode()
         guard let now = chat.mode, now.kind != .unknown else { throw Problem.askingNotKnown }
-        // Without a choice, only what would ask less than shown is changed.
-        if now.kind != wish.kind, wish.press != nil || wish.kind == .ask {
-            try await chat.setMode(wish.kind, press: wish.press ?? Press(source: .software))
+        // Nothing can change that in the chat.
+        guard now.kind != .neverAsks else { throw Problem.neverAsks }
+        if now.kind != wish.kind {
+            if let press = wish.press {
+                try await chat.setMode(wish.kind, press: press, as: person)
+            } else if now.kind.asksLess(than: wish.kind) {
+                // Nobody chose anything, so only asking is sure to be right.
+                try await chat.setMode(.ask, press: Press(source: .software), as: person)
+            }
         }
         asking[place] = nil
     }
 
-    enum Problem: Error { case askingNotKnown }
+    enum Problem: Error { case askingNotKnown, neverAsks }
 
     // MARK: The chat that is shown
 
@@ -157,9 +194,9 @@ final class Chats {
 
     func send() async {
         let (place, person) = (place, userID)
-        guard var draft = drafts[place], draft.canBeSent else { return }
-        (draft.isSending, draft.problem) = (true, nil)
-        drafts[place] = draft
+        guard let draft = drafts[place], draft.canBeSent else { return }
+        // What is typed from now on belongs to the next message.
+        drafts[place] = Draft(isSending: true)
         var target = place
         do {
             let chat: LiveChat
@@ -170,8 +207,7 @@ final class Chats {
                 asking[.new] = nil
                 made[new.id] = new
                 target = .chat(new.id)
-                // The text moves along, so that it is not lost if sending fails.
-                (drafts[target], drafts[place]) = (draft, nil)
+                (drafts[target], drafts[place]) = (drafts[place], nil)
                 chat = LiveChat(client: client, new)
                 // The person may have gone to another chat meanwhile.
                 if self.place == place {
@@ -182,18 +218,20 @@ final class Chats {
             } else if let live {
                 chat = live
             } else {
-                return
+                throw LiveChat.Problem.notReady
             }
-            try await settleAsking(chat, target)
+            try await settleAsking(chat, target, as: person)
             var files: [Attachment] = []
             for file in draft.files {
                 files.append(try await chat.attach(file.data, name: file.name, type: file.type, as: person))
             }
             try await chat.send(draft.text, files, as: person)
-            drafts[target] = nil
+            drafts[target]?.isSending = false
             await list.refresh()
         } catch {
-            drafts[target]?.isSending = false
+            // Nothing is there any more if somebody else has logged in.
+            guard person == userID, let typed = drafts[target] else { return }
+            drafts[target] = draft.followed(by: typed)
             drafts[target]?.problem = Words.problem(error)
         }
     }
@@ -247,6 +285,29 @@ final class Chats {
     }
 }
 
+/// The login of the native chats while they are switched off: it ends with the one
+/// of the web page.
+@MainActor struct KeptLogin {
+    let store: any LoginStore
+    /// The Keychain is not asked again for the same one.
+    private var last: String??
+
+    init(store: any LoginStore) { self.store = store }
+
+    mutating func follow(webLogin token: String?, at address: PebbleAddress) {
+        let person = token.map { Login.person(in: $0) ?? "" }
+        guard last != .some(person) else { return }
+        do {
+            if try person == nil || store.login(for: address).map({ $0.userID != person }) == true {
+                try store.removeAll()
+            }
+            last = .some(person)
+        } catch {
+            // Tried again the next time.
+        }
+    }
+}
+
 /// The four ways to start, as on the web page.
 enum StartMode: String, CaseIterable, Identifiable {
     case chat = "Chat"
@@ -289,7 +350,10 @@ struct Draft: Equatable {
     var canBeSent: Bool { !isSending && !isEmpty }
 
     /// Says right away what pebble would refuse only after the upload.
-    mutating func add(_ name: String, _ data: Data) {
+    mutating func add(_ name: String, _ data: Data) { add(name, size: data.count) { data } }
+
+    /// Reads only what is not too large.
+    mutating func add(_ name: String, size: Int, _ read: () throws -> Data) rethrows {
         let type = UTType(filenameExtension: (name as NSString).pathExtension) ?? .plainText
         let most =
             if type.conforms(to: .image) {
@@ -301,11 +365,17 @@ struct Draft: Equatable {
             } else {
                 Attachment.largestText
             }
-        guard data.count <= most else {
+        guard size <= most else {
             problem = "\(name) is too large. At most \(most.formatted(.byteCount(style: .binary)))."
             return
         }
-        files.append(File(name: name, type: type.preferredMIMEType ?? "text/plain", data: data))
+        files.append(File(name: name, type: type.preferredMIMEType ?? "text/plain", data: try read()))
+    }
+
+    /// Before what was typed since.
+    func followed(by next: Draft) -> Draft {
+        let text = [text, next.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        return Draft(text: text, files: files + next.files)
     }
 }
 
@@ -321,6 +391,7 @@ enum Words {
             }
         case Chats.Problem.askingNotKnown:
             "Pebble does not say whether this chat asks before it acts, so nothing was sent."
+        case Chats.Problem.neverAsks: "This pebble never asks before it acts, so nothing was sent."
         case let obstacle as Obstacle: self.obstacle(obstacle) ?? "Pebble did not take the answer."
         case let problem as PebbleError:
             switch problem {

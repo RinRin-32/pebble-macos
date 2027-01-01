@@ -18,7 +18,10 @@ bin="$(swift build -c "$configuration" --product PebbleApp -Xswiftc -warnings-as
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$bin/PebbleApp" "$app/Contents/MacOS/pebble"
+# `swift build` writes down the oldest macOS as the one the app was made with, and
+# macOS then shows it in the look of that time.
+xcrun vtool -set-build-version macos 14.0 "$(xcrun --sdk macosx --show-sdk-version)" -replace \
+    -output "$app/Contents/MacOS/pebble" "$bin/PebbleApp"
 cp scripts/Info.plist "$app/Contents/Info.plist"
 # The libraries inside want their licences to come along.
 for file in swift-markdown/LICENSE.txt swift-markdown/NOTICE.txt swift-cmark/COPYING; do
