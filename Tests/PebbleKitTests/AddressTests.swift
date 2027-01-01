@@ -53,7 +53,7 @@ func tellsWhatIsWrong(_ text: String, _ problem: PebbleAddress.Problem) {
 @Test func anIdStaysOneStepOfThePath() {
     func path(_ id: String) -> String? { home.url(["v1", "api", id, "send"])?.absoluteString }
     #expect(path("a1") == "https://pebble.example/v1/api/a1/send")
-    #expect(path("../admin") == "https://pebble.example/v1/api/..%2Fadmin/send")
+    #expect(path("../admin") == nil)
     #expect(path("a?b=1#c") == "https://pebble.example/v1/api/a%3Fb%3D1%23c/send")
     #expect(path("@evil.test") == "https://pebble.example/v1/api/%40evil.test/send")
     for bad in ["", ".", ".."] { #expect(path(bad) == nil) }

@@ -63,7 +63,7 @@ public struct PebbleAddress: Equatable, Sendable {
     /// An address below this one. Each part is one step of the path, whatever is
     /// in it, so an id from a server cannot lead to another route.
     func url(_ path: [String], query: [String: String] = [:]) -> URL? {
-        guard !path.contains(where: { ["", ".", ".."].contains($0) }) else { return nil }
+        guard !path.contains(where: { ["", ".", ".."].contains($0) || $0.contains("/") }) else { return nil }
         var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)!
         let plain = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
         func escaped(_ text: String) -> String? { text.addingPercentEncoding(withAllowedCharacters: plain) }

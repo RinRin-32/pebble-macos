@@ -31,6 +31,8 @@ public final class LiveChat {
     private let path: [String]
     /// Seconds that only go forward, also when somebody sets the clock.
     private let time: () -> TimeInterval
+    /// The user id.
+    private let person: () async -> String?
     private var modeRequest = 0
 
     /// `node` is where the chat runs. A coordinator runs on the console: nil.
@@ -38,9 +40,13 @@ public final class LiveChat {
         self.init(client: client, node: node, id: id) { ProcessInfo.processInfo.systemUptime }
     }
 
-    init(client: PebbleClient, node: String?, id: String, time: @escaping () -> TimeInterval) {
+    init(
+        client: PebbleClient, node: String?, id: String, time: @escaping () -> TimeInterval,
+        person: (() async -> String?)? = nil
+    ) {
         self.client = client
         self.time = time
+        self.person = person ?? { await client.login?.userID }
         path = (node.map { ["node", $0] } ?? []) + ["v1", "api", "workstreams", id]
     }
 
@@ -210,7 +216,7 @@ public final class LiveChat {
         // Right now, before anything waits: this is the card that was pressed.
         guard let card = cards.first(where: { $0.id == id }) else { throw Obstacle.gone }
         let pressed = time()
-        let person = await client.login?.userID
+        let person = await person()
         guard let now = cards.first(where: { $0.id == id }), now.card.asksTheSame(as: card.card) else {
             throw Obstacle.gone
         }
