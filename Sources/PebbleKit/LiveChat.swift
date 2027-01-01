@@ -19,14 +19,34 @@ public final class LiveChat {
         case busy
     }
 
-    public private(set) var chat = Chat()
+    public private(set) var chat = Chat() {
+        didSet { if chat.cards != oldValue.cards { updateCards() } }
+    }
+    /// The open cards, as the views show them.
+    public private(set) var cards: [OpenCard] = []
+    /// Nil until it was asked for.
+    public private(set) var mode: ApprovalMode?
     public private(set) var connection = Connection.connecting
     private let client: PebbleClient
     private let path: [String]
+    /// Seconds that only go forward, also when somebody sets the clock.
+    private let time: () -> TimeInterval
+    /// The user id.
+    private let person: () async -> String?
+    private var modeRequest = 0
 
     /// `node` is where the chat runs. A coordinator runs on the console: nil.
-    public init(client: PebbleClient, node: String?, id: String) {
+    public convenience init(client: PebbleClient, node: String?, id: String) {
+        self.init(client: client, node: node, id: id) { ProcessInfo.processInfo.systemUptime }
+    }
+
+    init(
+        client: PebbleClient, node: String?, id: String, time: @escaping () -> TimeInterval,
+        person: (() async -> String?)? = nil
+    ) {
         self.client = client
+        self.time = time
+        self.person = person ?? { await client.login?.userID }
         path = (node.map { ["node", $0] } ?? []) + ["v1", "api", "workstreams", id]
     }
 
@@ -160,5 +180,103 @@ public final class LiveChat {
     private func change(_ what: String, _ body: [String: Int]) async throws {
         let answer: JSONValue = try await client.json(path + [what], method: "POST", json: body)
         if answer["status"]?.string == "busy" { throw Problem.busy }
+    }
+
+    // MARK: Approving
+
+    private func updateCards() {
+        cards = chat.cards.map { new in
+            guard var card = cards.first(where: { $0.id == new.id }) else { return OpenCard(new) }
+            let wasShown = card.shownAt != nil
+            card.update(new)
+            // It asks for something else now: the time to read starts again.
+            if wasShown, card.shownAt == nil { card.shownAt = time() }
+            return card
+        }
+    }
+
+    /// The view says when a card comes on the screen, and again when it moves to
+    /// another place there: a click that was on its way must not hit it.
+    public func appeared(_ card: OpenCard.ID) {
+        change(card) { $0.shownAt = time() }
+    }
+
+    /// The view says when the text of an item was on the screen to its end.
+    /// Give the text that was shown, so that it counts only for that one.
+    public func showedAll(_ text: String, of item: Int, in card: OpenCard.ID) {
+        change(card) {
+            guard $0.card.items.indices.contains(item), $0.card.items[item].text == text else { return }
+            $0.shown.insert(item)
+        }
+    }
+
+    /// Returns when pebble has confirmed it. Throws an `Obstacle` if it may not
+    /// be, and then nothing was sent.
+    public func answer(_ id: OpenCard.ID, _ decision: Decision, note: String = "", press: Press) async throws {
+        // Right now, before anything waits: this is the card that was pressed.
+        guard let card = cards.first(where: { $0.id == id }) else { throw Obstacle.gone }
+        let pressed = time()
+        let person = await person()
+        guard let now = cards.first(where: { $0.id == id }), now.card.asksTheSame(as: card.card) else {
+            throw Obstacle.gone
+        }
+        if let obstacle = now.obstacle(to: decision, by: person, press, at: pressed) { throw obstacle }
+        change(id) { $0.phase = .sending }
+        do {
+            let body: JSONValue = .object([
+                "approved": .bool(decision != .no), "always": .bool(decision == .always),
+                "feedback": note.isEmpty ? .null : .string(note), "cycle_id": .string(id),
+            ])
+            let answer = JSONValue(try await client.fetch(path + ["approve"], method: "POST", json: body))
+            // Null: pebble took it, but nothing was waiting.
+            guard answer?["status"]?.string == "ok", answer?["cycle_id"]?.string == id else { throw Obstacle.gone }
+            change(id) { $0.phase = .answered }
+        } catch {
+            change(id) { $0.phase = .open }
+            switch error {
+            case PebbleError.refused(status: 409, _): throw Obstacle.gone
+            case PebbleError.refused(status: 403, _): throw Obstacle.notYours
+            default: throw error
+            }
+        }
+    }
+
+    private func change(_ id: OpenCard.ID, _ change: (inout OpenCard) -> Void) {
+        guard let place = cards.firstIndex(where: { $0.id == id }) else { return }
+        change(&cards[place])
+    }
+
+    /// Asks pebble how this chat approves. Pebble does not tell by itself, so a
+    /// view asks again every 15 seconds.
+    public func refreshMode() async {
+        modeRequest += 1
+        let mine = modeRequest
+        let answer = try? await client.fetch(path + ["approval-mode"])
+        // A newer question or a change is on its way.
+        guard mine == modeRequest else { return }
+        mode = answer.flatMap { JSONValue($0) }.map { ApprovalMode($0) } ?? .unknown
+    }
+
+    /// `hasConfirmed`: the person was asked whether full access is really meant.
+    /// It counts for cards that are already waiting, too.
+    public func setMode(_ kind: ApprovalMode.Kind, press: Press, hasConfirmed: Bool = false) async throws {
+        // Back to asking is always possible.
+        if kind != .ask {
+            if press.isHeld { throw Obstacle.heldKey }
+            if press.source == .software { throw Obstacle.notAPerson }
+            if mode?.allowed.contains(kind) != true { throw Obstacle.notYours }
+            if kind == .fullAccess, !hasConfirmed { throw Obstacle.tooEarly }
+        }
+        modeRequest += 1
+        let mine = modeRequest
+        do {
+            let answer = JSONValue(
+                try await client.fetch(path + ["approval-mode"], method: "POST", json: ["mode": kind.rawValue]))
+            if mine == modeRequest { mode = answer.map { ApprovalMode($0) } ?? .unknown }
+        } catch {
+            // It may have changed or not. Show what pebble says, not what was wished.
+            await refreshMode()
+            throw error
+        }
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import PebbleProtocol
 
 public enum PebbleError: Error, Equatable {
     /// Nobody is logged in, or the login has ended.
@@ -160,7 +161,25 @@ public actor PebbleClient {
 
     /// Sends a request with the login and gives the answer's body. Each part of
     /// `path` is one step.
+    ///
+    /// Approvals do not go this way, only through `LiveChat` and its rules.
     public func data(
+        _ path: [String], method: String = "GET", query: [String: String] = [:],
+        json: (any Encodable & Sendable)? = nil
+    ) async throws(PebbleError) -> Data {
+        let isApproving = path.contains { Self.approving.contains($0.lowercased()) }
+        // A new chat that would never ask.
+        let fields = json.flatMap { try? JSONEncoder.pebble.encode($0) }.flatMap { JSONValue($0) }
+        guard method == "GET" || (!isApproving && fields?["auto_approve"] == nil) else {
+            throw .refused(status: 0, message: "Approvals need a card.")
+        }
+        return try await fetch(path, method: method, query: query, json: json)
+    }
+
+    /// Everything of pebble that answers a card, or makes it ask less.
+    private static let approving: Set = ["approve", "approval-mode", "approval-default", "full-access", "trust"]
+
+    func fetch(
         _ path: [String], method: String = "GET", query: [String: String] = [:],
         json: (any Encodable & Sendable)? = nil
     ) async throws(PebbleError) -> Data {
